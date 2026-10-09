@@ -1,19 +1,28 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+// Import alat komunikasi Firebase
+import { collection, onSnapshot, addDoc, doc, updateDoc } from 'firebase/firestore'
+import { db } from '../firebase'
 
 function POS() {
   const navigate = useNavigate()
   
-  // Data Dummy
-  const dummyProducts = [
-    { id: 1, nama: 'Baccarat Rouge 540', kategori: 'Bibit', harga: 2500, stok: 1500 },
-    { id: 2, nama: 'Black Opium', kategori: 'Bibit', harga: 2000, stok: 50 },
-    { id: 3, nama: 'Botol Kaca 30ml', kategori: 'Botol', harga: 5000, stok: 120 },
-    { id: 4, nama: 'Alkohol Absolute', kategori: 'Campuran', harga: 500, stok: 5000 },
-    { id: 5, nama: 'Dior Sauvage', kategori: 'Bibit', harga: 3000, stok: 800 },
-  ]
+  // 1. State Produk yang ditarik dari Firebase (bukan dummy lagi)
+  const [produkList, setProdukList] = useState([])
 
-  // State
+  // Menarik data dari Firebase secara Real-Time
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, 'produk'), (snapshot) => {
+      const dataDariAwan = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }))
+      setProdukList(dataDariAwan)
+    })
+    return () => unsub() // Bersihkan memori saat tutup halaman
+  }, [])
+
+  // State Keranjang & Pembayaran
   const [keranjang, setKeranjang] = useState([])
   const [showModal, setShowModal] = useState(false)
   const [metodeBayar, setMetodeBayar] = useState('Tunai')
@@ -21,6 +30,10 @@ function POS() {
 
   // ================= LOGIKA KERANJANG =================
   const tambahKeKeranjang = (produk) => {
+    if (produk.stok <= 0) {
+      return alert('Maaf, stok barang ini sedang kosong!')
+    }
+
     const ada = keranjang.find(item => item.id === produk.id)
     if (ada) {
       setKeranjang(keranjang.map(item => item.id === produk.id ? { ...item, qty: Number(item.qty) + (produk.kategori === 'Botol' ? 1 : 10) } : item))
@@ -29,28 +42,51 @@ function POS() {
     }
   }
 
-  // FUNGSI BARU: Mengubah jumlah barang secara manual dari ketikan keyboard
   const ubahQtyItem = (id, newQty) => {
-    // Izinkan input kosong (agar user bisa menghapus angka saat mengetik)
     const parsedQty = newQty === '' ? '' : parseInt(newQty)
     setKeranjang(keranjang.map(item => item.id === id ? { ...item, qty: parsedQty } : item))
   }
 
   const hapusItem = (id) => setKeranjang(keranjang.filter(item => item.id !== id))
 
-  // Pastikan perhitungan aman meski input qty sempat dikosongkan (dianggap 0)
-  const totalBelanja = keranjang.reduce((total, item) => total + (item.harga * (Number(item.qty) || 0)), 0)
+  const totalBelanja = keranjang.reduce((total, item) => total + (item.jual * (Number(item.qty) || 0)), 0)
+  // Menghitung Laba Bersih
+  const totalModal = keranjang.reduce((total, item) => total + (item.modal * (Number(item.qty) || 0)), 0)
+  const labaBersih = totalBelanja - totalModal
   
-  // ================= LOGIKA PEMBAYARAN =================
+  // ================= LOGIKA PEMBAYARAN & FIREBASE =================
   const nominalDiterima = parseInt(uangDiterima.replace(/\./g, '')) || 0
   const kembalian = nominalDiterima - totalBelanja
   const isUangKurang = metodeBayar === 'Tunai' && nominalDiterima < totalBelanja
 
-  const handleProsesBayar = () => {
-    alert('Transaksi Berhasil! (Nanti bagian ini akan memicu Printer Thermal Bluetooth)')
-    setKeranjang([])
-    setShowModal(false)
-    setUangDiterima('')
+  const handleProsesBayar = async () => {
+    try {
+      // 1. Simpan Laporan Transaksi ke Firebase
+      const tanggalSekarang = new Date().toISOString()
+      await addDoc(collection(db, 'transaksi'), {
+        tanggal: tanggalSekarang,
+        sumber: 'Toko (Kasir)',
+        petugas: 'Raden Lukman',
+        metode: metodeBayar,
+        omset: totalBelanja,
+        laba: labaBersih,
+        items: keranjang // Simpan juga detail barang yang dibeli
+      })
+
+      // 2. Potong Stok Barang di Gudang (Satu per satu sesuai keranjang)
+      for (const item of keranjang) {
+        const produkRef = doc(db, 'produk', item.id)
+        const sisaStok = item.stok - item.qty
+        await updateDoc(produkRef, { stok: sisaStok })
+      }
+
+      alert('Transaksi Berhasil Disimpan & Stok Gudang Terpotong Otomatis! (Siap Print Bluetooth)')
+      setKeranjang([])
+      setShowModal(false)
+      setUangDiterima('')
+    } catch (error) {
+      alert('Gagal memproses transaksi: ' + error.message)
+    }
   }
 
   return (
@@ -78,20 +114,24 @@ function POS() {
           </div>
           
           <div className="flex-1 p-4 overflow-y-auto bg-slate-50/30">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-              {dummyProducts.map(produk => (
-                <div key={produk.id} onClick={() => tambahKeKeranjang(produk)} className="bg-white border border-slate-200 rounded-2xl p-3 cursor-pointer hover:border-indigo-500 hover:shadow-md transition-all flex flex-col justify-between">
-                  <div>
-                    <h3 className="font-bold text-slate-800 text-sm">{produk.nama}</h3>
-                    <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded-md font-bold bg-blue-100 text-blue-700">{produk.kategori}</span>
+            {produkList.length === 0 ? (
+              <div className="text-center py-10 text-slate-400 font-bold">Menunggu data dari Gudang...</div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {produkList.map(produk => (
+                  <div key={produk.id} onClick={() => tambahKeKeranjang(produk)} className={`bg-white border border-slate-200 rounded-2xl p-3 cursor-pointer hover:border-indigo-500 hover:shadow-md transition-all flex flex-col justify-between ${produk.stok <= 0 ? 'opacity-50 grayscale' : ''}`}>
+                    <div>
+                      <h3 className="font-bold text-slate-800 text-sm">{produk.nama}</h3>
+                      <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded-md font-bold bg-blue-100 text-blue-700">{produk.kategori}</span>
+                    </div>
+                    <div className="mt-3">
+                      <p className="text-indigo-600 font-extrabold text-sm">Rp {produk.jual?.toLocaleString('id-ID')}</p>
+                      <p className={`text-[10px] mt-1 font-bold ${produk.stok < 100 ? 'text-red-500 animate-pulse' : 'text-slate-500'}`}>Sisa Stok: {produk.stok}</p>
+                    </div>
                   </div>
-                  <div className="mt-3">
-                    <p className="text-indigo-600 font-extrabold text-sm">Rp {produk.harga.toLocaleString('id-ID')}</p>
-                    <p className={`text-[10px] mt-1 font-bold ${produk.stok < 100 ? 'text-red-500' : 'text-slate-500'}`}>Sisa Stok: {produk.stok}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -114,24 +154,17 @@ function POS() {
                     <div className="flex justify-between items-start">
                       <div className="flex-1">
                         <h4 className="text-sm font-bold text-slate-800 line-clamp-1">{item.nama}</h4>
-                        <p className="text-xs text-slate-500">Rp {item.harga.toLocaleString('id-ID')} / {item.kategori === 'Botol' ? 'pcs' : 'ml'}</p>
+                        <p className="text-xs text-slate-500">Rp {item.jual?.toLocaleString('id-ID')} / {item.kategori === 'Botol' ? 'pcs' : 'ml'}</p>
                       </div>
                       <button onClick={() => hapusItem(item.id)} className="text-red-400 hover:text-red-600 font-bold px-2 py-1 bg-red-50 rounded-lg text-xs">Hapus</button>
                     </div>
                     
-                    {/* BAGIAN INPUT MANUAL */}
                     <div className="flex justify-between items-center bg-slate-50 p-2 rounded-lg border border-slate-100">
                       <div className="flex items-center gap-2">
-                        <input 
-                          type="number" 
-                          value={item.qty} 
-                          onChange={(e) => ubahQtyItem(item.id, e.target.value)}
-                          className="w-16 text-center bg-white border border-slate-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-lg text-sm font-bold py-1.5 outline-none transition-all"
-                          min="1"
-                        />
+                        <input type="number" value={item.qty} onChange={(e) => ubahQtyItem(item.id, e.target.value)} className="w-16 text-center bg-white border border-slate-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-lg text-sm font-bold py-1.5 outline-none transition-all" min="1" />
                         <span className="text-xs font-bold text-slate-500">{item.kategori === 'Botol' ? 'pcs' : 'ml'}</span>
                       </div>
-                      <p className="text-sm font-extrabold text-indigo-700">Rp {(item.harga * (Number(item.qty) || 0)).toLocaleString('id-ID')}</p>
+                      <p className="text-sm font-extrabold text-indigo-700">Rp {(item.jual * (Number(item.qty) || 0)).toLocaleString('id-ID')}</p>
                     </div>
                   </div>
                 ))}
@@ -144,10 +177,7 @@ function POS() {
               <span className="text-slate-800 font-extrabold text-lg">TOTAL AKHIR</span>
               <span className="text-indigo-700 font-black text-2xl">Rp {totalBelanja.toLocaleString('id-ID')}</span>
             </div>
-            <button 
-              onClick={() => setShowModal(true)} 
-              disabled={keranjang.length === 0} 
-              className={`w-full py-4 rounded-2xl font-bold text-lg shadow-lg transition-all ${keranjang.length === 0 ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white transform hover:scale-[1.02]'}`}>
+            <button onClick={() => setShowModal(true)} disabled={keranjang.length === 0} className={`w-full py-4 rounded-2xl font-bold text-lg shadow-lg transition-all ${keranjang.length === 0 ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white transform hover:scale-[1.02]'}`}>
               {keranjang.length === 0 ? 'Pilih Produk Dulu' : 'BAYAR SEKARANG'}
             </button>
           </div>
