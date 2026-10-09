@@ -21,7 +21,7 @@ function Dashboard() {
             <li className="bg-indigo-800/80 p-3 rounded-xl font-bold cursor-pointer transition-colors shadow-sm text-sm">🏠 Dashboard Utama</li>
             <li onClick={() => navigate('/pos')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">🛒 Mesin Kasir (POS)</li>
             <li onClick={() => navigate('/gudang')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">📦 Stok Gudang</li>
-            <li className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">📊 Laporan Rinci</li>
+            <li onClick={() => navigate('/laporan')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">📊 Laporan Rinci</li>
           </ul>
         </div>
         <div className="p-4">
