@@ -19,21 +19,29 @@ function POS() {
   const [metodeBayar, setMetodeBayar] = useState('Tunai')
   const [uangDiterima, setUangDiterima] = useState('')
 
-  // Logika Keranjang
+  // ================= LOGIKA KERANJANG =================
   const tambahKeKeranjang = (produk) => {
     const ada = keranjang.find(item => item.id === produk.id)
     if (ada) {
-      setKeranjang(keranjang.map(item => item.id === produk.id ? { ...item, qty: item.qty + (produk.kategori === 'Botol' ? 1 : 10) } : item))
+      setKeranjang(keranjang.map(item => item.id === produk.id ? { ...item, qty: Number(item.qty) + (produk.kategori === 'Botol' ? 1 : 10) } : item))
     } else {
       setKeranjang([...keranjang, { ...produk, qty: produk.kategori === 'Botol' ? 1 : 10 }])
     }
   }
 
+  // FUNGSI BARU: Mengubah jumlah barang secara manual dari ketikan keyboard
+  const ubahQtyItem = (id, newQty) => {
+    // Izinkan input kosong (agar user bisa menghapus angka saat mengetik)
+    const parsedQty = newQty === '' ? '' : parseInt(newQty)
+    setKeranjang(keranjang.map(item => item.id === id ? { ...item, qty: parsedQty } : item))
+  }
+
   const hapusItem = (id) => setKeranjang(keranjang.filter(item => item.id !== id))
 
-  const totalBelanja = keranjang.reduce((total, item) => total + (item.harga * item.qty), 0)
+  // Pastikan perhitungan aman meski input qty sempat dikosongkan (dianggap 0)
+  const totalBelanja = keranjang.reduce((total, item) => total + (item.harga * (Number(item.qty) || 0)), 0)
   
-  // Logika Pembayaran
+  // ================= LOGIKA PEMBAYARAN =================
   const nominalDiterima = parseInt(uangDiterima.replace(/\./g, '')) || 0
   const kembalian = nominalDiterima - totalBelanja
   const isUangKurang = metodeBayar === 'Tunai' && nominalDiterima < totalBelanja
@@ -102,14 +110,28 @@ function POS() {
             ) : (
               <div className="space-y-2">
                 {keranjang.map(item => (
-                  <div key={item.id} className="bg-white p-3 rounded-xl border border-slate-200 flex justify-between items-center">
-                    <div className="flex-1">
-                      <h4 className="text-sm font-bold text-slate-800 line-clamp-1">{item.nama}</h4>
-                      <p className="text-xs text-slate-500">Rp {item.harga.toLocaleString('id-ID')} x {item.qty}</p>
+                  <div key={item.id} className="bg-white p-3 rounded-xl border border-slate-200 flex flex-col gap-2 shadow-sm">
+                    <div className="flex justify-between items-start">
+                      <div className="flex-1">
+                        <h4 className="text-sm font-bold text-slate-800 line-clamp-1">{item.nama}</h4>
+                        <p className="text-xs text-slate-500">Rp {item.harga.toLocaleString('id-ID')} / {item.kategori === 'Botol' ? 'pcs' : 'ml'}</p>
+                      </div>
+                      <button onClick={() => hapusItem(item.id)} className="text-red-400 hover:text-red-600 font-bold px-2 py-1 bg-red-50 rounded-lg text-xs">Hapus</button>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-extrabold text-indigo-700 w-20 text-right">Rp {(item.harga * item.qty).toLocaleString('id-ID')}</p>
-                      <button onClick={() => hapusItem(item.id)} className="text-red-400 hover:text-red-600 font-bold px-2">X</button>
+                    
+                    {/* BAGIAN INPUT MANUAL */}
+                    <div className="flex justify-between items-center bg-slate-50 p-2 rounded-lg border border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <input 
+                          type="number" 
+                          value={item.qty} 
+                          onChange={(e) => ubahQtyItem(item.id, e.target.value)}
+                          className="w-16 text-center bg-white border border-slate-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-lg text-sm font-bold py-1.5 outline-none transition-all"
+                          min="1"
+                        />
+                        <span className="text-xs font-bold text-slate-500">{item.kategori === 'Botol' ? 'pcs' : 'ml'}</span>
+                      </div>
+                      <p className="text-sm font-extrabold text-indigo-700">Rp {(item.harga * (Number(item.qty) || 0)).toLocaleString('id-ID')}</p>
                     </div>
                   </div>
                 ))}
@@ -132,22 +154,19 @@ function POS() {
         </div>
       </div>
 
-      {/* ================= MODAL PEMBAYARAN (POP-UP) ================= */}
+      {/* ================= MODAL PEMBAYARAN ================= */}
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200">
-            
             <div className="bg-indigo-600 p-4 flex justify-between items-center text-white">
               <h3 className="font-bold text-lg">Proses Pembayaran</h3>
               <button onClick={() => setShowModal(false)} className="text-indigo-200 hover:text-white bg-indigo-700/50 rounded-full w-8 h-8 flex items-center justify-center font-bold">X</button>
             </div>
-            
             <div className="p-6">
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 mb-5 flex justify-between items-center">
                 <span className="font-bold text-slate-600">Total Tagihan</span>
                 <span className="font-black text-2xl text-indigo-700">Rp {totalBelanja.toLocaleString('id-ID')}</span>
               </div>
-
               <div className="mb-4">
                 <label className="block text-sm font-bold text-slate-600 mb-2">Metode Pembayaran</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -155,43 +174,25 @@ function POS() {
                   <button onClick={() => {setMetodeBayar('QRIS'); setUangDiterima(totalBelanja.toString())}} className={`py-3 rounded-xl font-bold transition-all border-2 ${metodeBayar === 'QRIS' ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'bg-white border-slate-200 text-slate-500 hover:border-indigo-200'}`}>📱 QRIS</button>
                 </div>
               </div>
-
               {metodeBayar === 'Tunai' && (
                 <div className="mb-5">
                   <label className="block text-sm font-bold text-slate-600 mb-2">Uang Diterima (Rp)</label>
-                  <input 
-                    type="number" 
-                    value={uangDiterima}
-                    onChange={(e) => setUangDiterima(e.target.value)}
-                    placeholder="Masukkan nominal..." 
-                    className="w-full bg-slate-50 border border-slate-200 p-4 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-xl text-slate-800 shadow-inner"
-                  />
-                  
+                  <input type="number" value={uangDiterima} onChange={(e) => setUangDiterima(e.target.value)} placeholder="Masukkan nominal..." className="w-full bg-slate-50 border border-slate-200 p-4 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-xl text-slate-800 shadow-inner" />
                   {uangDiterima && (
                     <div className={`mt-3 p-3 rounded-xl flex justify-between items-center ${isUangKurang ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
                       <span className="font-bold text-sm">Kembalian</span>
-                      <span className="font-black text-xl">
-                        {isUangKurang ? 'Uang Kurang!' : `Rp ${kembalian.toLocaleString('id-ID')}`}
-                      </span>
+                      <span className="font-black text-xl">{isUangKurang ? 'Uang Kurang!' : `Rp ${kembalian.toLocaleString('id-ID')}`}</span>
                     </div>
                   )}
                 </div>
               )}
-
-              <button 
-                onClick={handleProsesBayar}
-                disabled={isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)}
-                className={`w-full py-4 rounded-xl font-bold text-lg shadow-md transition-all flex justify-center items-center gap-2 
-                  ${(isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}
-              >
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+              <button onClick={handleProsesBayar} disabled={isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)} className={`w-full py-4 rounded-xl font-bold text-lg shadow-md transition-all flex justify-center items-center gap-2 ${(isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}>
                 CETAK STRUK & SIMPAN
               </button>
             </div>
           </div>
         </div>
       )}
-
     </div>
   )
 }
