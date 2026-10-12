@@ -1,24 +1,44 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+// Import mesin Firebase
+import { collection, onSnapshot, query, orderBy } from 'firebase/firestore'
+import { db } from '../firebase'
 
 function Laporan() {
   const navigate = useNavigate()
   
-  // State untuk Tab (Masuk / Keluar)
+  // State untuk Tab
   const [tabAktif, setTabAktif] = useState('pemasukan')
+  // State untuk menampung data dari Awan
+  const [pemasukanList, setPemasukanList] = useState([])
 
-  // Data Dummy Pemasukan
-  const dummyMasuk = [
-    { id: 'TRX-001', tanggal: '09 Okt 2026, 08:15', sumber: 'Toko (Kasir)', petugas: 'Raden Lukman', metode: 'Tunai', omset: 150000, laba: 75000 },
-    { id: 'TRX-002', tanggal: '08 Okt 2026, 19:30', sumber: 'Toko (Kasir)', petugas: 'Kasir 1', metode: 'QRIS', omset: 350000, laba: 180000 },
-    { id: 'TRX-003', tanggal: '08 Okt 2026, 16:00', sumber: 'Lapangan (Sales)', petugas: 'Sales Andi', metode: 'Tunai', omset: 1200000, laba: 450000 },
-  ]
+  // ================= BACA DATA REAL-TIME FIREBASE =================
+  useEffect(() => {
+    // Kita ambil koleksi 'transaksi', dan kita urutkan dari tanggal terbaru (descending)
+    const q = query(collection(db, 'transaksi'), orderBy('tanggal', 'desc'))
+    
+    const unsub = onSnapshot(q, (snapshot) => {
+      const dataAwan = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }))
+      setPemasukanList(dataAwan)
+    })
+    
+    return () => unsub() // Bersihkan memori
+  }, [])
 
-  // Data Dummy Pengeluaran
+  // Data Dummy Pengeluaran (Karena kita belum buat form inputnya)
   const dummyKeluar = [
-    { id: 'OUT-001', tanggal: '09 Okt 2026, 07:30', sumber: 'Toko Fisik', ket: 'Beli Galon & Kopi', nominal: 35000 },
-    { id: 'OUT-002', tanggal: '08 Okt 2026, 15:00', sumber: 'Sales Lapangan', ket: 'Bensin & Parkir Andi', nominal: 50000 },
+    { id: 'OUT-001', tanggal: '12 Okt 2026, 07:30', sumber: 'Toko Fisik', ket: 'Beli Galon & Kopi', nominal: 35000 },
   ]
+
+  // Fungsi untuk mengubah format tanggal bawaan mesin menjadi format rapi (contoh: 12 Okt 2026, 08:30)
+  const formatTanggal = (isoString) => {
+    if(!isoString) return 'Tanggal tidak diketahui'
+    const date = new Date(isoString)
+    return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans">
@@ -36,14 +56,14 @@ function Laporan() {
       {/* AREA KONTEN UTAMA */}
       <div className="flex-1 flex flex-col overflow-hidden max-w-4xl mx-auto w-full">
         
-        {/* NAVIGASI TAB (PEMASUKAN vs PENGELUARAN) */}
+        {/* NAVIGASI TAB */}
         <div className="p-4 bg-white/50 backdrop-blur border-b border-slate-200">
           <div className="flex bg-slate-200 p-1 rounded-2xl">
             <button 
               onClick={() => setTabAktif('pemasukan')}
               className={`flex-1 py-3 text-sm font-bold rounded-xl transition-all ${tabAktif === 'pemasukan' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
-              📈 Pemasukan
+              📈 Pemasukan ({pemasukanList.length})
             </button>
             <button 
               onClick={() => setTabAktif('pengeluaran')}
@@ -54,39 +74,56 @@ function Laporan() {
           </div>
         </div>
 
-        {/* LIST TRANSAKSI (Bisa di-scroll) */}
+        {/* LIST TRANSAKSI */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           
           {tabAktif === 'pemasukan' ? (
-            /* RENDER TAB PEMASUKAN */
-            dummyMasuk.map((trx) => (
-              <div key={trx.id} className="bg-white rounded-2xl p-4 shadow-sm border-l-4 border-l-indigo-500 border-y border-r border-slate-200 hover:shadow-md transition-shadow">
-                <div className="flex justify-between items-start mb-2">
-                  <div>
-                    <span className={`text-[10px] px-2 py-1 rounded-md font-bold ${trx.sumber.includes('Toko') ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'}`}>
-                      {trx.sumber}
-                    </span>
-                    <span className="ml-2 text-xs text-slate-400 font-medium">{trx.tanggal}</span>
-                  </div>
-                  <span className="text-xs font-bold text-slate-300">#{trx.id}</span>
-                </div>
-                
-                <h4 className="text-sm font-bold text-slate-800 mt-2">Kasir/Petugas: {trx.petugas}</h4>
-                
-                <div className="flex justify-between items-end mt-3 pt-3 border-t border-slate-100">
-                  <div>
-                    <p className="text-xs text-slate-500 font-semibold mb-1">Metode: {trx.metode}</p>
-                    <p className="text-xs text-emerald-600 font-extrabold">Laba: Rp {trx.laba.toLocaleString('id-ID')}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-slate-500 font-bold mb-1">Total Omset</p>
-                    <p className="text-lg font-black text-indigo-700">Rp {trx.omset.toLocaleString('id-ID')}</p>
-                  </div>
-                </div>
+            /* RENDER TAB PEMASUKAN DARI FIREBASE */
+            pemasukanList.length === 0 ? (
+              <div className="text-center py-10 bg-white rounded-2xl border border-slate-200 border-dashed">
+                <p className="text-slate-400 font-bold">Belum ada transaksi</p>
               </div>
-            ))
+            ) : (
+              pemasukanList.map((trx) => (
+                <div key={trx.id} className="bg-white rounded-2xl p-4 shadow-sm border-l-4 border-l-indigo-500 border-y border-r border-slate-200 hover:shadow-md transition-shadow">
+                  <div className="flex justify-between items-start mb-2">
+                    <div>
+                      <span className="text-[10px] px-2 py-1 rounded-md font-bold bg-emerald-100 text-emerald-700">
+                        {trx.sumber || 'Toko (Kasir)'}
+                      </span>
+                      <span className="ml-2 text-xs text-slate-400 font-medium">{formatTanggal(trx.tanggal)}</span>
+                    </div>
+                    {/* Tampilkan ID Unik dari Firebase, potong 6 huruf saja agar rapi */}
+                    <span className="text-xs font-bold text-slate-300">#{trx.id.substring(0,6).toUpperCase()}</span>
+                  </div>
+                  
+                  <h4 className="text-sm font-bold text-slate-800 mt-2">Kasir: {trx.petugas || 'Raden Lukman'}</h4>
+                  
+                  {/* Menampilkan detail item yang dibeli */}
+                  <div className="mt-2 bg-slate-50 p-2 rounded-lg border border-slate-100">
+                    <p className="text-xs font-bold text-slate-500 mb-1">Item terjual:</p>
+                    <ul className="text-xs text-slate-700">
+                      {trx.items && trx.items.map((item, index) => (
+                        <li key={index}>- {item.nama} ({item.qty} {item.kategori === 'Botol' ? 'pcs' : 'ml'})</li>
+                      ))}
+                    </ul>
+                  </div>
+                  
+                  <div className="flex justify-between items-end mt-3 pt-3 border-t border-slate-100">
+                    <div>
+                      <p className="text-xs text-slate-500 font-semibold mb-1">Metode: {trx.metode || 'Tunai'}</p>
+                      <p className="text-xs text-emerald-600 font-extrabold">Laba Bersih: Rp {trx.laba?.toLocaleString('id-ID')}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-xs text-slate-500 font-bold mb-1">Total Omset</p>
+                      <p className="text-lg font-black text-indigo-700">Rp {trx.omset?.toLocaleString('id-ID')}</p>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )
           ) : (
-            /* RENDER TAB PENGELUARAN */
+            /* RENDER TAB PENGELUARAN (Masih Dummy) */
             dummyKeluar.map((out) => (
               <div key={out.id} className="bg-white rounded-2xl p-4 shadow-sm border-l-4 border-l-red-500 border-y border-r border-slate-200 hover:shadow-md transition-shadow">
                 <div className="flex justify-between items-start mb-2">
