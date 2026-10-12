@@ -141,11 +141,16 @@ function Dashboard() {
             <li onClick={() => pindahHalaman('/pos')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">🛒 Mesin Kasir (POS)</li>
             <li onClick={() => pindahHalaman('/gudang')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">📦 Stok Gudang</li>
             <li onClick={() => pindahHalaman('/pelanggan')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">👥 Data Pelanggan</li>
+            <li onClick={() => pindahHalaman('/sales')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">👔 Tim Sales & Kinerja</li>
             <li onClick={() => pindahHalaman('/outlet')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">🏪 Data Outlet (Lapangan)</li>
             <li onClick={() => pindahHalaman('/kanvas')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">🛵 Kanvas & Penagihan</li>
             <li onClick={() => pindahHalaman('/laporan')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">📊 Laporan Rinci</li>
             <li onClick={() => pindahHalaman('/setoran')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">🔐 Setoran & Shift</li>
+            <li onClick={() => pindahHalaman('/log')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm flex justify-between items-center mt-4 border-t border-indigo-800 pt-4">
+  <span>🛡️ Log Aktivitas</span>
+</li>
           </ul>
+          
         </div>
         <div className="p-4 border-t border-indigo-800">
           <button onClick={handleLogout} className="w-full bg-red-500/90 hover:bg-red-600 text-white p-3 rounded-xl font-bold transition-colors text-sm shadow-md">Keluar (Logout)</button>

@@ -1,10 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore'
-import { db } from '../firebase'
+import { db, auth } from '../firebase' // <-- BARU: Import auth untuk mendeteksi siapa yang login
 import Swal from 'sweetalert2'
 
-// ================= DATABASE MASTER WILAYAH MADURA =================
 const DATA_WILAYAH = {
   "Bangkalan": ["Arosbaya", "Bangkalan", "Blega", "Burneh", "Galis", "Geger", "Kamal", "Klampis", "Kokop", "Konang", "Kwanyar", "Labang", "Modung", "Sepulu", "Socah", "Tanah Merah", "Tanjung Bumi", "Tragah"],
   "Sampang": ["Banyuates", "Camplong", "Jrengik", "Karang Penang", "Kedungdung", "Ketapang", "Omben", "Pangarengan", "Robatal", "Sampang", "Sokobanah", "Sreseh", "Tambelangan", "Torjun"],
@@ -15,28 +14,38 @@ const DATA_WILAYAH = {
 function Outlet() {
   const navigate = useNavigate()
   const [outletList, setOutletList] = useState([])
+  
   const [pencarian, setPencarian] = useState('')
+  const [filterKab, setFilterKab] = useState('Semua') 
+  const [viewMode, setViewMode] = useState('list') 
 
   const [showModal, setShowModal] = useState(false)
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
   
+  // Deteksi otomatis siapa yang sedang login saat ini (Ambil emailnya)
+  const userAktif = auth.currentUser ? auth.currentUser.email : 'Sistem'
+
   const [form, setForm] = useState({ 
     nama_toko: '', pemilik: '', no_hp: '', alamat: '', 
-    kabupaten: 'Pamekasan', kecamatan: '', total_terjual: 0 
+    kabupaten: 'Pamekasan', kecamatan: '', total_terjual: 0,
+    diinput_oleh: userAktif // <-- OTOMATIS TERISI AKUN YANG LOGIN
   })
 
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'outlets'), (snapshot) => {
+    const unsubOut = onSnapshot(collection(db, 'outlets'), (snapshot) => {
       setOutletList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
-    return () => unsub()
+    return () => unsubOut()
   }, [])
 
   const bukaModalTambah = () => {
     setModalType('tambah')
-    // Default Pamekasan, dan kecamatan dikosongkan agar user wajib milih
-    setForm({ nama_toko: '', pemilik: '', no_hp: '', alamat: '', kabupaten: 'Pamekasan', kecamatan: '', total_terjual: 0 })
+    setForm({ 
+      nama_toko: '', pemilik: '', no_hp: '', alamat: '', 
+      kabupaten: 'Pamekasan', kecamatan: '', total_terjual: 0, 
+      diinput_oleh: userAktif // Kunci identitas saat tambah data baru
+    })
     setShowModal(true)
   }
 
@@ -44,51 +53,48 @@ function Outlet() {
     setModalType('edit')
     setActiveId(outlet.id)
     setForm({ 
-      nama_toko: outlet.nama_toko, 
-      pemilik: outlet.pemilik, 
-      no_hp: outlet.no_hp, 
-      alamat: outlet.alamat, 
-      kabupaten: outlet.kabupaten || 'Pamekasan',
-      kecamatan: outlet.kecamatan || '',
-      total_terjual: outlet.total_terjual || 0 
+      nama_toko: outlet.nama_toko, pemilik: outlet.pemilik, no_hp: outlet.no_hp, alamat: outlet.alamat, 
+      kabupaten: outlet.kabupaten || 'Pamekasan', kecamatan: outlet.kecamatan || '', 
+      total_terjual: outlet.total_terjual || 0,
+      diinput_oleh: outlet.diinput_oleh || 'Sistem Lama' // Pertahankan identitas aslinya saat diedit
     })
     setShowModal(true)
   }
 
   const handleSimpan = async () => {
-    if (!form.nama_toko || !form.pemilik || !form.kecamatan) {
-      return Swal.fire({ icon: 'error', title: 'Oops...', text: 'Nama Toko, Pemilik, dan Kecamatan wajib diisi!' })
-    }
+    if (!form.nama_toko || !form.pemilik || !form.kecamatan) return Swal.fire('Oops...', 'Nama Toko, Pemilik, dan Kecamatan wajib diisi!', 'error')
 
     try {
       if (modalType === 'tambah') {
-        await addDoc(collection(db, 'outlets'), { ...form, total_terjual: Number(form.total_terjual) || 0 })
-        Swal.fire({ icon: 'success', title: 'Berhasil!', text: 'Outlet baru ditambahkan.', timer: 1500, showConfirmButton: false })
+        await addDoc(collection(db, 'outlets'), { ...form, total_terjual: Number(form.total_terjual) || 0, tanggal_input: new Date().toISOString() })
+        Swal.fire('Berhasil!', 'Outlet baru ditambahkan.', 'success')
       } else {
         await updateDoc(doc(db, 'outlets', activeId), { ...form, total_terjual: Number(form.total_terjual) })
-        Swal.fire({ icon: 'success', title: 'Diperbarui!', text: 'Data outlet berhasil diubah.', timer: 1500, showConfirmButton: false })
+        Swal.fire('Diperbarui!', 'Data outlet berhasil diubah.', 'success')
       }
       setShowModal(false)
-    } catch (error) { Swal.fire({ icon: 'error', title: 'Gagal', text: error.message }) }
+    } catch (error) { Swal.fire('Gagal', error.message, 'error') }
   }
 
   const handleHapus = (id, nama_toko) => {
     Swal.fire({
       title: 'Hapus Outlet?', text: `Yakin hapus data ${nama_toko}?`, icon: 'warning',
-      showCancelButton: true, confirmButtonColor: '#ef4444', cancelButtonColor: '#94a3b8', confirmButtonText: 'Ya, Hapus!'
+      showCancelButton: true, confirmButtonColor: '#ef4444', confirmButtonText: 'Ya, Hapus!'
     }).then(async (result) => {
       if (result.isConfirmed) {
         await deleteDoc(doc(db, 'outlets', id))
-        Swal.fire({ icon: 'success', title: 'Terhapus!', timer: 1500, showConfirmButton: false })
+        Swal.fire('Terhapus!', '', 'success')
       }
     })
   }
 
-  const dataTampil = outletList.filter(o => 
-    o.nama_toko.toLowerCase().includes(pencarian.toLowerCase()) || 
-    o.kecamatan?.toLowerCase().includes(pencarian.toLowerCase()) ||
-    o.kabupaten?.toLowerCase().includes(pencarian.toLowerCase())
-  )
+  const dataTampil = outletList.filter(o => {
+    const cocokKab = filterKab === 'Semua' ? true : o.kabupaten === filterKab
+    const cocokCari = o.nama_toko.toLowerCase().includes(pencarian.toLowerCase()) || 
+                      o.kecamatan?.toLowerCase().includes(pencarian.toLowerCase()) ||
+                      o.diinput_oleh?.toLowerCase().includes(pencarian.toLowerCase())
+    return cocokKab && cocokCari
+  })
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
@@ -106,41 +112,111 @@ function Outlet() {
         </button>
       </div>
 
-      {/* KONTEN */}
-      <div className="flex-1 overflow-y-auto p-4 md:p-6">
-        <div className="max-w-6xl mx-auto">
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 mb-6">
-             <input type="text" value={pencarian} onChange={(e) => setPencarian(e.target.value)} placeholder="🔍 Cari nama outlet, kecamatan, atau kabupaten..." className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium" />
+      {/* FILTER & TOGGLE VIEW */}
+      <div className="bg-white border-b border-slate-200 p-3 z-10 flex flex-col lg:flex-row gap-3 shadow-sm flex-shrink-0">
+        <div className="flex bg-slate-100 rounded-xl p-1 overflow-x-auto gap-1">
+          {['Semua', 'Bangkalan', 'Sampang', 'Pamekasan', 'Sumenep'].map(kab => (
+            <button key={kab} onClick={() => setFilterKab(kab)} className={`px-4 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${filterKab === kab ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-200'}`}>
+              {kab}
+            </button>
+          ))}
+        </div>
+        
+        <div className="flex flex-1 gap-2">
+          <input type="text" placeholder="🔍 Cari nama outlet, kecamatan, atau penginput..." value={pencarian} onChange={e => setPencarian(e.target.value)} className="flex-1 bg-slate-50 border border-slate-200 px-4 py-2 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium text-sm w-full min-w-0" />
+          
+          <div className="flex bg-slate-100 p-1 rounded-xl shrink-0">
+            <button onClick={() => setViewMode('card')} className={`p-2 rounded-lg text-sm transition-all ${viewMode === 'card' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:bg-slate-200'}`}>
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
+            </button>
+            <button onClick={() => setViewMode('list')} className={`p-2 rounded-lg text-sm transition-all ${viewMode === 'list' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:bg-slate-200'}`}>
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+            </button>
           </div>
+        </div>
+      </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {dataTampil.map(o => (
-              <div key={o.id} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 hover:shadow-md transition-all flex flex-col justify-between group">
-                <div className="flex justify-between items-start mb-3">
-                  <div>
-                    <h3 className="font-extrabold text-slate-800 text-lg uppercase tracking-tight">{o.nama_toko}</h3>
-                    <p className="text-sm font-bold text-indigo-600 mt-0.5">👤 {o.pemilik}</p>
-                  </div>
-                  <div className="bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg border border-emerald-200 text-center flex-shrink-0">
-                    <p className="text-[9px] font-bold tracking-wider">AKUMULASI LAKU</p>
-                    <p className="font-black text-xl leading-tight">{o.total_terjual}</p>
-                  </div>
+      {/* KONTEN OUTLET */}
+      <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
+        <div className="max-w-6xl mx-auto">
+          {dataTampil.length === 0 ? (
+             <div className="text-center py-12 bg-white rounded-2xl border border-slate-200 border-dashed">
+               <p className="text-slate-400 font-bold">Tidak ada data outlet ditemukan.</p>
+             </div>
+          ) : (
+            <>
+              {/* TAMPILAN KARTU */}
+              {viewMode === 'card' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 animate-in fade-in">
+                  {dataTampil.map(o => (
+                    <div key={o.id} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 hover:shadow-lg transition-all flex flex-col justify-between group">
+                      <div className="flex justify-between items-start mb-3">
+                        <div>
+                          <h3 className="font-extrabold text-slate-800 text-lg uppercase tracking-tight">{o.nama_toko}</h3>
+                          <p className="text-sm font-bold text-indigo-600 mt-0.5">👤 {o.pemilik}</p>
+                        </div>
+                        <div className="bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg border border-emerald-200 text-center flex-shrink-0">
+                          <p className="text-[9px] font-bold tracking-wider">AKUMULASI</p>
+                          <p className="font-black text-xl leading-tight">{o.total_terjual}</p>
+                        </div>
+                      </div>
+                      
+                      <div className="mb-4 space-y-2">
+                        <p className="text-xs font-bold text-slate-600 flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-md">
+                          <span className="text-base">📍</span> Kec. {o.kecamatan}, {o.kabupaten}
+                        </p>
+                        <div className="flex justify-between text-[10px] text-slate-500 font-bold border-t border-slate-100 pt-2">
+                          <span>📱 {o.no_hp || '-'}</span>
+                          <span className="text-blue-600 bg-blue-50 px-2 py-0.5 rounded">✍️ Oleh: {o.diinput_oleh}</span>
+                        </div>
+                      </div>
+                      
+                      <div className="flex gap-2 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity mt-auto">
+                        <button onClick={() => bukaModalEdit(o)} className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-sm transition-colors">Edit</button>
+                        <button onClick={() => handleHapus(o.id, o.nama_toko)} className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold py-2 rounded-xl text-sm border border-red-100">Hapus</button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                
-                <div className="mb-4">
-                  <p className="text-xs text-slate-500 flex items-center gap-1.5 mb-1"><span className="text-base">📱</span> {o.no_hp || '-'}</p>
-                  <p className="text-xs font-bold text-slate-600 flex items-center gap-1.5 bg-slate-100 p-1.5 rounded-md mt-2">
-                    <span className="text-base">📍</span> Kec. {o.kecamatan}, {o.kabupaten}
-                  </p>
+              )}
+
+              {/* TAMPILAN LIST */}
+              {viewMode === 'list' && (
+                <div className="flex flex-col gap-2 animate-in fade-in">
+                  {dataTampil.map(o => (
+                    <div key={o.id} className="bg-white rounded-xl shadow-sm border border-slate-200 p-3 md:p-4 flex items-center justify-between gap-4 hover:shadow-md transition-all">
+                      
+                      <div className="flex-1 min-w-0 pr-2">
+                        <h3 className="font-bold text-slate-800 text-sm truncate uppercase">{o.nama_toko} <span className="text-xs text-indigo-500 lowercase capitalize ml-1">({o.pemilik})</span></h3>
+                        <div className="flex gap-3 text-[10px] md:text-xs text-slate-500 truncate mt-1">
+                          <span>📍 {o.kecamatan}, {o.kabupaten}</span>
+                          <span className="hidden sm:inline">📱 {o.no_hp || '-'}</span>
+                          <span className="text-blue-600 font-bold">✍️ Oleh: {o.diinput_oleh}</span>
+                        </div>
+                      </div>
+                      
+                      <div className="bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100 shrink-0 text-center">
+                        <p className="text-[8px] font-bold text-emerald-600 uppercase">Akumulasi</p>
+                        <p className="font-black text-sm text-emerald-700">{o.total_terjual}</p>
+                      </div>
+
+                      <div className="flex gap-1.5 shrink-0">
+                        <button onClick={() => bukaModalEdit(o)} className="p-2 md:px-4 md:py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-xs transition-colors flex items-center" title="Edit">
+                          <svg className="w-4 h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                          <span className="hidden sm:inline">Edit</span>
+                        </button>
+                        <button onClick={() => handleHapus(o.id, o.nama_toko)} className="p-2 md:px-4 md:py-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-100 font-bold rounded-lg text-xs transition-colors flex items-center" title="Hapus">
+                          <svg className="w-4 h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                          <span className="hidden sm:inline">Hapus</span>
+                        </button>
+                      </div>
+
+                    </div>
+                  ))}
                 </div>
-                
-                <div className="flex gap-2 border-t border-slate-100 pt-4 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity mt-auto">
-                  <button onClick={() => bukaModalEdit(o)} className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-sm transition-colors">Edit</button>
-                  <button onClick={() => handleHapus(o.id, o.nama_toko)} className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold py-2 rounded-xl text-sm border border-red-100">Hapus</button>
-                </div>
-              </div>
-            ))}
-          </div>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -154,6 +230,15 @@ function Outlet() {
             </div>
             
             <div className="p-6 space-y-3 max-h-[75vh] overflow-y-auto">
+              
+              {/* INDIKATOR OTOMATIS SIAPA YANG MENGINPUT */}
+              <div className="bg-blue-50 p-3 rounded-xl border border-blue-200 mb-2 flex justify-between items-center shadow-inner">
+                <span className="text-xs font-bold text-blue-800">Sistem mendeteksi pembuat:</span>
+                <span className="bg-blue-600 text-white px-3 py-1 rounded-lg text-xs font-bold shadow-md">
+                  {form.diinput_oleh}
+                </span>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Nama Toko & Pemilik</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -162,31 +247,15 @@ function Outlet() {
                 </div>
               </div>
               
-              {/* OPSI WILAYAH OTOMATIS BERSARANG (CASCADING) */}
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Wilayah (Kabupaten & Kecamatan)</label>
                 <div className="grid grid-cols-2 gap-2">
-                  {/* Pilihan Kabupaten */}
-                  <select 
-                    value={form.kabupaten} 
-                    onChange={e => setForm({...form, kabupaten: e.target.value, kecamatan: ''})} 
-                    className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-sm text-blue-700"
-                  >
-                    {Object.keys(DATA_WILAYAH).map(kab => (
-                      <option key={kab} value={kab}>{kab}</option>
-                    ))}
+                  <select value={form.kabupaten} onChange={e => setForm({...form, kabupaten: e.target.value, kecamatan: ''})} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-sm text-blue-700">
+                    {Object.keys(DATA_WILAYAH).map(kab => <option key={kab} value={kab}>{kab}</option>)}
                   </select>
-                  
-                  {/* Pilihan Kecamatan menyesuaikan Kabupaten */}
-                  <select 
-                    value={form.kecamatan} 
-                    onChange={e => setForm({...form, kecamatan: e.target.value})} 
-                    className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-sm text-blue-700"
-                  >
-                    <option value="" disabled>-- Pilih Kecamatan --</option>
-                    {form.kabupaten && DATA_WILAYAH[form.kabupaten].map(kec => (
-                      <option key={kec} value={kec}>{kec}</option>
-                    ))}
+                  <select value={form.kecamatan} onChange={e => setForm({...form, kecamatan: e.target.value})} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-sm text-blue-700">
+                    <option value="" disabled>-- Kecamatan --</option>
+                    {form.kabupaten && DATA_WILAYAH[form.kabupaten].map(kec => <option key={kec} value={kec}>{kec}</option>)}
                   </select>
                 </div>
               </div>
