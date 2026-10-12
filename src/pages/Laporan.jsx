@@ -1,39 +1,37 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-// Import mesin Firebase
 import { collection, onSnapshot, query, orderBy } from 'firebase/firestore'
 import { db } from '../firebase'
 
 function Laporan() {
   const navigate = useNavigate()
   
-  // State untuk Tab
   const [tabAktif, setTabAktif] = useState('pemasukan')
-  // State untuk menampung data dari Awan
+  
+  // State Data Firebase
   const [pemasukanList, setPemasukanList] = useState([])
+  const [pengeluaranList, setPengeluaranList] = useState([])
 
   // ================= BACA DATA REAL-TIME FIREBASE =================
   useEffect(() => {
-    // Kita ambil koleksi 'transaksi', dan kita urutkan dari tanggal terbaru (descending)
-    const q = query(collection(db, 'transaksi'), orderBy('tanggal', 'desc'))
-    
-    const unsub = onSnapshot(q, (snapshot) => {
-      const dataAwan = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }))
-      setPemasukanList(dataAwan)
+    // 1. Ambil data Transaksi (Pemasukan)
+    const qMasuk = query(collection(db, 'transaksi'), orderBy('tanggal', 'desc'))
+    const unsubMasuk = onSnapshot(qMasuk, (snapshot) => {
+      setPemasukanList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+    })
+
+    // 2. Ambil data Pengeluaran
+    const qKeluar = query(collection(db, 'pengeluaran'), orderBy('tanggal', 'desc'))
+    const unsubKeluar = onSnapshot(qKeluar, (snapshot) => {
+      setPengeluaranList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
     
-    return () => unsub() // Bersihkan memori
+    return () => {
+      unsubMasuk()
+      unsubKeluar()
+    }
   }, [])
 
-  // Data Dummy Pengeluaran (Karena kita belum buat form inputnya)
-  const dummyKeluar = [
-    { id: 'OUT-001', tanggal: '12 Okt 2026, 07:30', sumber: 'Toko Fisik', ket: 'Beli Galon & Kopi', nominal: 35000 },
-  ]
-
-  // Fungsi untuk mengubah format tanggal bawaan mesin menjadi format rapi (contoh: 12 Okt 2026, 08:30)
   const formatTanggal = (isoString) => {
     if(!isoString) return 'Tanggal tidak diketahui'
     const date = new Date(isoString)
@@ -69,7 +67,7 @@ function Laporan() {
               onClick={() => setTabAktif('pengeluaran')}
               className={`flex-1 py-3 text-sm font-bold rounded-xl transition-all ${tabAktif === 'pengeluaran' ? 'bg-white text-red-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
-              📉 Pengeluaran
+              📉 Pengeluaran ({pengeluaranList.length})
             </button>
           </div>
         </div>
@@ -78,10 +76,10 @@ function Laporan() {
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           
           {tabAktif === 'pemasukan' ? (
-            /* RENDER TAB PEMASUKAN DARI FIREBASE */
+            /* RENDER TAB PEMASUKAN */
             pemasukanList.length === 0 ? (
               <div className="text-center py-10 bg-white rounded-2xl border border-slate-200 border-dashed">
-                <p className="text-slate-400 font-bold">Belum ada transaksi</p>
+                <p className="text-slate-400 font-bold">Belum ada transaksi pemasukan</p>
               </div>
             ) : (
               pemasukanList.map((trx) => (
@@ -93,13 +91,9 @@ function Laporan() {
                       </span>
                       <span className="ml-2 text-xs text-slate-400 font-medium">{formatTanggal(trx.tanggal)}</span>
                     </div>
-                    {/* Tampilkan ID Unik dari Firebase, potong 6 huruf saja agar rapi */}
                     <span className="text-xs font-bold text-slate-300">#{trx.id.substring(0,6).toUpperCase()}</span>
                   </div>
-                  
                   <h4 className="text-sm font-bold text-slate-800 mt-2">Kasir: {trx.petugas || 'Raden Lukman'}</h4>
-                  
-                  {/* Menampilkan detail item yang dibeli */}
                   <div className="mt-2 bg-slate-50 p-2 rounded-lg border border-slate-100">
                     <p className="text-xs font-bold text-slate-500 mb-1">Item terjual:</p>
                     <ul className="text-xs text-slate-700">
@@ -108,7 +102,6 @@ function Laporan() {
                       ))}
                     </ul>
                   </div>
-                  
                   <div className="flex justify-between items-end mt-3 pt-3 border-t border-slate-100">
                     <div>
                       <p className="text-xs text-slate-500 font-semibold mb-1">Metode: {trx.metode || 'Tunai'}</p>
@@ -123,25 +116,31 @@ function Laporan() {
               ))
             )
           ) : (
-            /* RENDER TAB PENGELUARAN (Masih Dummy) */
-            dummyKeluar.map((out) => (
-              <div key={out.id} className="bg-white rounded-2xl p-4 shadow-sm border-l-4 border-l-red-500 border-y border-r border-slate-200 hover:shadow-md transition-shadow">
-                <div className="flex justify-between items-start mb-2">
-                  <div>
-                    <span className="text-[10px] px-2 py-1 rounded-md font-bold bg-slate-100 text-slate-600">
-                      {out.sumber}
-                    </span>
-                    <span className="ml-2 text-xs text-slate-400 font-medium">{out.tanggal}</span>
-                  </div>
-                  <span className="text-xs font-bold text-slate-300">#{out.id}</span>
-                </div>
-                
-                <div className="flex justify-between items-center mt-3 pt-3 border-t border-slate-100">
-                  <h4 className="text-sm font-bold text-slate-800">{out.ket}</h4>
-                  <p className="text-lg font-black text-red-600">- Rp {out.nominal.toLocaleString('id-ID')}</p>
-                </div>
+            /* RENDER TAB PENGELUARAN DARI FIREBASE */
+            pengeluaranList.length === 0 ? (
+              <div className="text-center py-10 bg-white rounded-2xl border border-slate-200 border-dashed">
+                <p className="text-slate-400 font-bold">Belum ada catatan pengeluaran</p>
               </div>
-            ))
+            ) : (
+              pengeluaranList.map((out) => (
+                <div key={out.id} className="bg-white rounded-2xl p-4 shadow-sm border-l-4 border-l-red-500 border-y border-r border-slate-200 hover:shadow-md transition-shadow">
+                  <div className="flex justify-between items-start mb-2">
+                    <div>
+                      <span className="text-[10px] px-2 py-1 rounded-md font-bold bg-slate-100 text-slate-600">
+                        {out.sumber}
+                      </span>
+                      <span className="ml-2 text-xs text-slate-400 font-medium">{formatTanggal(out.tanggal)}</span>
+                    </div>
+                    <span className="text-xs font-bold text-slate-300">#{out.id.substring(0,6).toUpperCase()}</span>
+                  </div>
+                  
+                  <div className="flex justify-between items-center mt-3 pt-3 border-t border-slate-100">
+                    <h4 className="text-sm font-bold text-slate-800">{out.ket}</h4>
+                    <p className="text-lg font-black text-red-600">- Rp {out.nominal?.toLocaleString('id-ID')}</p>
+                  </div>
+                </div>
+              ))
+            )
           )}
 
         </div>

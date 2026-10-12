@@ -1,8 +1,9 @@
-// Import fungsi Firebase
 import { initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
+// Tambahan Baru: Import fungsi Authentication (Keamanan)
+import { getAuth } from "firebase/auth";
 
-// PASTIKAN ANDA MENGGANTI BAGIAN INI DENGAN KODE YANG ANDA COPY DARI FIREBASE TADI
+// PERHATIAN: JANGAN UBAH BAGIAN INI, TETAP GUNAKAN KODE API KEY MILIK ANDA
 const firebaseConfig = {
   apiKey: "AIzaSyATA4MgppSL-KttW88OLPP6WOpaPQ6xDNY",
   authDomain: "hisyam-parfum-v2.firebaseapp.com",
@@ -12,6 +13,9 @@ const firebaseConfig = {
   appId: "1:141411283944:web:717d4e764a328a3e656a5d"
 };
 
-// Nyalakan Firebase dan Firestore
+
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
+
+// Tambahan Baru: Menyalakan mesin keamanan
+export const auth = getAuth(app);

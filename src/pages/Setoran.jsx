@@ -1,0 +1,219 @@
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { collection, onSnapshot, addDoc, query, orderBy } from 'firebase/firestore'
+import { db } from '../firebase'
+import Swal from 'sweetalert2'
+
+function Setoran() {
+  const navigate = useNavigate()
+  
+  // State Hari Ini
+  const [totalTunai, setTotalTunai] = useState(0)
+  const [totalQRIS, setTotalQRIS] = useState(0)
+  const [totalTransfer, setTotalTransfer] = useState(0)
+  const [pengeluaranKasir, setPengeluaranKasir] = useState(0) // Hanya pengeluaran toko/fisik
+  const [trxCount, setTrxCount] = useState(0)
+
+  // State Riwayat Shift
+  const [riwayatShift, setRiwayatShift] = useState([])
+
+  // ================= BACA DATA FIREBASE (REAL-TIME) =================
+  useEffect(() => {
+    const hariIni = new Date().toISOString().split('T')[0]
+
+    // 1. Baca Transaksi Hari Ini
+    const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
+      let tunai = 0, qris = 0, transfer = 0, count = 0
+      
+      snapshot.docs.forEach(doc => {
+        const data = doc.data()
+        if (data.tanggal && data.tanggal.startsWith(hariIni)) {
+          count++
+          if (data.metode === 'Tunai') tunai += data.omset
+          else if (data.metode === 'QRIS') qris += data.omset
+          else if (data.metode === 'Transfer') transfer += data.omset
+        }
+      })
+      
+      setTotalTunai(tunai)
+      setTotalQRIS(qris)
+      setTotalTransfer(transfer)
+      setTrxCount(count)
+    })
+
+    // 2. Baca Pengeluaran Hari Ini (Khusus Toko Fisik)
+    const unsubKeluar = onSnapshot(collection(db, 'pengeluaran'), (snapshot) => {
+      let keluarLaci = 0
+      snapshot.docs.forEach(doc => {
+        const data = doc.data()
+        // Hanya kurangi laci jika pengeluaran bersumber dari Toko Fisik (Kasir)
+        if (data.tanggal && data.tanggal.startsWith(hariIni) && data.sumber === 'Toko Fisik') {
+          keluarLaci += (data.nominal || 0)
+        }
+      })
+      setPengeluaranKasir(keluarLaci)
+    })
+
+    // 3. Baca Riwayat Shift yang Pernah Disimpan
+    const qShift = query(collection(db, 'laporan_shift'), orderBy('waktu_tutup', 'desc'))
+    const unsubShift = onSnapshot(qShift, (snapshot) => {
+      setRiwayatShift(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+    })
+
+    return () => { unsubTrx(); unsubKeluar(); unsubShift() }
+  }, [])
+
+  // ================= KALKULASI UANG LACI =================
+  // Uang Laci Fisik = (Total Tunai - Pengeluaran Toko)
+  const uangLaciSeharusnya = totalTunai - pengeluaranKasir
+  const omsetKotorTotal = totalTunai + totalQRIS + totalTransfer
+
+  const formatTanggal = (isoString) => {
+    const date = new Date(isoString)
+    return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+
+  // ================= PROSES TUTUP SHIFT =================
+  const handleTutupShift = () => {
+    if (trxCount === 0) {
+      return Swal.fire({ icon: 'warning', title: 'Kosong', text: 'Belum ada transaksi hari ini.' })
+    }
+
+    Swal.fire({
+      title: 'Tutup Shift Sekarang?',
+      html: `Uang fisik yang harus ada di laci kasir: <br/><b style="font-size:24px; color:#10b981;">Rp ${uangLaciSeharusnya.toLocaleString('id-ID')}</b><br/><br/>Tindakan ini akan menyimpan laporan ini secara permanen ke sistem.`,
+      icon: 'info',
+      showCancelButton: true,
+      confirmButtonColor: '#4f46e5',
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: 'Ya, Simpan Laporan!',
+      cancelButtonText: 'Batal'
+    }).then(async (result) => {
+      if (result.isConfirmed) {
+        try {
+          // Simpan Rekap ke Firebase
+          await addDoc(collection(db, 'laporan_shift'), {
+            waktu_tutup: new Date().toISOString(),
+            petugas: 'Raden Lukman',
+            total_struk: trxCount,
+            total_tunai: totalTunai,
+            total_qris: totalQRIS,
+            total_transfer: totalTransfer,
+            pengeluaran_laci: pengeluaranKasir,
+            setoran_tunai: uangLaciSeharusnya,
+            omset_kotor: omsetKotorTotal
+          })
+          
+          Swal.fire({ icon: 'success', title: 'Shift Ditutup!', text: 'Laporan Setoran berhasil diarsipkan.', timer: 2000, showConfirmButton: false })
+        } catch (error) {
+          Swal.fire({ icon: 'error', title: 'Gagal', text: error.message })
+        }
+      }
+    })
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col font-sans relative">
+      
+      {/* HEADER */}
+      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 sticky top-0">
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full transition-colors shadow-sm">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+          </button>
+          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Setoran & Tutup Shift</h1>
+        </div>
+        <div className="bg-emerald-100 text-emerald-800 px-4 py-1.5 rounded-full font-bold text-sm border border-emerald-200">
+          Kasir Aktif
+        </div>
+      </div>
+
+      <div className="flex-1 p-4 md:p-6 max-w-6xl mx-auto w-full grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        {/* KOLOM KIRI: STATUS SHIFT BERJALAN */}
+        <div className="space-y-4">
+          <h2 className="text-lg font-bold text-slate-800">Status Transaksi Hari Ini</h2>
+          
+          <div className="grid grid-cols-3 gap-3">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+              <p className="text-xs font-bold text-slate-500 mb-1">💵 Tunai Masuk</p>
+              <h3 className="text-lg font-black text-slate-800">Rp {totalTunai.toLocaleString('id-ID')}</h3>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+              <p className="text-xs font-bold text-slate-500 mb-1">📱 Masuk QRIS</p>
+              <h3 className="text-lg font-black text-indigo-600">Rp {totalQRIS.toLocaleString('id-ID')}</h3>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+              <p className="text-xs font-bold text-slate-500 mb-1">💳 Transfer</p>
+              <h3 className="text-lg font-black text-blue-600">Rp {totalTransfer.toLocaleString('id-ID')}</h3>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl shadow-md border-2 border-indigo-100 relative overflow-hidden">
+            <div className="flex justify-between items-center mb-4 pb-4 border-b border-slate-100">
+              <p className="text-sm font-bold text-slate-600">Dikurangi Pengeluaran Laci (Toko):</p>
+              <p className="text-lg font-black text-red-500">- Rp {pengeluaranKasir.toLocaleString('id-ID')}</p>
+            </div>
+            
+            <div className="flex justify-between items-end">
+              <div>
+                <p className="text-xs font-bold text-indigo-500 uppercase tracking-wider mb-1">Uang Fisik Wajib Disetor</p>
+                <h2 className="text-4xl font-black text-emerald-600 leading-none">Rp {uangLaciSeharusnya.toLocaleString('id-ID')}</h2>
+              </div>
+              <div className="text-right">
+                <p className="text-[10px] font-bold text-slate-400">Total Transaksi</p>
+                <p className="text-sm font-bold text-slate-700">{trxCount} Struk</p>
+              </div>
+            </div>
+
+            <button 
+              onClick={handleTutupShift}
+              disabled={trxCount === 0}
+              className="w-full mt-6 bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-700 hover:to-blue-800 text-white py-4 rounded-xl font-bold text-lg shadow-lg disabled:opacity-50 transition-all transform hover:-translate-y-1"
+            >
+              🔐 TUTUP SHIFT & REKAP SEKARANG
+            </button>
+          </div>
+        </div>
+
+        {/* KOLOM KANAN: RIWAYAT SETORAN */}
+        <div className="space-y-4 flex flex-col h-full">
+          <h2 className="text-lg font-bold text-slate-800">Arsip Tutup Shift / Setoran</h2>
+          
+          <div className="bg-white flex-1 rounded-2xl shadow-sm border border-slate-200 p-4 overflow-y-auto">
+            {riwayatShift.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-slate-400 font-bold">Belum ada riwayat setoran.</div>
+            ) : (
+              <div className="space-y-3">
+                {riwayatShift.map((shift) => (
+                  <div key={shift.id} className="p-4 rounded-xl border border-slate-100 bg-slate-50 hover:bg-white hover:shadow-md transition-all">
+                    <div className="flex justify-between items-start mb-3 border-b border-slate-200 pb-2">
+                      <div>
+                        <h4 className="font-bold text-slate-800 text-sm">{formatTanggal(shift.waktu_tutup)}</h4>
+                        <p className="text-xs text-slate-500">Kasir: {shift.petugas}</p>
+                      </div>
+                      <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-2 py-1 rounded-md">{shift.total_struk} Transaksi</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <p className="text-slate-500 font-bold mb-0.5">Setoran Tunai (Fisik)</p>
+                        <p className="font-black text-emerald-600 text-sm">Rp {shift.setoran_tunai?.toLocaleString('id-ID')}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-slate-500 font-bold mb-0.5">Total Omset Kotor</p>
+                        <p className="font-black text-indigo-600 text-sm">Rp {shift.omset_kotor?.toLocaleString('id-ID')}</p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+      </div>
+    </div>
+  )
+}
+
+export default Setoran
