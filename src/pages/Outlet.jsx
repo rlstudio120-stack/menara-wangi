@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore'
-import { db, auth } from '../firebase' // <-- BARU: Import auth untuk mendeteksi siapa yang login
+import { db, auth } from '../firebase'
 import Swal from 'sweetalert2'
+import * as XLSX from 'xlsx' // <-- BARU: Library untuk Excel
 
 const DATA_WILAYAH = {
   "Bangkalan": ["Arosbaya", "Bangkalan", "Blega", "Burneh", "Galis", "Geger", "Kamal", "Klampis", "Kokop", "Konang", "Kwanyar", "Labang", "Modung", "Sepulu", "Socah", "Tanah Merah", "Tanjung Bumi", "Tragah"],
@@ -13,8 +14,9 @@ const DATA_WILAYAH = {
 
 function Outlet() {
   const navigate = useNavigate()
-  const [outletList, setOutletList] = useState([])
+  const fileInputRef = useRef(null) // Referensi untuk input file tersembunyi
   
+  const [outletList, setOutletList] = useState([])
   const [pencarian, setPencarian] = useState('')
   const [filterKab, setFilterKab] = useState('Semua') 
   const [viewMode, setViewMode] = useState('list') 
@@ -23,13 +25,12 @@ function Outlet() {
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
   
-  // Deteksi otomatis siapa yang sedang login saat ini (Ambil emailnya)
   const userAktif = auth.currentUser ? auth.currentUser.email : 'Sistem'
 
   const [form, setForm] = useState({ 
     nama_toko: '', pemilik: '', no_hp: '', alamat: '', 
     kabupaten: 'Pamekasan', kecamatan: '', total_terjual: 0,
-    diinput_oleh: userAktif // <-- OTOMATIS TERISI AKUN YANG LOGIN
+    diinput_oleh: userAktif 
   })
 
   useEffect(() => {
@@ -39,13 +40,105 @@ function Outlet() {
     return () => unsubOut()
   }, [])
 
+  // ================= FITUR EXCEL (BARU) =================
+
+  // 1. Fungsi Download Template
+  const downloadTemplate = () => {
+    // Definisi kolom sesuai struktur database kita
+    const dataTemplate = [{
+      Nama_Toko: "Toko Barokah Contoh",
+      Pemilik: "Bapak Budi",
+      Kabupaten: "Pamekasan",
+      Kecamatan: "Pademawu",
+      No_HP: "081234567890",
+      Alamat: "Jl. Raya Pademawu No. 1",
+      Akumulasi_Awal: 0
+    }]
+
+    const worksheet = XLSX.utils.json_to_sheet(dataTemplate)
+    
+    // Melebarkan kolom secara otomatis agar rapi saat dibuka
+    worksheet['!cols'] = [{wch: 25}, {wch: 20}, {wch: 15}, {wch: 15}, {wch: 15}, {wch: 30}, {wch: 15}]
+
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Data_Outlet")
+    XLSX.writeFile(workbook, "Template_Import_Outlet.xlsx")
+  }
+
+  // 2. Fungsi Proses Upload Excel
+  const handleFileUpload = (e) => {
+    const file = e.target.files[0]
+    if (!file) return
+
+    const reader = new FileReader()
+    reader.onload = async (event) => {
+      try {
+        const data = new Uint8Array(event.target.result)
+        const workbook = XLSX.read(data, { type: 'array' })
+        const sheetName = workbook.SheetNames[0]
+        const worksheet = workbook.Sheets[sheetName]
+        const json = XLSX.utils.sheet_to_json(worksheet)
+
+        if (json.length === 0) {
+          return Swal.fire('Kosong', 'File Excel Anda kosong!', 'warning')
+        }
+
+        const konfirmasi = await Swal.fire({
+          title: 'Siap Mengimpor?',
+          html: `Ditemukan <b>${json.length}</b> data outlet di dalam file Excel.<br/>Lanjutkan proses import?`,
+          icon: 'question',
+          showCancelButton: true,
+          confirmButtonText: 'Ya, Import Sekarang!'
+        })
+
+        if (konfirmasi.isConfirmed) {
+          // Tampilkan loading karena upload ratusan data butuh 1-2 detik
+          Swal.fire({ title: 'Memproses...', text: 'Jangan tutup halaman ini.', allowOutsideClick: false })
+          Swal.showLoading()
+
+          let sukses = 0
+          let gagal = 0
+
+          // Looping data Excel untuk dimasukkan ke Firebase
+          for (const row of json) {
+            try {
+              if (row.Nama_Toko) { // Pastikan kolom nama toko tidak kosong
+                await addDoc(collection(db, 'outlets'), {
+                  nama_toko: row.Nama_Toko || 'Tanpa Nama',
+                  pemilik: row.Pemilik || '-',
+                  kabupaten: row.Kabupaten || 'Pamekasan',
+                  kecamatan: row.Kecamatan || '-',
+                  no_hp: row.No_HP ? String(row.No_HP) : '', // Pastikan jadi text
+                  alamat: row.Alamat || '-',
+                  total_terjual: Number(row.Akumulasi_Awal) || 0,
+                  diinput_oleh: userAktif, // Tercatat masuk oleh orang yg meng-upload
+                  tanggal_input: new Date().toISOString()
+                })
+                sukses++
+              }
+            } catch (err) { gagal++ }
+          }
+
+          Swal.fire({
+            icon: 'success',
+            title: 'Selesai!',
+            html: `Berhasil tersimpan: <b>${sukses}</b> Outlet.<br/>Gagal: <b>${gagal}</b>.`
+          })
+        }
+      } catch (error) {
+        Swal.fire('Error File', 'Terjadi kesalahan saat membaca file Excel.', 'error')
+      }
+      
+      // Kosongkan input agar bisa upload file yang sama jika diperlukan
+      e.target.value = null 
+    }
+    reader.readAsArrayBuffer(file)
+  }
+
+  // ================= FUNGSI CRUD STANDAR =================
   const bukaModalTambah = () => {
     setModalType('tambah')
-    setForm({ 
-      nama_toko: '', pemilik: '', no_hp: '', alamat: '', 
-      kabupaten: 'Pamekasan', kecamatan: '', total_terjual: 0, 
-      diinput_oleh: userAktif // Kunci identitas saat tambah data baru
-    })
+    setForm({ nama_toko: '', pemilik: '', no_hp: '', alamat: '', kabupaten: 'Pamekasan', kecamatan: '', total_terjual: 0, diinput_oleh: userAktif })
     setShowModal(true)
   }
 
@@ -56,7 +149,7 @@ function Outlet() {
       nama_toko: outlet.nama_toko, pemilik: outlet.pemilik, no_hp: outlet.no_hp, alamat: outlet.alamat, 
       kabupaten: outlet.kabupaten || 'Pamekasan', kecamatan: outlet.kecamatan || '', 
       total_terjual: outlet.total_terjual || 0,
-      diinput_oleh: outlet.diinput_oleh || 'Sistem Lama' // Pertahankan identitas aslinya saat diedit
+      diinput_oleh: outlet.diinput_oleh || 'Sistem Lama' 
     })
     setShowModal(true)
   }
@@ -99,17 +192,30 @@ function Outlet() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      {/* HEADER */}
-      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
+      {/* HEADER UTAMA */}
+      <div className="bg-white shadow-sm p-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-3 z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Database Outlet</h1>
+          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Database Outlet</h1>
         </div>
-        <button onClick={bukaModalTambah} className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
-          + Outlet Baru
-        </button>
+        
+        {/* GRUP TOMBOL AKSI: DOWNLOAD TEMPLATE, UPLOAD EXCEL, TAMBAH MANUAL */}
+        <div className="flex flex-wrap gap-2 w-full md:w-auto">
+          {/* Input file Excel tersembunyi */}
+          <input type="file" accept=".xlsx, .xls" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+          
+          <button onClick={downloadTemplate} className="flex-1 md:flex-none bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-3 py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
+            ⬇️ Template Excel
+          </button>
+          <button onClick={() => fileInputRef.current.click()} className="flex-1 md:flex-none bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
+            ⬆️ Upload Excel
+          </button>
+          <button onClick={bukaModalTambah} className="w-full md:w-auto bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
+            + Input Manual
+          </button>
+        </div>
       </div>
 
       {/* FILTER & TOGGLE VIEW */}
@@ -124,7 +230,6 @@ function Outlet() {
         
         <div className="flex flex-1 gap-2">
           <input type="text" placeholder="🔍 Cari nama outlet, kecamatan, atau penginput..." value={pencarian} onChange={e => setPencarian(e.target.value)} className="flex-1 bg-slate-50 border border-slate-200 px-4 py-2 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium text-sm w-full min-w-0" />
-          
           <div className="flex bg-slate-100 p-1 rounded-xl shrink-0">
             <button onClick={() => setViewMode('card')} className={`p-2 rounded-lg text-sm transition-all ${viewMode === 'card' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:bg-slate-200'}`}>
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
@@ -220,7 +325,7 @@ function Outlet() {
         </div>
       </div>
 
-      {/* ================= MODAL TAMBAH/EDIT ================= */}
+      {/* ================= MODAL TAMBAH/EDIT MANUAL ================= */}
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200 overflow-hidden">
@@ -230,13 +335,9 @@ function Outlet() {
             </div>
             
             <div className="p-6 space-y-3 max-h-[75vh] overflow-y-auto">
-              
-              {/* INDIKATOR OTOMATIS SIAPA YANG MENGINPUT */}
-              <div className="bg-blue-50 p-3 rounded-xl border border-blue-200 mb-2 flex justify-between items-center shadow-inner">
+              <div className="bg-blue-50 p-3 rounded-xl border border-blue-100 mb-2 flex justify-between items-center shadow-inner">
                 <span className="text-xs font-bold text-blue-800">Sistem mendeteksi pembuat:</span>
-                <span className="bg-blue-600 text-white px-3 py-1 rounded-lg text-xs font-bold shadow-md">
-                  {form.diinput_oleh}
-                </span>
+                <span className="bg-blue-600 text-white px-3 py-1 rounded-lg text-xs font-bold shadow-md">{form.diinput_oleh}</span>
               </div>
 
               <div>
