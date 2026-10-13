@@ -146,9 +146,11 @@ function Dashboard() {
             <li onClick={() => pindahHalaman('/kanvas')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">🛵 Kanvas & Penagihan</li>
             <li onClick={() => pindahHalaman('/laporan')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">📊 Laporan Rinci</li>
             <li onClick={() => pindahHalaman('/setoran')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">🔐 Setoran & Shift</li>
+            <li onClick={() => pindahHalaman('/setoran-sales')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">💰 Setoran & Pantau Tas Sales</li>
+            <li onClick={() => pindahHalaman('/pengaturan')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm">⚙️ Pengaturan Bisnis</li>
             <li onClick={() => pindahHalaman('/log')} className="hover:bg-indigo-800/50 p-3 rounded-xl font-bold cursor-pointer transition-colors text-indigo-200 text-sm flex justify-between items-center mt-4 border-t border-indigo-800 pt-4">
-  <span>🛡️ Log Aktivitas</span>
-</li>
+            <span>🛡️ Log Aktivitas</span>
+            </li>
           </ul>
           
         </div>

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { db, auth } from '../firebase'
 import Swal from 'sweetalert2'
-import * as XLSX from 'xlsx' // <-- BARU: Library untuk Excel
+import * as XLSX from 'xlsx'
 
 const DATA_WILAYAH = {
   "Bangkalan": ["Arosbaya", "Bangkalan", "Blega", "Burneh", "Galis", "Geger", "Kamal", "Klampis", "Kokop", "Konang", "Kwanyar", "Labang", "Modung", "Sepulu", "Socah", "Tanah Merah", "Tanjung Bumi", "Tragah"],
@@ -14,7 +14,7 @@ const DATA_WILAYAH = {
 
 function Outlet() {
   const navigate = useNavigate()
-  const fileInputRef = useRef(null) // Referensi untuk input file tersembunyi
+  const fileInputRef = useRef(null)
   
   const [outletList, setOutletList] = useState([])
   const [pencarian, setPencarian] = useState('')
@@ -40,11 +40,8 @@ function Outlet() {
     return () => unsubOut()
   }, [])
 
-  // ================= FITUR EXCEL (BARU) =================
-
-  // 1. Fungsi Download Template
+  // ================= FITUR EXCEL =================
   const downloadTemplate = () => {
-    // Definisi kolom sesuai struktur database kita
     const dataTemplate = [{
       Nama_Toko: "Toko Barokah Contoh",
       Pemilik: "Bapak Budi",
@@ -54,18 +51,13 @@ function Outlet() {
       Alamat: "Jl. Raya Pademawu No. 1",
       Akumulasi_Awal: 0
     }]
-
     const worksheet = XLSX.utils.json_to_sheet(dataTemplate)
-    
-    // Melebarkan kolom secara otomatis agar rapi saat dibuka
     worksheet['!cols'] = [{wch: 25}, {wch: 20}, {wch: 15}, {wch: 15}, {wch: 15}, {wch: 30}, {wch: 15}]
-
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, worksheet, "Data_Outlet")
     XLSX.writeFile(workbook, "Template_Import_Outlet.xlsx")
   }
 
-  // 2. Fungsi Proses Upload Excel
   const handleFileUpload = (e) => {
     const file = e.target.files[0]
     if (!file) return
@@ -79,39 +71,34 @@ function Outlet() {
         const worksheet = workbook.Sheets[sheetName]
         const json = XLSX.utils.sheet_to_json(worksheet)
 
-        if (json.length === 0) {
-          return Swal.fire('Kosong', 'File Excel Anda kosong!', 'warning')
-        }
+        if (json.length === 0) return Swal.fire('Kosong', 'File Excel Anda kosong!', 'warning')
 
         const konfirmasi = await Swal.fire({
           title: 'Siap Mengimpor?',
-          html: `Ditemukan <b>${json.length}</b> data outlet di dalam file Excel.<br/>Lanjutkan proses import?`,
-          icon: 'question',
-          showCancelButton: true,
-          confirmButtonText: 'Ya, Import Sekarang!'
+          html: `Ditemukan <b>${json.length}</b> data outlet.<br/>Lanjutkan proses import?`,
+          icon: 'question', showCancelButton: true, confirmButtonText: 'Ya, Import Sekarang!'
         })
 
         if (konfirmasi.isConfirmed) {
-          // Tampilkan loading karena upload ratusan data butuh 1-2 detik
           Swal.fire({ title: 'Memproses...', text: 'Jangan tutup halaman ini.', allowOutsideClick: false })
           Swal.showLoading()
 
           let sukses = 0
           let gagal = 0
 
-          // Looping data Excel untuk dimasukkan ke Firebase
           for (const row of json) {
             try {
-              if (row.Nama_Toko) { // Pastikan kolom nama toko tidak kosong
+              if (row.Nama_Toko) { 
                 await addDoc(collection(db, 'outlets'), {
-                  nama_toko: row.Nama_Toko || 'Tanpa Nama',
-                  pemilik: row.Pemilik || '-',
-                  kabupaten: row.Kabupaten || 'Pamekasan',
-                  kecamatan: row.Kecamatan || '-',
-                  no_hp: row.No_HP ? String(row.No_HP) : '', // Pastikan jadi text
-                  alamat: row.Alamat || '-',
+                  // PERBAIKAN: Memaksa semua inputan dari Excel menjadi String (Teks) dengan fungsi String()
+                  nama_toko: String(row.Nama_Toko || 'Tanpa Nama'),
+                  pemilik: String(row.Pemilik || '-'),
+                  kabupaten: String(row.Kabupaten || 'Pamekasan'),
+                  kecamatan: String(row.Kecamatan || '-'),
+                  no_hp: row.No_HP ? String(row.No_HP) : '', 
+                  alamat: String(row.Alamat || '-'),
                   total_terjual: Number(row.Akumulasi_Awal) || 0,
-                  diinput_oleh: userAktif, // Tercatat masuk oleh orang yg meng-upload
+                  diinput_oleh: userAktif, 
                   tanggal_input: new Date().toISOString()
                 })
                 sukses++
@@ -119,17 +106,11 @@ function Outlet() {
             } catch (err) { gagal++ }
           }
 
-          Swal.fire({
-            icon: 'success',
-            title: 'Selesai!',
-            html: `Berhasil tersimpan: <b>${sukses}</b> Outlet.<br/>Gagal: <b>${gagal}</b>.`
-          })
+          Swal.fire({ icon: 'success', title: 'Selesai!', html: `Berhasil tersimpan: <b>${sukses}</b> Outlet.<br/>Gagal: <b>${gagal}</b>.` })
         }
       } catch (error) {
         Swal.fire('Error File', 'Terjadi kesalahan saat membaca file Excel.', 'error')
       }
-      
-      // Kosongkan input agar bisa upload file yang sama jika diperlukan
       e.target.value = null 
     }
     reader.readAsArrayBuffer(file)
@@ -159,10 +140,20 @@ function Outlet() {
 
     try {
       if (modalType === 'tambah') {
-        await addDoc(collection(db, 'outlets'), { ...form, total_terjual: Number(form.total_terjual) || 0, tanggal_input: new Date().toISOString() })
+        // Memaksa tipe string saat tambah manual
+        await addDoc(collection(db, 'outlets'), { 
+          ...form, 
+          nama_toko: String(form.nama_toko),
+          total_terjual: Number(form.total_terjual) || 0, 
+          tanggal_input: new Date().toISOString() 
+        })
         Swal.fire('Berhasil!', 'Outlet baru ditambahkan.', 'success')
       } else {
-        await updateDoc(doc(db, 'outlets', activeId), { ...form, total_terjual: Number(form.total_terjual) })
+        await updateDoc(doc(db, 'outlets', activeId), { 
+          ...form, 
+          nama_toko: String(form.nama_toko),
+          total_terjual: Number(form.total_terjual) 
+        })
         Swal.fire('Diperbarui!', 'Data outlet berhasil diubah.', 'success')
       }
       setShowModal(false)
@@ -181,11 +172,16 @@ function Outlet() {
     })
   }
 
+  // ================= FILTER PENCARIAN ANTI-CRASH =================
   const dataTampil = outletList.filter(o => {
     const cocokKab = filterKab === 'Semua' ? true : o.kabupaten === filterKab
-    const cocokCari = o.nama_toko.toLowerCase().includes(pencarian.toLowerCase()) || 
-                      o.kecamatan?.toLowerCase().includes(pencarian.toLowerCase()) ||
-                      o.diinput_oleh?.toLowerCase().includes(pencarian.toLowerCase())
+    
+    // PERBAIKAN: Membungkus semua dengan String() agar fungsi toLowerCase() tidak error saat membaca data berupa angka
+    const cariLower = String(pencarian).toLowerCase()
+    const cocokCari = String(o.nama_toko || '').toLowerCase().includes(cariLower) || 
+                      String(o.kecamatan || '').toLowerCase().includes(cariLower) ||
+                      String(o.diinput_oleh || '').toLowerCase().includes(cariLower)
+                      
     return cocokKab && cocokCari
   })
 
@@ -201,11 +197,8 @@ function Outlet() {
           <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Database Outlet</h1>
         </div>
         
-        {/* GRUP TOMBOL AKSI: DOWNLOAD TEMPLATE, UPLOAD EXCEL, TAMBAH MANUAL */}
         <div className="flex flex-wrap gap-2 w-full md:w-auto">
-          {/* Input file Excel tersembunyi */}
           <input type="file" accept=".xlsx, .xls" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
-          
           <button onClick={downloadTemplate} className="flex-1 md:flex-none bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-3 py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
             ⬇️ Template Excel
           </button>
@@ -325,7 +318,7 @@ function Outlet() {
         </div>
       </div>
 
-      {/* ================= MODAL TAMBAH/EDIT MANUAL ================= */}
+      {/* ================= MODAL TAMBAH/EDIT ================= */}
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200 overflow-hidden">
@@ -335,6 +328,7 @@ function Outlet() {
             </div>
             
             <div className="p-6 space-y-3 max-h-[75vh] overflow-y-auto">
+              
               <div className="bg-blue-50 p-3 rounded-xl border border-blue-100 mb-2 flex justify-between items-center shadow-inner">
                 <span className="text-xs font-bold text-blue-800">Sistem mendeteksi pembuat:</span>
                 <span className="bg-blue-600 text-white px-3 py-1 rounded-lg text-xs font-bold shadow-md">{form.diinput_oleh}</span>

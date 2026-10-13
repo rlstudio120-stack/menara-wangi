@@ -15,6 +15,8 @@ import Outlet from './pages/Outlet'
 import Kanvas from './pages/Kanvas'
 import Sales from './pages/Sales'
 import LogAktivitas from './pages/LogAktivitas'
+import SetoranSales from './pages/SetoranSales'
+import Pengaturan from './pages/Pengaturan'
 
 function App() {
   const [user, setUser] = useState(null)
@@ -84,6 +86,9 @@ function App() {
         <Route path="/kanvas" element={<ProtectedRoute><Kanvas /></ProtectedRoute>} />
         <Route path="/sales" element={<ProtectedRoute><Sales /></ProtectedRoute>} />
         <Route path="/log" element={<ProtectedRoute><LogAktivitas /></ProtectedRoute>} />
+        <Route path="/setoran" element={<ProtectedRoute><SetoranSales /></ProtectedRoute>} />
+        <Route path="/setoran-sales" element={<ProtectedRoute><SetoranSales /></ProtectedRoute>} />
+        <Route path="/pengaturan" element={<ProtectedRoute><Pengaturan /></ProtectedRoute>} />
       </Routes>
     </Router>
   )

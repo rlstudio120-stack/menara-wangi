@@ -25,8 +25,14 @@ function Setoran() {
     const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
       let tunai = 0, qris = 0, transfer = 0, count = 0
       
-      snapshot.docs.forEach(doc => {
-        const data = doc.data()
+      // Ambil semua dokumen
+      const semuaTransaksi = snapshot.docs.map(doc => doc.data())
+      
+      // PERBAIKAN: Singkirkan transaksi Kanvas! 
+      // Hanya biarkan transaksi toko (yang tidak punya sumber atau yang sumbernya Toko)
+      const transaksiKhususToko = semuaTransaksi.filter(t => t.sumber !== 'Kanvas (Lapangan)')
+
+      transaksiKhususToko.forEach(data => {
         if (data.tanggal && data.tanggal.startsWith(hariIni)) {
           count++
           if (data.metode === 'Tunai') tunai += data.omset
@@ -152,7 +158,7 @@ function Setoran() {
           <div className="bg-white p-5 rounded-2xl shadow-md border-2 border-indigo-100 relative overflow-hidden">
             <div className="flex justify-between items-center mb-4 pb-4 border-b border-slate-100">
               <p className="text-sm font-bold text-slate-600">Dikurangi Pengeluaran Laci (Toko):</p>
-              <p className="text-lg font-black text-red-500">- Rp {pengeluaranKasir.toLocaleString('id-ID')}</p>
+              <p className="text-lg font-black text-red-500">Rp {pengeluaranKasir.toLocaleString('id-ID')}</p>
             </div>
             
             <div className="flex justify-between items-end">

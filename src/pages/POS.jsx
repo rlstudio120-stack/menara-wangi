@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, updateDoc, getDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
@@ -10,6 +10,7 @@ function POS() {
   // ================= 1. STATE DATA UTAMA =================
   const [produkList, setProdukList] = useState([])
   const [pelangganList, setPelangganList] = useState([])
+  const [nominalPerPoin, setNominalPerPoin] = useState(50000) // Nilai Default
   
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarianProduk, setPencarianProduk] = useState('')
@@ -30,13 +31,27 @@ function POS() {
   const [uangDiterima, setUangDiterima] = useState('')
 
   // Tampilan Mobile (Tab Switcher)
-  const [mobileView, setMobileView] = useState('produk') // 'produk' atau 'keranjang'
+  const [mobileView, setMobileView] = useState('produk')
 
   // ================= 2. BACA DATA FIREBASE =================
   useEffect(() => {
+    // A. Baca Aturan Poin dari Pengaturan
+    const fetchAturanPoin = async () => {
+      const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
+      if (docPoin.exists() && docPoin.data().nominal_per_poin) {
+        setNominalPerPoin(docPoin.data().nominal_per_poin)
+      }
+    }
+    fetchAturanPoin()
+
+    // B. Baca Produk (TANPA PRODUK JADI)
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
-      setProdukList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+      const semuaProduk = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      // PERBAIKAN: Singkirkan 'Produk Jadi' dari layar Kasir
+      setProdukList(semuaProduk.filter(p => p.kategori !== 'Produk Jadi'))
     })
+    
+    // C. Baca Pelanggan
     const unsubPelanggan = onSnapshot(collection(db, 'pelanggan'), (snapshot) => {
       setPelangganList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
@@ -76,7 +91,6 @@ function POS() {
       setKeranjang([...keranjang, { ...produk, qty: produk.kategori === 'Botol' ? 1 : 10 }])
     }
     
-    // Notifikasi kecil tanpa mengganggu
     const Toast = Swal.mixin({ toast: true, position: 'top-end', showConfirmButton: false, timer: 1000 })
     Toast.fire({ icon: 'success', title: `${produk.nama} ditambahkan` })
   }
@@ -154,7 +168,7 @@ function POS() {
     setPelangganTerpilih(bill.pelanggan)
     setHoldBills(holdBills.filter(b => b.id !== bill.id))
     setShowModalHold(false)
-    setMobileView('keranjang') // Langsung arahkan ke tab keranjang
+    setMobileView('keranjang') 
   }
 
   const nominalDiterima = parseRibuan(uangDiterima)
@@ -167,7 +181,7 @@ function POS() {
       await addDoc(collection(db, 'transaksi'), {
         tanggal: new Date().toISOString(),
         sumber: 'Toko (Kasir)',
-        petugas: 'Owner',
+        petugas: 'Kasir',
         metode: metodeBayar,
         omset: grandTotal,
         laba: labaBersih,
@@ -182,14 +196,24 @@ function POS() {
         await updateDoc(produkRef, { stok_toko: item.stok_toko - item.qty })
       }
 
+      // PERBAIKAN: Hitung Poin Berdasarkan Nominal Dinamis
       if (pelangganTerpilih) {
         const pelangganRef = doc(db, 'pelanggan', pelangganTerpilih.id)
-        const poinHadiah = Math.floor(grandTotal * 0.01) 
+        // Hitung total belanja lama + struk baru ini
+        const totalBelanjaLama = pelangganTerpilih.total_belanja || 0
+        const totalBelanjaBaru = totalBelanjaLama + grandTotal
+
+        // Hitung dapat berapa poin (Misal: 150.000 / 50.000 = 3 poin)
+        const poinHadiah = Math.floor(grandTotal / nominalPerPoin) 
         const poinAkhir = pelangganTerpilih.poin - nominalPoin + poinHadiah
-        await updateDoc(pelangganRef, { poin: poinAkhir })
+        
+        await updateDoc(pelangganRef, { 
+          poin: poinAkhir,
+          total_belanja: totalBelanjaBaru 
+        })
       }
 
-      Swal.fire({ icon: 'success', title: 'Transaksi Berhasil!', text: 'Stok dipotong otomatis.' })
+      Swal.fire({ icon: 'success', title: 'Transaksi Berhasil!', text: 'Stok dipotong & poin member ditambahkan.' })
       
       setKeranjang([])
       setPelangganTerpilih(null)
@@ -197,7 +221,7 @@ function POS() {
       setPoinDipakai('')
       setShowModalBayar(false)
       setUangDiterima('')
-      setMobileView('produk') // Kembali ke menu produk
+      setMobileView('produk') 
     } catch (error) { Swal.fire({ icon: 'error', title: 'Gagal', text: error.message }) }
   }
 
@@ -253,10 +277,10 @@ function POS() {
         {/* ================= KOLOM KIRI: PRODUK ================= */}
         <div className={`w-full md:w-8/12 h-full flex-col bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${mobileView === 'produk' ? 'flex' : 'hidden md:flex'}`}>
           
-          {/* Header & Filter Produk yang lebih compact */}
           <div className="p-2 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row gap-2 flex-shrink-0">
             <div className="flex bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
-              {['Semua', 'Bibit', 'Botol', 'Campuran', 'Produk Jadi'].map(kat => (
+              {/* Tombol filter Produk Jadi dihapus! */}
+              {['Semua', 'Bibit', 'Botol', 'Campuran'].map(kat => (
                 <button key={kat} onClick={() => setKategoriAktif(kat)} className={`px-3 py-2 text-xs font-bold flex-1 transition-colors ${kategoriAktif === kat ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
                   {kat}
                 </button>
@@ -265,9 +289,7 @@ function POS() {
             <input type="text" placeholder="🔍 Cari parfum..." value={pencarianProduk} onChange={e => setPencarianProduk(e.target.value)} className="flex-1 bg-white border border-slate-200 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium shadow-sm" />
           </div>
           
-          {/* List Produk Bisa Di-Scroll Sendiri */}
           <div className="flex-1 p-3 overflow-y-auto bg-slate-50/50">
-            {/* Menggunakan grid-cols-2 untuk HP, dan grid-cols-4 untuk PC */}
             <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
               {produkTampil.map(produk => {
                 let tema = { border: 'hover:border-indigo-400', badge: 'bg-indigo-100 text-indigo-700', icon: '✨' }
@@ -284,7 +306,6 @@ function POS() {
                   <div 
                     key={produk.id} 
                     onClick={() => !isHabis && tambahKeKeranjang(produk)} 
-                    // PERUBAHAN: Desain Kartu Produk Diperkecil (Compact)
                     className={`relative bg-white rounded-xl p-2.5 cursor-pointer transition-all duration-300 flex flex-col justify-between border-2 border-transparent shadow-[0_2px_8px_-3px_rgba(0,0,0,0.05)]
                       ${isHabis ? 'opacity-50 grayscale cursor-not-allowed border-slate-200' : `hover:shadow-md hover:-translate-y-1 ${tema.border}`}`}
                   >
@@ -298,7 +319,7 @@ function POS() {
                       <p className="text-indigo-600 font-black text-sm">Rp {produk.jual?.toLocaleString('id-ID')}</p>
                     </div>
                     <div className="mt-2 pt-2 border-t border-slate-100 flex justify-between items-center">
-                      <span className="text-[10px] font-bold text-slate-500">Stok</span>
+                      <span className="text-[10px] font-bold text-slate-500">Stok Toko</span>
                       <span className={`text-xs font-black px-1.5 py-0.5 rounded ${produk.stok_toko < 100 ? 'bg-red-100 text-red-600 animate-pulse' : 'bg-slate-100 text-slate-700'}`}>
                         {produk.stok_toko || 0} <span className="text-[9px] font-bold">{produk.kategori === 'Botol' ? 'pcs' : 'ml'}</span>
                       </span>
@@ -319,12 +340,11 @@ function POS() {
               <span className="bg-indigo-600 text-white text-[10px] font-bold px-2 py-1 rounded-lg">{keranjang.length} Item</span>
             </div>
             <button onClick={() => setShowModalPelanggan(true)} className={`w-full py-2 px-3 rounded-lg border-2 border-dashed font-bold text-xs flex justify-between items-center transition-all ${pelangganTerpilih ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-white border-indigo-300 text-indigo-600 hover:bg-indigo-100'}`}>
-              <span>{pelangganTerpilih ? `👥 ${pelangganTerpilih.nama}` : '+ Pilih Pelanggan'}</span>
+              <span>{pelangganTerpilih ? `👥 ${pelangganTerpilih.nama}` : '+ Pilih Pelanggan Member'}</span>
               {pelangganTerpilih && <span className="bg-emerald-600 text-white text-[9px] px-2 py-0.5 rounded-full">{pelangganTerpilih.poin} Poin</span>}
             </button>
           </div>
 
-          {/* List Keranjang Bisa Di-Scroll Sendiri */}
           <div className="flex-1 overflow-y-auto p-2 bg-slate-50 space-y-2">
             {keranjang.length === 0 ? (
               <div className="h-full flex flex-col justify-center items-center text-slate-400"><p className="text-sm font-bold">Keranjang kosong</p></div>
@@ -350,7 +370,6 @@ function POS() {
             )}
           </div>
 
-          {/* Area Kalkulasi & Pembayaran (TERKUNCI DI BAWAH) */}
           <div className="bg-white p-3 border-t border-slate-200 shadow-[0_-10px_15px_-3px_rgba(0,0,0,0.05)] flex-shrink-0">
             
             <div className="flex justify-between items-center mb-2">
@@ -365,7 +384,7 @@ function POS() {
 
             {pelangganTerpilih && pelangganTerpilih.poin > 0 && (
               <div className="flex items-center gap-2 mb-2 pb-2 border-b border-slate-100">
-                <span className="text-xs font-bold text-amber-500 w-16">Poin</span>
+                <span className="text-xs font-bold text-amber-500 w-16">Poin Pakai</span>
                 <input type="text" inputMode="numeric" value={poinDipakai} onChange={e => {
                     const val = parseRibuan(e.target.value)
                     if (val > pelangganTerpilih.poin) return Swal.fire({ icon: 'warning', title: 'Poin Kurang', text: 'Maksimal: ' + pelangganTerpilih.poin })
@@ -445,7 +464,7 @@ function POS() {
                   <div key={bill.id} className="bg-slate-50 border border-slate-200 p-4 rounded-xl flex justify-between items-center">
                     <div>
                       <h4 className="font-bold text-slate-800">{bill.nama}</h4>
-                      <p className="text-xs text-slate-500">Pkl {bill.waktu} • {bill.items.length} Item</p>
+                      <p className="text-xs text-slate-500">Pkl {bill.waktu} - {bill.items.length} Item</p>
                     </div>
                     <button onClick={() => bukaHoldBill(bill)} className="bg-amber-100 text-amber-700 font-bold px-4 py-2 rounded-lg hover:bg-amber-200">Buka</button>
                   </div>
