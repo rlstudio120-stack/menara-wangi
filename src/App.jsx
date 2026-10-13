@@ -17,6 +17,7 @@ import Sales from './pages/Sales'
 import LogAktivitas from './pages/LogAktivitas'
 import SetoranSales from './pages/SetoranSales'
 import Pengaturan from './pages/Pengaturan'
+import ManajemenAkun from './pages/ManajemenAkun'
 
 function App() {
   const [user, setUser] = useState(null)
@@ -89,6 +90,7 @@ function App() {
         <Route path="/setoran" element={<ProtectedRoute><SetoranSales /></ProtectedRoute>} />
         <Route path="/setoran-sales" element={<ProtectedRoute><SetoranSales /></ProtectedRoute>} />
         <Route path="/pengaturan" element={<ProtectedRoute><Pengaturan /></ProtectedRoute>} />
+        <Route path="/akun" element={<ProtectedRoute><ManajemenAkun /></ProtectedRoute>} />
       </Routes>
     </Router>
   )

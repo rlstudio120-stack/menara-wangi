@@ -1,0 +1,233 @@
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { collection, onSnapshot, doc, setDoc, updateDoc } from 'firebase/firestore'
+import { createUserWithEmailAndPassword, signOut } from 'firebase/auth'
+import { db, auth } from '../firebase'
+import Swal from 'sweetalert2'
+
+function ManajemenAkun() {
+  const navigate = useNavigate()
+  const [usersList, setUsersList] = useState([])
+  const [pencarian, setPencarian] = useState('')
+
+  const [showModal, setShowModal] = useState(false)
+  const [modalType, setModalType] = useState('tambah')
+  const [activeId, setActiveId] = useState(null)
+
+  const [form, setForm] = useState({
+    username: '',
+    password: '',
+    nama_lengkap: '',
+    role: 'Kasir',
+    status: 'Aktif'
+  })
+
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, 'users'), (snapshot) => {
+      setUsersList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+    })
+    return () => unsub()
+  }, [])
+
+  const bukaModalTambah = () => {
+    setModalType('tambah')
+    setForm({ username: '', password: '', nama_lengkap: '', role: 'Kasir', status: 'Aktif' })
+    setShowModal(true)
+  }
+
+  const bukaModalEdit = (user) => {
+    setModalType('edit')
+    setActiveId(user.id)
+    setForm({
+      username: user.username,
+      password: '', // Dikosongkan karena tidak bisa diedit sembarangan
+      nama_lengkap: user.nama_lengkap,
+      role: user.role,
+      status: user.status
+    })
+    setShowModal(true)
+  }
+
+  const handleSimpan = async () => {
+    if (!form.username || !form.nama_lengkap) return Swal.fire('Error', 'Username dan Nama wajib diisi!', 'error')
+    
+    Swal.showLoading()
+    try {
+      if (modalType === 'tambah') {
+        if (!form.password || form.password.length < 6) return Swal.fire('Error', 'Password minimal 6 karakter!', 'error')
+        
+        // Trik mengubah username menjadi format email fiktif
+        const usernameBersih = form.username.replace(/\s+/g, '').toLowerCase()
+        const formatEmail = `${usernameBersih}@hisyam.app`
+
+        // 1. Buat akun di Firebase Auth
+        const userCred = await createUserWithEmailAndPassword(auth, formatEmail, form.password)
+        
+        // 2. Simpan Profil ke Database
+        await setDoc(doc(db, 'users', userCred.user.uid), {
+          uid: userCred.user.uid,
+          username: usernameBersih,
+          nama_lengkap: form.nama_lengkap,
+          role: form.role,
+          status: form.status,
+          dibuat_pada: new Date().toISOString()
+        })
+
+        setShowModal(false)
+        await Swal.fire({
+          title: 'Akun Tercipta!',
+          html: `Akun <b>${form.nama_lengkap}</b> berhasil dibuat.<br/><br/><span style="color:red; font-size:12px;">PENTING: Karena sistem keamanan, Anda sekarang otomatis ter-login sebagai pegawai baru ini. Anda akan diarahkan ke halaman Login untuk masuk kembali sebagai Owner.</span>`,
+          icon: 'success',
+          confirmButtonText: 'Oke, Logout Saya'
+        })
+        
+        // Keluar otomatis agar Owner login ulang
+        localStorage.clear()
+        await signOut(auth)
+        navigate('/')
+
+      } else {
+        // Edit Mode (Hanya ubah profil dan status)
+        await updateDoc(doc(db, 'users', activeId), {
+          nama_lengkap: form.nama_lengkap,
+          role: form.role,
+          status: form.status
+        })
+        Swal.fire('Tersimpan', 'Profil pengguna diperbarui!', 'success')
+        setShowModal(false)
+      }
+    } catch (error) {
+      if (error.code === 'auth/email-already-in-use') {
+        Swal.fire('Gagal', 'Username ini sudah dipakai orang lain!', 'error')
+      } else {
+        Swal.fire('Gagal', error.message, 'error')
+      }
+    }
+  }
+
+  const toggleStatus = async (user) => {
+    const statusBaru = user.status === 'Aktif' ? 'Nonaktif' : 'Aktif'
+    const konfirmasi = await Swal.fire({
+      title: `${statusBaru}kan Akun?`,
+      text: `Apakah Anda yakin ingin mengubah status ${user.nama_lengkap}?`,
+      icon: 'warning', showCancelButton: true, confirmButtonText: `Ya, ${statusBaru}kan!`
+    })
+    
+    if (konfirmasi.isConfirmed) {
+      await updateDoc(doc(db, 'users', user.id), { status: statusBaru })
+      Swal.fire('Berhasil!', `Akun sekarang ${statusBaru}.`, 'success')
+    }
+  }
+
+  const dataTampil = usersList.filter(u => 
+    u.nama_lengkap.toLowerCase().includes(pencarian.toLowerCase()) || 
+    u.username.toLowerCase().includes(pencarian.toLowerCase()) ||
+    u.role.toLowerCase().includes(pencarian.toLowerCase())
+  )
+
+  return (
+    <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
+      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button>
+          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Manajemen Akun Pegawai</h1>
+        </div>
+        <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-5 py-2 rounded-xl font-bold shadow-md hover:scale-105 transition-all">+ Pegawai Baru</button>
+      </div>
+
+      <div className="p-4 border-b border-slate-200 bg-white">
+        <input type="text" placeholder="🔍 Cari nama, username, atau posisi..." value={pencarian} onChange={e => setPencarian(e.target.value)} className="w-full max-w-2xl bg-slate-50 border border-slate-200 p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium" />
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
+        <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          
+          {/* Kartu Owner (Statis) */}
+          <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-sm border border-slate-700 p-5 flex flex-col justify-between text-white">
+            <div className="flex justify-between items-start mb-4">
+              <div>
+                <span className="bg-amber-500 text-white text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider mb-2 inline-block">Super Admin</span>
+                <h3 className="font-black text-xl">Owner Sistem</h3>
+              </div>
+              <span className="text-3xl">👑</span>
+            </div>
+            <p className="text-xs text-slate-400 font-bold bg-slate-800/50 p-2 rounded-lg">*Akun utama tidak dapat dihapus atau dinonaktifkan dari menu ini.</p>
+          </div>
+
+          {dataTampil.map(user => (
+            <div key={user.id} className={`bg-white rounded-2xl shadow-sm border p-5 flex flex-col justify-between transition-all ${user.status === 'Nonaktif' ? 'border-red-300 bg-red-50/30 grayscale-[50%]' : 'border-slate-200'}`}>
+              <div>
+                <div className="flex justify-between items-start mb-3">
+                  <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${user.role === 'Kasir' ? 'bg-emerald-100 text-emerald-700' : 'bg-purple-100 text-purple-700'}`}>
+                    {user.role}
+                  </span>
+                  <span className={`text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer ${user.status === 'Aktif' ? 'bg-blue-100 text-blue-700 hover:bg-blue-200' : 'bg-red-100 text-red-700 hover:bg-red-200'}`} onClick={() => toggleStatus(user)} title="Klik untuk mengubah status">
+                    <span className={`w-2 h-2 rounded-full ${user.status === 'Aktif' ? 'bg-blue-500' : 'bg-red-500'}`}></span>
+                    {user.status}
+                  </span>
+                </div>
+                <h3 className="font-black text-slate-800 text-lg">{user.nama_lengkap}</h3>
+                <p className="text-sm font-bold text-slate-500 mb-3">🔑 @{user.username}</p>
+              </div>
+              
+              <div className="mt-4 pt-3 border-t border-slate-100 flex gap-2">
+                <button onClick={() => bukaModalEdit(user)} className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs transition-colors">Edit Profil</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {showModal && (
+        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200">
+            <div className="bg-indigo-600 p-4 flex justify-between items-center text-white">
+              <h3 className="font-bold text-lg">{modalType === 'tambah' ? 'Buat Akun Baru' : 'Edit Profil Akun'}</h3>
+              <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
+            </div>
+            <div className="p-6 space-y-4">
+              
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Pilih Jabatan</label>
+                  <select value={form.role} onChange={e => setForm({...form, role: e.target.value})} className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-sm">
+                    <option value="Kasir">Kasir Toko</option>
+                    <option value="Sales">Sales Kanvas</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Status Login</label>
+                  <select value={form.status} onChange={e => setForm({...form, status: e.target.value})} className={`w-full border p-3 rounded-xl font-bold text-sm ${form.status === 'Aktif' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
+                    <option value="Aktif">Aktif (Bisa Login)</option>
+                    <option value="Nonaktif">Nonaktif (Diblokir)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Nama Lengkap Tampil</label>
+                <input type="text" value={form.nama_lengkap} onChange={e => setForm({...form, nama_lengkap: e.target.value})} placeholder="Contoh: Budi Jatmiko" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
+              </div>
+              
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Username Login {modalType === 'edit' && '(Tidak bisa diubah)'}</label>
+                <input type="text" disabled={modalType === 'edit'} value={form.username} onChange={e => setForm({...form, username: e.target.value.toLowerCase()})} placeholder="Tanpa spasi (misal: budi123)" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800 disabled:opacity-50" />
+              </div>
+
+              {modalType === 'tambah' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Password (Min. 6 Karakter)</label>
+                  <input type="password" value={form.password} onChange={e => setForm({...form, password: e.target.value})} placeholder="••••••" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
+                </div>
+              )}
+
+              <button onClick={handleSimpan} className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-bold shadow-md mt-4">Simpan Akun</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default ManajemenAkun
