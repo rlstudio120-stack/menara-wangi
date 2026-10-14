@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, onSnapshot, doc, setDoc, updateDoc } from 'firebase/firestore'
-import { createUserWithEmailAndPassword, signOut } from 'firebase/auth'
-import { db, auth } from '../firebase'
+import { getAuth, createUserWithEmailAndPassword, signOut } from 'firebase/auth'
+import { getApp, getApps, initializeApp } from 'firebase/app'
+import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function ManajemenAkun() {
@@ -14,10 +15,13 @@ function ManajemenAkun() {
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
 
+  const isSuperAdmin = localStorage.getItem('userNama') === 'Owner / Super Admin'
+
   const [form, setForm] = useState({
     username: '',
     password: '',
     nama_lengkap: '',
+    no_hp: '', // TAMBAHAN BARU
     role: 'Kasir',
     status: 'Aktif'
   })
@@ -31,7 +35,7 @@ function ManajemenAkun() {
 
   const bukaModalTambah = () => {
     setModalType('tambah')
-    setForm({ username: '', password: '', nama_lengkap: '', role: 'Kasir', status: 'Aktif' })
+    setForm({ username: '', password: '', nama_lengkap: '', no_hp: '', role: 'Kasir', status: 'Aktif' })
     setShowModal(true)
   }
 
@@ -40,8 +44,9 @@ function ManajemenAkun() {
     setActiveId(user.id)
     setForm({
       username: user.username,
-      password: '', // Dikosongkan karena tidak bisa diedit sembarangan
+      password: '', 
       nama_lengkap: user.nama_lengkap,
+      no_hp: user.no_hp || '', // Ambil No HP jika ada
       role: user.role,
       status: user.status
     })
@@ -56,43 +61,57 @@ function ManajemenAkun() {
       if (modalType === 'tambah') {
         if (!form.password || form.password.length < 6) return Swal.fire('Error', 'Password minimal 6 karakter!', 'error')
         
-        // Trik mengubah username menjadi format email fiktif
         const usernameBersih = form.username.replace(/\s+/g, '').toLowerCase()
         const formatEmail = `${usernameBersih}@hisyam.app`
 
-        // 1. Buat akun di Firebase Auth
-        const userCred = await createUserWithEmailAndPassword(auth, formatEmail, form.password)
+        const secondaryApp = getApps().find(app => app.name === 'SecondaryApp') || initializeApp(getApp().options, 'SecondaryApp')
+        const secondaryAuth = getAuth(secondaryApp)
         
-        // 2. Simpan Profil ke Database
-        await setDoc(doc(db, 'users', userCred.user.uid), {
-          uid: userCred.user.uid,
+        const userCred = await createUserWithEmailAndPassword(secondaryAuth, formatEmail, form.password)
+        const uid = userCred.user.uid
+        
+        // 1. Simpan ke database Akun Login
+        await setDoc(doc(db, 'users', uid), {
+          uid: uid,
           username: usernameBersih,
           nama_lengkap: form.nama_lengkap,
+          no_hp: form.no_hp,
           role: form.role,
           status: form.status,
           dibuat_pada: new Date().toISOString()
         })
 
+        // 2. SINKRONISASI OTOMATIS: Jika dia Sales, langsung buatkan profilnya di database Sales!
+        if (form.role === 'Sales') {
+          await setDoc(doc(db, 'sales', uid), {
+            nama: form.nama_lengkap,
+            no_hp: form.no_hp,
+            uid: uid
+          })
+        }
+
+        await signOut(secondaryAuth)
+
         setShowModal(false)
-        await Swal.fire({
-          title: 'Akun Tercipta!',
-          html: `Akun <b>${form.nama_lengkap}</b> berhasil dibuat.<br/><br/><span style="color:red; font-size:12px;">PENTING: Karena sistem keamanan, Anda sekarang otomatis ter-login sebagai pegawai baru ini. Anda akan diarahkan ke halaman Login untuk masuk kembali sebagai Owner.</span>`,
-          icon: 'success',
-          confirmButtonText: 'Oke, Logout Saya'
-        })
-        
-        // Keluar otomatis agar Owner login ulang
-        localStorage.clear()
-        await signOut(auth)
-        navigate('/')
+        Swal.fire('Akun Tercipta!', `Akun <b>${form.nama_lengkap}</b> berhasil ditambahkan. Anda tetap berada di halaman ini.`, 'success')
 
       } else {
-        // Edit Mode (Hanya ubah profil dan status)
+        // Mode Edit
         await updateDoc(doc(db, 'users', activeId), {
           nama_lengkap: form.nama_lengkap,
+          no_hp: form.no_hp,
           role: form.role,
           status: form.status
         })
+
+        // SINKRONISASI OTOMATIS: Update juga data di database Sales (gunakan merge agar histori kinerjanya tidak hilang)
+        if (form.role === 'Sales') {
+          await setDoc(doc(db, 'sales', activeId), {
+            nama: form.nama_lengkap,
+            no_hp: form.no_hp
+          }, { merge: true })
+        }
+
         Swal.fire('Tersimpan', 'Profil pengguna diperbarui!', 'success')
         setShowModal(false)
       }
@@ -119,11 +138,13 @@ function ManajemenAkun() {
     }
   }
 
-  const dataTampil = usersList.filter(u => 
-    u.nama_lengkap.toLowerCase().includes(pencarian.toLowerCase()) || 
-    u.username.toLowerCase().includes(pencarian.toLowerCase()) ||
-    u.role.toLowerCase().includes(pencarian.toLowerCase())
-  )
+  const dataTampil = usersList.filter(u => {
+    const cocokPencarian = u.nama_lengkap.toLowerCase().includes(pencarian.toLowerCase()) || 
+                           u.username.toLowerCase().includes(pencarian.toLowerCase()) ||
+                           u.role.toLowerCase().includes(pencarian.toLowerCase())
+    const cocokHakAkses = isSuperAdmin ? true : u.role !== 'Owner'
+    return cocokPencarian && cocokHakAkses
+  })
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -132,7 +153,7 @@ function ManajemenAkun() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button>
           <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Manajemen Akun Pegawai</h1>
         </div>
-        <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-5 py-2 rounded-xl font-bold shadow-md hover:scale-105 transition-all">+ Pegawai Baru</button>
+        <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-5 py-2 rounded-xl font-bold shadow-md hover:scale-105 transition-all">+ Akun Baru</button>
       </div>
 
       <div className="p-4 border-b border-slate-200 bg-white">
@@ -142,23 +163,37 @@ function ManajemenAkun() {
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
         <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           
-          {/* Kartu Owner (Statis) */}
-          <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-sm border border-slate-700 p-5 flex flex-col justify-between text-white">
-            <div className="flex justify-between items-start mb-4">
-              <div>
-                <span className="bg-amber-500 text-white text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider mb-2 inline-block">Super Admin</span>
-                <h3 className="font-black text-xl">Owner Sistem</h3>
+          {isSuperAdmin ? (
+            <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-sm border border-slate-700 p-5 flex flex-col justify-between text-white relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500 opacity-20 rounded-full blur-2xl transform translate-x-1/2 -translate-y-1/2"></div>
+              <div className="flex justify-between items-start mb-4 relative z-10">
+                <div>
+                  <span className="bg-blue-500 text-white text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider mb-2 inline-block">Developer Sistem</span>
+                  <h3 className="font-black text-xl">Super Admin</h3>
+                </div>
+                <span className="text-4xl drop-shadow-lg">💻</span>
               </div>
-              <span className="text-3xl">👑</span>
+              <p className="text-xs text-slate-300 font-bold bg-slate-800/80 p-2.5 rounded-lg border border-slate-700 relative z-10">*Akun Anda (Developer) memiliki akses mutlak untuk membuat atau mengedit klien (Owner).</p>
             </div>
-            <p className="text-xs text-slate-400 font-bold bg-slate-800/50 p-2 rounded-lg">*Akun utama tidak dapat dihapus atau dinonaktifkan dari menu ini.</p>
-          </div>
+          ) : (
+            <div className="bg-gradient-to-br from-amber-500 to-amber-700 rounded-2xl shadow-sm border border-amber-600 p-5 flex flex-col justify-between text-white relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-yellow-300 opacity-20 rounded-full blur-2xl transform translate-x-1/2 -translate-y-1/2"></div>
+              <div className="flex justify-between items-start mb-4 relative z-10">
+                <div>
+                  <span className="bg-amber-900/50 text-amber-100 text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider mb-2 inline-block backdrop-blur-sm border border-amber-400/30">Pemilik Bisnis</span>
+                  <h3 className="font-black text-xl">Owner Sistem</h3>
+                </div>
+                <span className="text-4xl drop-shadow-lg transform -rotate-12">👑</span>
+              </div>
+              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Anda bebas menambah, mengedit, atau memblokir akun Pegawai Anda.</p>
+            </div>
+          )}
 
           {dataTampil.map(user => (
             <div key={user.id} className={`bg-white rounded-2xl shadow-sm border p-5 flex flex-col justify-between transition-all ${user.status === 'Nonaktif' ? 'border-red-300 bg-red-50/30 grayscale-[50%]' : 'border-slate-200'}`}>
               <div>
                 <div className="flex justify-between items-start mb-3">
-                  <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${user.role === 'Kasir' ? 'bg-emerald-100 text-emerald-700' : 'bg-purple-100 text-purple-700'}`}>
+                  <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${user.role === 'Owner' ? 'bg-amber-100 text-amber-700' : user.role === 'Kasir' ? 'bg-emerald-100 text-emerald-700' : 'bg-purple-100 text-purple-700'}`}>
                     {user.role}
                   </span>
                   <span className={`text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer ${user.status === 'Aktif' ? 'bg-blue-100 text-blue-700 hover:bg-blue-200' : 'bg-red-100 text-red-700 hover:bg-red-200'}`} onClick={() => toggleStatus(user)} title="Klik untuk mengubah status">
@@ -167,7 +202,9 @@ function ManajemenAkun() {
                   </span>
                 </div>
                 <h3 className="font-black text-slate-800 text-lg">{user.nama_lengkap}</h3>
-                <p className="text-sm font-bold text-slate-500 mb-3">🔑 @{user.username}</p>
+                <p className="text-sm font-bold text-slate-500 mb-1">🔑 @{user.username}</p>
+                {/* Menampilkan No HP di Kartu Profil jika ada */}
+                {user.no_hp && <p className="text-xs font-bold text-slate-400">📱 {user.no_hp}</p>}
               </div>
               
               <div className="mt-4 pt-3 border-t border-slate-100 flex gap-2">
@@ -178,6 +215,7 @@ function ManajemenAkun() {
         </div>
       </div>
 
+      {/* MODAL INPUT */}
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200">
@@ -185,12 +223,13 @@ function ManajemenAkun() {
               <h3 className="font-bold text-lg">{modalType === 'tambah' ? 'Buat Akun Baru' : 'Edit Profil Akun'}</h3>
               <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
               
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Pilih Jabatan</label>
                   <select value={form.role} onChange={e => setForm({...form, role: e.target.value})} className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-sm">
+                    {isSuperAdmin && <option value="Owner">Owner (Klien Anda)</option>}
                     <option value="Kasir">Kasir Toko</option>
                     <option value="Sales">Sales Kanvas</option>
                   </select>
@@ -207,6 +246,12 @@ function ManajemenAkun() {
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Nama Lengkap Tampil</label>
                 <input type="text" value={form.nama_lengkap} onChange={e => setForm({...form, nama_lengkap: e.target.value})} placeholder="Contoh: Budi Jatmiko" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
+              </div>
+              
+              {/* INPUT BARU: NOMOR HP */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Nomor WhatsApp / HP</label>
+                <input type="tel" value={form.no_hp} onChange={e => setForm({...form, no_hp: e.target.value})} placeholder="0812xxxx" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
               </div>
               
               <div>

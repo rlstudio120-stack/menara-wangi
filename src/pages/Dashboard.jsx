@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, onSnapshot } from 'firebase/firestore'
 import { auth, db } from '../firebase'
-import { signOut } from 'firebase/auth'
+import { signOut, updatePassword } from 'firebase/auth'
 import Swal from 'sweetalert2'
 
 function Dashboard() {
@@ -12,7 +12,6 @@ function Dashboard() {
   const [userNama, setUserNama] = useState(localStorage.getItem('userNama') || '')
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
 
-  // STATE UNTUK KARTU INFORMASI DASHBOARD
   const [stats, setStats] = useState({ produk: 0, pelanggan: 0, outlet: 0, omset: 0 })
 
   useEffect(() => {
@@ -27,7 +26,6 @@ function Dashboard() {
     return () => unsubscribe()
   }, [navigate])
 
-  // EFFECT KHUSUS UNTUK MENGAMBIL DATA STATISTIK JIKA YANG LOGIN ADALAH OWNER
   useEffect(() => {
     if (userRole === 'Owner') {
       const unsubProduk = onSnapshot(collection(db, 'produk'), snap => setStats(prev => ({ ...prev, produk: snap.size })))
@@ -57,6 +55,45 @@ function Dashboard() {
     })
   }
 
+  // ================= FUNGSI GANTI PASSWORD (AMAN) =================
+  const handleGantiPassword = async () => {
+    const { value: formValues } = await Swal.fire({
+      title: 'Ganti Password',
+      html:
+        '<p style="font-size:12px; margin-bottom:15px; color:#64748b;">Masukkan password baru Anda. Minimal 6 karakter.</p>' +
+        '<input id="swal-pw1" type="password" placeholder="Password Baru" class="swal2-input" style="width: 80%; margin-bottom: 10px;">' +
+        '<input id="swal-pw2" type="password" placeholder="Ulangi Password Baru" class="swal2-input" style="width: 80%;">',
+      focusConfirm: false,
+      showCancelButton: true,
+      confirmButtonText: 'Simpan Password',
+      preConfirm: () => {
+        const pw1 = document.getElementById('swal-pw1').value
+        const pw2 = document.getElementById('swal-pw2').value
+        if (!pw1 || !pw2) { Swal.showValidationMessage('Semua kolom wajib diisi!'); return false; }
+        if (pw1.length < 6) { Swal.showValidationMessage('Password minimal 6 karakter!'); return false; }
+        if (pw1 !== pw2) { Swal.showValidationMessage('Password tidak cocok!'); return false; }
+        return pw1
+      }
+    })
+
+    if (formValues) {
+      const user = auth.currentUser
+      if (user) {
+        try {
+          await updatePassword(user, formValues)
+          Swal.fire('Berhasil!', 'Password Anda telah diperbarui. Harap ingat password baru ini.', 'success')
+        } catch (error) {
+          // Firebase mengharuskan user login baru-baru ini untuk ganti password (alasan keamanan)
+          if (error.code === 'auth/requires-recent-login') {
+            Swal.fire('Sesi Berakhir', 'Demi keamanan, silakan LOGOUT dan LOGIN kembali, lalu coba ganti password lagi.', 'error')
+          } else {
+            Swal.fire('Gagal', error.message, 'error')
+          }
+        }
+      }
+    }
+  }
+
   const pindahHalaman = (path) => { 
     setIsMobileMenuOpen(false) 
     navigate(path) 
@@ -68,7 +105,7 @@ function Dashboard() {
   return (
     <div className="h-screen bg-slate-50 flex flex-col md:flex-row font-sans overflow-hidden">
       
-      {/* ================= HEADER KHUSUS MOBILE (Menu Burger) ================= */}
+      {/* HEADER KHUSUS MOBILE */}
       <div className="md:hidden bg-slate-900 text-white p-4 flex justify-between items-center z-50 shadow-md flex-shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 bg-gradient-to-tr from-indigo-500 to-blue-400 rounded-full flex items-center justify-center font-black text-lg shadow-lg border border-slate-600">
@@ -89,22 +126,21 @@ function Dashboard() {
         </button>
       </div>
 
-      {/* OVERLAY HITAM */}
       {isMobileMenuOpen && (
         <div className="fixed inset-0 bg-black/60 z-30 md:hidden backdrop-blur-sm transition-opacity" onClick={() => setIsMobileMenuOpen(false)}></div>
       )}
 
-      {/* ================= SIDEBAR MENU ================= */}
+      {/* SIDEBAR MENU */}
       <div className={`fixed md:relative inset-y-0 left-0 transform ${isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"} md:translate-x-0 transition-transform duration-300 ease-in-out z-40 w-64 bg-slate-900 text-white p-5 shadow-2xl flex flex-col justify-between overflow-y-auto h-full`}>
         <div>
           
-          <div className="hidden md:block text-center mb-6 pb-6 border-b border-slate-700">
+          <div className="hidden md:block text-center mb-6 pb-6 border-b border-slate-700 relative">
             <div className="w-16 h-16 mx-auto bg-gradient-to-tr from-indigo-500 to-blue-400 rounded-full flex items-center justify-center font-black text-2xl shadow-lg mb-3 border-2 border-slate-700">
               {userNama ? userNama.charAt(0).toUpperCase() : '?'}
             </div>
             <h2 className="text-lg font-black leading-snug">{userNama}</h2>
             <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-widest mt-1 inline-block ${userRole === 'Owner' ? 'bg-amber-500 text-amber-900' : userRole === 'Kasir' ? 'bg-emerald-500 text-emerald-900' : 'bg-purple-500 text-purple-900'}`}>
-              {userRole}
+              {userRole === 'Owner' && localStorage.getItem('userNama') === 'Owner / Super Admin' ? 'Super Admin' : userRole}
             </span>
           </div>
 
@@ -136,10 +172,13 @@ function Dashboard() {
             {(userRole === 'Owner' || userRole === 'Sales') && (
               <>
                 <li onClick={() => pindahHalaman('/kanvas')} className={`${menuClass} ${dividerClass}`}>
-                  <span className="text-lg w-6 text-center">🚗</span> Kanvas
+                  <span className="text-lg w-6 text-center">🚗</span> Kanvas Lapangan
                 </li>
                 <li onClick={() => pindahHalaman('/outlet')} className={menuClass}>
                   <span className="text-lg w-6 text-center">🏪</span> Data Outlet
+                </li>
+                <li onClick={() => pindahHalaman('/rekap-sales')} className={`${menuClass} text-emerald-500`}>
+                  <span className="text-lg w-6 text-center">📝</span> Rekap Setoran Hari Ini
                 </li>
               </>
             )}
@@ -153,7 +192,6 @@ function Dashboard() {
                   <span className="text-lg w-6 text-center">🎒</span> Pantau Tas Sales
                 </li>
                 
-                {/* MENU LAPORAN YANG HILANG KINI KEMBALI */}
                 <li onClick={() => pindahHalaman('/laporan')} className={`${menuClass} text-blue-400 ${dividerClass}`}>
                   <span className="text-lg w-6 text-center">📊</span> Laporan Keseluruhan
                 </li>
@@ -172,28 +210,31 @@ function Dashboard() {
           </ul>
         </div>
         
-        <button onClick={handleLogout} className="mt-6 bg-red-500/10 hover:bg-red-500 text-red-400 hover:text-white font-bold py-3 rounded-xl transition-colors border border-red-500/30 text-sm shadow-md">
-          LOGOUT SYSTEM
-        </button>
+        <div className="mt-6 flex flex-col gap-2">
+          {/* TOMBOL GANTI PASSWORD */}
+          <button onClick={handleGantiPassword} className="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold py-2.5 rounded-xl transition-colors text-sm shadow-md flex items-center justify-center gap-2">
+            <span>🔑</span> Ganti Password
+          </button>
+          
+          <button onClick={handleLogout} className="bg-red-500/10 hover:bg-red-500 text-red-400 hover:text-white font-bold py-2.5 rounded-xl transition-colors border border-red-500/30 text-sm shadow-md">
+            LOGOUT SYSTEM
+          </button>
+        </div>
       </div>
 
-      {/* ================= KONTEN UTAMA DASHBOARD ================= */}
+      {/* KONTEN UTAMA DASHBOARD */}
       <div className="flex-1 p-5 md:p-10 overflow-y-auto relative bg-slate-50 z-0">
-        
-        {/* Dekorasi Visual Latar */}
         <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-indigo-100 rounded-full mix-blend-multiply filter blur-3xl opacity-50 hidden lg:block -translate-y-1/2 translate-x-1/3"></div>
 
         <div className="relative z-10 max-w-6xl mx-auto">
           
-          {/* ================= KARTU SAMBUTAN MEWAH (GRADASI) ================= */}
           <div className="relative bg-gradient-to-r from-blue-700 via-indigo-700 to-indigo-900 rounded-[2rem] p-6 md:p-10 shadow-2xl mb-8 overflow-hidden flex items-center justify-between border border-indigo-400/30">
-            {/* Ornamen Cahaya di dalam Kartu */}
             <div className="absolute top-0 right-0 w-64 h-64 bg-white opacity-10 rounded-full blur-3xl transform translate-x-1/3 -translate-y-1/3"></div>
             <div className="absolute bottom-0 left-0 w-40 h-40 bg-cyan-400 opacity-20 rounded-full blur-2xl transform -translate-x-1/3 translate-y-1/3"></div>
             
             <div className="relative z-20">
               <span className="bg-white/20 text-white text-[10px] md:text-xs font-bold px-3 py-1 rounded-full uppercase tracking-widest mb-4 inline-block backdrop-blur-sm border border-white/20">
-                ⭐ Akses {userRole}
+                ⭐ Akses {userRole === 'Owner' && localStorage.getItem('userNama') === 'Owner / Super Admin' ? 'Super Admin' : userRole}
               </span>
               <h1 className="text-2xl md:text-4xl lg:text-5xl font-black text-white mb-2 md:mb-4 leading-tight tracking-tight">
                 Selamat datang kembali,<br/> 
@@ -206,34 +247,28 @@ function Dashboard() {
               </p>
             </div>
             
-            {/* Ikon Roket Tampil di PC */}
             <div className="hidden md:block relative z-20 text-7xl lg:text-8xl drop-shadow-2xl opacity-90 transform -rotate-12 hover:rotate-0 transition-transform duration-500 cursor-default">
               🚀
             </div>
           </div>
 
-          {/* ================= KARTU INFORMASI (STATISTIK) - HANYA OWNER ================= */}
           {userRole === 'Owner' && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5 mb-8">
-              
               <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
                 <div className="w-10 h-10 md:w-12 md:h-12 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center text-xl md:text-2xl mb-3 md:mb-4">📦</div>
                 <p className="text-[10px] md:text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Total Produk</p>
                 <h3 className="text-2xl md:text-3xl font-black text-slate-800">{stats.produk} <span className="text-xs font-bold text-slate-400">Item</span></h3>
               </div>
-
               <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
                 <div className="w-10 h-10 md:w-12 md:h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center text-xl md:text-2xl mb-3 md:mb-4">👥</div>
                 <p className="text-[10px] md:text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Pelanggan Aktif</p>
                 <h3 className="text-2xl md:text-3xl font-black text-slate-800">{stats.pelanggan} <span className="text-xs font-bold text-slate-400">Orang</span></h3>
               </div>
-
               <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
                 <div className="w-10 h-10 md:w-12 md:h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center text-xl md:text-2xl mb-3 md:mb-4">🏪</div>
                 <p className="text-[10px] md:text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Mitra Outlet</p>
                 <h3 className="text-2xl md:text-3xl font-black text-slate-800">{stats.outlet} <span className="text-xs font-bold text-slate-400">Toko</span></h3>
               </div>
-
               <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-shadow relative overflow-hidden">
                 <div className="absolute -right-4 -bottom-4 text-7xl opacity-5">💰</div>
                 <div className="w-10 h-10 md:w-12 md:h-12 bg-purple-50 text-purple-600 rounded-xl flex items-center justify-center text-xl md:text-2xl mb-3 md:mb-4">💰</div>
@@ -242,7 +277,6 @@ function Dashboard() {
                   Rp {stats.omset > 1000000 ? `${(stats.omset/1000000).toFixed(1)} Jt` : stats.omset.toLocaleString('id-ID')}
                 </h3>
               </div>
-
             </div>
           )}
 

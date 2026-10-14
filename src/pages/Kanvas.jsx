@@ -28,7 +28,13 @@ function Kanvas() {
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (user) setUserAktif(user.displayName || user.email.split('@')[0])
+      // MENGGUNAKAN NAMA LENGKAP YANG TEPAT DARI LOCALSTORAGE
+      const namaDariMemory = localStorage.getItem('userNama')
+      if (namaDariMemory) {
+        setUserAktif(namaDariMemory)
+      } else if (user) {
+        setUserAktif(user.displayName || user.email.split('@')[0])
+      }
     })
 
     const unsubPengaturan = onSnapshot(doc(db, 'pengaturan', 'bonus'), (docSnap) => {
@@ -77,8 +83,15 @@ function Kanvas() {
   const maksimalSisaTitipan = dataTitipanOutlet ? dataTitipanOutlet.qty : 0
   const isInputTerkunci = !produkPilih || maksimalSisaTitipan === 0
 
-  // FILTER BARANG BAWAAN (Hanya yang stok di tas > 0)
-  const barangBawaanSales = produkJadiList.filter(p => (p.stok_sales_detail?.[userAktif] || 0) > 0)
+  // PERBAIKAN: Fungsi Helper Mengambil Stok Secara Case Insensitive
+  const getStokPribadi = (produk) => {
+    if (!produk || !produk.stok_sales_detail) return 0
+    const keyYangCocok = Object.keys(produk.stok_sales_detail).find(k => k.trim().toLowerCase() === userAktif.trim().toLowerCase())
+    return keyYangCocok ? produk.stok_sales_detail[keyYangCocok] : 0
+  }
+
+  // FILTER BARANG BAWAAN 
+  const barangBawaanSales = produkJadiList.filter(p => getStokPribadi(p) > 0)
 
   const tambahCatatan = () => {
     if (!produkPilih || (!qtyLaku && !qtyTitipBaru && !qtyRetur)) {
@@ -90,7 +103,7 @@ function Kanvas() {
     const titipInt = parseInt(qtyTitipBaru) || 0
     const returInt = parseInt(qtyRetur) || 0 
 
-    const stokPribadi = produk.stok_sales_detail?.[userAktif] || 0
+    const stokPribadi = getStokPribadi(produk)
     const barangDiKeranjang = keranjangLaku.find(i => i.id === produk.id)
     const sudahDititipDiKeranjang = barangDiKeranjang ? barangDiKeranjang.titip_baru : 0
 
@@ -128,7 +141,6 @@ function Kanvas() {
   const totalReturPcs = keranjangLaku.reduce((sum, item) => sum + item.retur, 0)
   const totalLaba = keranjangLaku.reduce((sum, item) => sum + (item.laku * (item.jual - item.modal)), 0)
 
-  // ================= PROSES PENAGIHAN (DENGAN HUTANG BONUS) =================
   const prosesPenagihan = async () => {
     if (!outletData || keranjangLaku.length === 0) return
 
@@ -136,19 +148,16 @@ function Kanvas() {
     const hutangBonusLama = outletData.bonus_terhutang || 0
     const bonusBaruTercipta = Math.floor(totalBaru / targetBonusGlobal) - Math.floor(totalTerjualLama / targetBonusGlobal)
     
-    // Total bonus yang harus diberikan hari ini (Hutang lama + Bonus baru)
     let totalPerluBonus = hutangBonusLama + bonusBaruTercipta
     let sisaHutangBonus = totalPerluBonus
     let listBonusTerpilih = [] 
     let namaBonusDiberikan = []
 
     if (totalPerluBonus > 0) {
-      // Looping sebanyak jumlah bonus yang harus diberikan
       for (let i = 0; i < totalPerluBonus; i++) {
         
-        // Kalkulasi sisa tas TERKINI (dikurangi titipan nota & bonus yg sudah dipilih di iterasi sebelumnya)
         const sisaStokDiTas = {}
-        produkJadiList.forEach(p => { sisaStokDiTas[p.id] = p.stok_sales_detail?.[userAktif] || 0 })
+        produkJadiList.forEach(p => { sisaStokDiTas[p.id] = getStokPribadi(p) })
         keranjangLaku.forEach(item => { sisaStokDiTas[item.id] -= item.titip_baru })
         listBonusTerpilih.forEach(bId => { sisaStokDiTas[bId] -= 1 })
 
@@ -157,37 +166,29 @@ function Kanvas() {
           if (sisaStokDiTas[p.id] > 0) opsiBonus[p.id] = `${p.nama} (Sisa: ${sisaStokDiTas[p.id]})`
         })
 
-        // Jika di tengah-tengah pemilihan ternyata stok tas habis
         if (Object.keys(opsiBonus).length === 0) {
           await Swal.fire({
-            icon: 'info',
-            title: 'Stok Tas Habis!',
-            text: `Tidak ada sisa barang di tas Anda. Sisa ${sisaHutangBonus} bonus akan otomatis dicatat sebagai HUTANG BONUS.`
+            icon: 'info', title: 'Stok Tas Habis!',
+            text: `Tidak ada sisa barang di tas Anda. Sisa ${sisaHutangBonus} bonus dicatat sebagai HUTANG BONUS.`
           })
-          break; // Keluar dari loop, sisaHutangBonus akan tersimpan
+          break; 
         }
 
         const konfirmasi = await Swal.fire({
           title: '🎁 PEMBERIAN BONUS!',
           html: `Pilih produk untuk <b>Bonus ke-${i+1}</b> dari total ${totalPerluBonus} bonus yang harus diberikan:`,
-          icon: 'warning', 
-          input: 'select', 
-          inputOptions: opsiBonus, 
-          inputPlaceholder: '-- Pilih Produk Bonus --',
-          showCancelButton: true, 
-          confirmButtonText: 'Berikan Bonus', 
-          cancelButtonText: 'Nanti Saja (Hutang)',
+          icon: 'warning', input: 'select', inputOptions: opsiBonus, inputPlaceholder: '-- Pilih Produk Bonus --',
+          showCancelButton: true, confirmButtonText: 'Berikan Bonus', cancelButtonText: 'Nanti Saja (Hutang)',
           inputValidator: (value) => { if (!value) return 'Pilih produk atau klik Nanti Saja' }
         })
         
         if (konfirmasi.isConfirmed && konfirmasi.value) {
           listBonusTerpilih.push(konfirmasi.value)
           namaBonusDiberikan.push(produkJadiList.find(p => p.id === konfirmasi.value).nama)
-          sisaHutangBonus-- // Kurangi jumlah hutang karena sudah dibayar
+          sisaHutangBonus-- 
         } else {
-          // Jika Sales menekan "Nanti Saja (Hutang)"
           await Swal.fire('Dicatat!', `Sisa ${sisaHutangBonus} bonus dicatat sebagai Hutang untuk kunjungan berikutnya.`, 'info')
-          break; // Keluar dari loop
+          break; 
         }
       }
     }
@@ -198,7 +199,7 @@ function Kanvas() {
       await addDoc(collection(db, 'transaksi'), {
         tanggal: new Date().toISOString(), sumber: 'Kanvas (Lapangan)', petugas: userAktif, metode: 'Tunai',
         omset: totalTagihan, laba: totalLaba, pelanggan: outletData.nama_toko, total_retur: totalReturPcs,
-        items: keranjangLaku.map(i => ({ nama: i.nama, qty: i.laku, retur: i.retur, kategori: 'Produk Jadi' })),
+        items: keranjangLaku.map(i => ({ nama: i.nama, qty: i.laku, retur: i.retur, titip_baru: i.titip_baru, kategori: 'Produk Jadi', jual: i.jual })),
         bonus_diberikan: namaBonusDiberikan.length > 0 ? namaBonusDiberikan.join(', ') : '-'
       })
 
@@ -213,11 +214,8 @@ function Kanvas() {
       })
       titipanBaru = titipanBaru.filter(t => t.qty > 0) 
       
-      // Simpan total laku baru dan SISA HUTANG BONUS ke database outlet
       await updateDoc(doc(db, 'outlets', outletData.id), { 
-        total_terjual: totalBaru, 
-        titipan_aktif: titipanBaru,
-        bonus_terhutang: sisaHutangBonus
+        total_terjual: totalBaru, titipan_aktif: titipanBaru, bonus_terhutang: sisaHutangBonus
       })
 
       const perubahanProduk = {}
@@ -233,20 +231,24 @@ function Kanvas() {
       for (const productId of Object.keys(perubahanProduk)) {
         const rekapan = perubahanProduk[productId]
         const dataAsli = produkJadiList.find(p => p.id === productId)
-        const stokPribadiLama = dataAsli.stok_sales_detail?.[userAktif] || 0
+        
+        // MENGHAPUS CASE SENSITIVE SAAT POTONG STOK
+        const keySalesDb = Object.keys(dataAsli.stok_sales_detail || {}).find(k => k.trim().toLowerCase() === userAktif.trim().toLowerCase())
+        const stokPribadiLama = keySalesDb ? dataAsli.stok_sales_detail[keySalesDb] : 0
         const totalKeluarTas = rekapan.titip_baru + rekapan.bonus
+
+        const keyUntukUpdate = keySalesDb || userAktif
 
         let dataUpdate = { 
           stok_sales: dataAsli.stok_sales - totalKeluarTas, 
-          [`stok_sales_detail.${userAktif}`]: stokPribadiLama - totalKeluarTas 
+          [`stok_sales_detail.${keyUntukUpdate}`]: stokPribadiLama - totalKeluarTas 
         }
         
         if (rekapan.retur > 0) dataUpdate.stok_gudang = dataAsli.stok_gudang + rekapan.retur
-        
         await updateDoc(doc(db, 'produk', productId), dataUpdate)
       }
 
-      Swal.fire({ icon: 'success', title: 'Berhasil!', text: 'Tagihan, potongan stok, dan sistem bonus tersimpan dengan aman.' })
+      Swal.fire({ icon: 'success', title: 'Berhasil!', text: 'Tagihan tersimpan dengan aman.' })
       
       setOutletTerpilih('')
       setKeranjangLaku([])
@@ -262,18 +264,13 @@ function Kanvas() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button>
           <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Kunjungan Kanvas</h1>
         </div>
-        <div className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full font-bold text-xs border border-blue-200 shadow-sm">
-          Mode Lapangan
-        </div>
+        <div className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full font-bold text-xs border border-blue-200 shadow-sm">Mode Lapangan</div>
       </div>
 
       <div className="md:hidden flex bg-white p-2 border-b border-slate-200 gap-2 flex-shrink-0 z-10 shadow-sm">
-        <button onClick={() => setMobileView('input')} className={`flex-1 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm ${mobileView === 'input' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
-          🏪 Info & Kunjungan
-        </button>
+        <button onClick={() => setMobileView('input')} className={`flex-1 py-2.5 rounded-xl font-bold text-sm transition-all shadow-sm ${mobileView === 'input' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>🏪 Info & Kunjungan</button>
         <button onClick={() => setMobileView('nota')} className={`flex-1 py-2.5 rounded-xl font-bold text-sm transition-all relative shadow-sm ${mobileView === 'nota' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
-          🧾 Nota Tagihan
-          {keranjangLaku.length > 0 && <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] px-2 py-1 rounded-full shadow-md animate-bounce">{keranjangLaku.length}</span>}
+          🧾 Nota Tagihan {keranjangLaku.length > 0 && <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] px-2 py-1 rounded-full shadow-md animate-bounce">{keranjangLaku.length}</span>}
         </button>
       </div>
 
@@ -281,11 +278,10 @@ function Kanvas() {
         
         <div className={`w-full md:w-7/12 h-full flex-col gap-3 overflow-y-auto ${mobileView === 'input' ? 'flex' : 'hidden md:flex'}`}>
           
-          {/* IDENTITAS & RINCIAN STOK BAWAAN PER PRODUK */}
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 shrink-0">
             <div className="flex justify-between items-start mb-2">
               <div>
-                <label className="block text-xs font-bold text-slate-500 mb-0.5">1. Bertugas Sebagai:</label>
+                <label className="block text-xs font-bold text-slate-500 mb-0.5">Bertugas Sebagai:</label>
                 <h3 className="font-black text-blue-800 text-lg leading-none">{userAktif}</h3>
               </div>
               <span className="bg-slate-100 text-slate-400 px-2 py-1 rounded-md text-[10px] font-bold border border-slate-200">🔒 TERKUNCI</span>
@@ -300,7 +296,7 @@ function Kanvas() {
                   barangBawaanSales.map(b => (
                     <div key={b.id} className="bg-purple-50 border border-purple-200 px-2.5 py-1.5 rounded-lg text-xs font-bold text-purple-700 whitespace-nowrap flex gap-1.5 items-center shadow-sm">
                       <span className="text-purple-900">{b.nama}</span>
-                      <span className="bg-purple-200 text-purple-900 px-1.5 py-0.5 rounded text-[10px]">{b.stok_sales_detail[userAktif]}</span>
+                      <span className="bg-purple-200 text-purple-900 px-1.5 py-0.5 rounded text-[10px]">{getStokPribadi(b)}</span>
                     </div>
                   ))
                 )}
@@ -334,7 +330,6 @@ function Kanvas() {
                   </button>
                 </div>
                 
-                {/* PERINGATAN HUTANG BONUS (JIKA ADA) */}
                 {outletData.bonus_terhutang > 0 && (
                   <div className="bg-red-50 border border-red-200 p-2.5 rounded-lg mb-3 flex items-center justify-between animate-pulse">
                     <span className="text-[10px] font-black text-red-600 uppercase">🚨 Peringatan: Hutang Bonus!</span>
@@ -379,7 +374,7 @@ function Kanvas() {
                 <option value="" disabled>-- Pilih Produk (Dari Tas/Box) --</option>
                 {produkJadiList.map(p => (
                   <option key={p.id} value={p.id}>
-                    {p.nama} (Sisa di Tas: {p.stok_sales_detail?.[userAktif] || 0})
+                    {p.nama} (Sisa di Tas: {getStokPribadi(p)})
                   </option>
                 ))}
               </select>
