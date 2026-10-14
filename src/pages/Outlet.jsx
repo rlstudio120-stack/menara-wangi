@@ -8,38 +8,42 @@ import * as XLSX from 'xlsx'
 function Outlet() {
   const navigate = useNavigate()
   const [outletList, setOutletList] = useState([])
+  const [transaksiList, setTransaksiList] = useState([]) 
   const [pencarian, setPencarian] = useState('')
   
   const [filterKab, setFilterKab] = useState('Semua')
   const [filterKec, setFilterKec] = useState('Semua')
+  const [filterStatus, setFilterStatus] = useState('Semua') 
   const [viewMode, setViewMode] = useState('list') 
   
-  // STATE MODAL FORM (TAMBAH/EDIT)
   const [showModal, setShowModal] = useState(false)
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
   const [form, setForm] = useState({ nama_toko: '', pemilik: '', no_hp: '', kabupaten: '', kecamatan: '', alamat: '' })
 
-  // STATE MODAL DETAIL OUTLET
   const [showDetailModal, setShowDetailModal] = useState(false)
   const [outletDetail, setOutletDetail] = useState(null)
 
   const userRole = localStorage.getItem('userRole') || 'Sales'
 
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'outlets'), (snapshot) => {
+    const unsubOutlet = onSnapshot(collection(db, 'outlets'), (snapshot) => {
       setOutletList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
-    return () => unsub()
+
+    const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
+      const semuaTrx = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      setTransaksiList(semuaTrx.filter(t => t.sumber === 'Kanvas (Lapangan)'))
+    })
+
+    return () => { unsubOutlet(); unsubTrx() }
   }, [])
 
-  // ================= FUNGSI BUKA MODAL DETAIL =================
   const bukaDetailOutlet = (outlet) => {
     setOutletDetail(outlet)
     setShowDetailModal(true)
   }
 
-  // ================= FUNGSI FORM =================
   const bukaModalTambah = () => {
     setModalType('tambah')
     setForm({ nama_toko: '', pemilik: '', no_hp: '', kabupaten: '', kecamatan: '', alamat: '' })
@@ -47,7 +51,7 @@ function Outlet() {
   }
 
   const bukaModalEdit = (outlet) => {
-    setShowDetailModal(false) // Tutup modal detail saat mau mengedit
+    setShowDetailModal(false) 
     setModalType('edit')
     setActiveId(outlet.id)
     setForm({
@@ -61,7 +65,6 @@ function Outlet() {
     if (!form.nama_toko || !form.kabupaten || !form.kecamatan) {
       return Swal.fire('Oops...', 'Nama Toko, Kabupaten, dan Kecamatan wajib diisi!', 'error')
     }
-
     const dataSimpan = { ...form, nama: form.nama_toko }
 
     try {
@@ -83,13 +86,12 @@ function Outlet() {
     }).then(async (result) => {
       if (result.isConfirmed) {
         await deleteDoc(doc(db, 'outlets', id))
-        setShowDetailModal(false) // Tutup modal detail jika sedang terbuka
+        setShowDetailModal(false) 
         Swal.fire('Terhapus!', '', 'success')
       }
     })
   }
 
-  // ================= FITUR EXCEL =================
   const downloadTemplate = () => {
     const ws = XLSX.utils.json_to_sheet([{
       NAMA_TOKO: "Toko Berkah", PEMILIK: "Budi", NO_HP: "08123456789",
@@ -134,27 +136,33 @@ function Outlet() {
     reader.readAsBinaryString(file)
   }
 
-  // ================= FILTER DATA =================
-  const listKecamatanSesuaiKab = filterKab === 'Semua' 
-    ? [] 
-    : [...new Set(outletList.filter(o => String(o.kabupaten || '').toLowerCase() === filterKab.toLowerCase()).map(o => o.kecamatan).filter(Boolean))]
+  const hariIni = new Date()
+  
+  const outletDenganStatus = outletList.map(outlet => {
+    const trxTokoIni = transaksiList.filter(t => t.pelanggan === outlet.nama_toko || t.pelanggan === outlet.nama)
+    
+    let tglTerakhirStr = null
+    if (trxTokoIni.length > 0) {
+      const trxTerbaru = trxTokoIni.sort((a, b) => new Date(b.tanggal) - new Date(a.tanggal))[0]
+      tglTerakhirStr = trxTerbaru.tanggal
+    }
 
-  const dataTampil = outletList.filter(o => {
-    const stringNama = String(o.nama_toko || '').toLowerCase()
-    const stringKab = String(o.kabupaten || '').toLowerCase()
-    const stringKec = String(o.kecamatan || '').toLowerCase()
-    
-    const cocokPencarian = stringNama.includes(pencarian.toLowerCase()) || 
-                           stringKab.includes(pencarian.toLowerCase()) ||
-                           stringKec.includes(pencarian.toLowerCase())
-                           
-    const cocokKabupaten = filterKab === 'Semua' ? true : stringKab === filterKab.toLowerCase()
-    const cocokKecamatan = filterKec === 'Semua' ? true : stringKec === filterKec.toLowerCase()
-    
-    return cocokPencarian && cocokKabupaten && cocokKecamatan
+    let statusToko = 'Kritis' 
+    let selisihHari = -1 
+
+    if (tglTerakhirStr) {
+      const tglTerakhir = new Date(tglTerakhirStr)
+      const diffTime = Math.abs(hariIni - tglTerakhir)
+      selisihHari = Math.floor(diffTime / (1000 * 60 * 60 * 24))
+
+      if (selisihHari <= 14) statusToko = 'Aktif'
+      else if (selisihHari <= 30) statusToko = 'Waspada'
+      else statusToko = 'Kritis'
+    }
+
+    return { ...outlet, statusToko, selisihHari, tglTerakhirStr }
   })
 
-  // FUNGSI UNTUK MENGHITUNG RINCIAN TITIPAN (ROLL/SPRAY)
   const parseTitipan = (titipanArray) => {
     if (!titipanArray || titipanArray.length === 0) return { roll: 0, spray: 0, lain: 0, total: 0 }
     let roll = 0, spray = 0, lain = 0
@@ -168,6 +176,41 @@ function Outlet() {
       }
     })
     return { roll, spray, lain, total: roll + spray + lain }
+  }
+
+  const listKecamatanSesuaiKab = filterKab === 'Semua' 
+    ? [] 
+    : [...new Set(outletDenganStatus.filter(o => String(o.kabupaten || '').toLowerCase() === filterKab.toLowerCase()).map(o => o.kecamatan).filter(Boolean))]
+
+  const dataTampil = outletDenganStatus.filter(o => {
+    const stringNama = String(o.nama_toko || '').toLowerCase()
+    const stringKab = String(o.kabupaten || '').toLowerCase()
+    const stringKec = String(o.kecamatan || '').toLowerCase()
+    
+    const cocokPencarian = stringNama.includes(pencarian.toLowerCase()) || 
+                           stringKab.includes(pencarian.toLowerCase()) ||
+                           stringKec.includes(pencarian.toLowerCase())
+                           
+    const cocokKabupaten = filterKab === 'Semua' ? true : stringKab === filterKab.toLowerCase()
+    const cocokKecamatan = filterKec === 'Semua' ? true : stringKec === filterKec.toLowerCase()
+    const cocokStatus = filterStatus === 'Semua' ? true : o.statusToko === filterStatus
+    
+    return cocokPencarian && cocokKabupaten && cocokKecamatan && cocokStatus
+  })
+
+  // HELPER 1: Warna Bulatan Titik (Untuk Grid & List)
+  const getDotColor = (statusToko) => {
+    if (statusToko === 'Aktif') return 'bg-emerald-500'
+    if (statusToko === 'Waspada') return 'bg-amber-400'
+    return 'bg-red-500'
+  }
+
+  // HELPER 2: Badge Teks Lengkap (Hanya untuk Modal Detail)
+  const getBadgeStatus = (statusToko, selisihHari) => {
+    if (statusToko === 'Aktif') return { color: 'bg-emerald-100 text-emerald-700 border-emerald-200', text: `🟢 Aktif (${selisihHari} hr)` }
+    if (statusToko === 'Waspada') return { color: 'bg-amber-100 text-amber-700 border-amber-200', text: `🟡 Waspada (${selisihHari} hr)` }
+    const textTampil = selisihHari === -1 ? '🔴 Toko Baru / Mati' : `🔴 Kritis (${selisihHari} hr)`
+    return { color: 'bg-red-100 text-red-700 border-red-200', text: textTampil }
   }
 
   return (
@@ -211,7 +254,9 @@ function Outlet() {
             </div>
           </div>
 
+          {/* Baris Bawah: Kabupaten, Filter Status & Toggle Tampilan */}
           <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
+            
             <div className="flex bg-white rounded-xl shadow-sm border border-slate-200 p-1 w-full sm:w-auto overflow-x-auto">
               {['Semua', 'Pamekasan', 'Sumenep', 'Sampang', 'Bangkalan'].map(kab => (
                 <button 
@@ -231,25 +276,35 @@ function Outlet() {
                   onChange={(e) => setFilterKec(e.target.value)}
                   className="bg-white rounded-xl shadow-sm border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 shrink-0"
                 >
-                  <option value="Semua">Semua Kec. di {filterKab}</option>
+                  <option value="Semua">Semua Kec.</option>
                   {listKecamatanSesuaiKab.map(kec => (
                     <option key={kec} value={kec}>{kec}</option>
                   ))}
                 </select>
               )}
 
+              {/* DROPDOWN FILTER STATUS (RINGKAS & SIMPEL) */}
+              <select 
+                value={filterStatus} 
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="bg-white rounded-xl shadow-sm border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 shrink-0"
+              >
+                <option value="Semua">Semua Status</option>
+                <option value="Aktif">🟢 Aktif</option>
+                <option value="Waspada">🟡 Waspada</option>
+                <option value="Kritis">🔴 Kritis</option>
+              </select>
+
               <div className="flex bg-white rounded-xl shadow-sm border border-slate-200 p-1 shrink-0">
                 <button 
                   onClick={() => setViewMode('grid')} 
                   className={`px-3 py-2 rounded-lg transition-colors ${viewMode === 'grid' ? 'bg-indigo-100 text-indigo-700' : 'text-slate-400 hover:bg-slate-50'}`}
-                  title="Tampilan Grid (Kotak)"
                 >
                   <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M5 3a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2V5a2 2 0 00-2-2H5zM5 11a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2v-2a2 2 0 00-2-2H5zM11 5a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V5zM11 13a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" /></svg>
                 </button>
                 <button 
                   onClick={() => setViewMode('list')} 
                   className={`px-3 py-2 rounded-lg transition-colors ${viewMode === 'list' ? 'bg-indigo-100 text-indigo-700' : 'text-slate-400 hover:bg-slate-50'}`}
-                  title="Tampilan List (Tabel)"
                 >
                   <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 15a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1z" clipRule="evenodd" /></svg>
                 </button>
@@ -266,26 +321,34 @@ function Outlet() {
           
           {dataTampil.length === 0 ? (
             <div className="text-center py-10 text-slate-400 font-bold bg-white rounded-2xl border border-dashed shadow-sm">
-              Outlet tidak ditemukan di {filterKab === 'Semua' ? 'semua wilayah' : filterKec === 'Semua' ? `Kabupaten ${filterKab}` : `Kecamatan ${filterKec}`}.
+              Tidak ada outlet yang sesuai dengan filter pencarian.
             </div>
           ) : viewMode === 'grid' ? (
             
-            // TAMPILAN GRID (KOTAK) YANG BISA DIKLIK
+            // TAMPILAN GRID DENGAN INDIKATOR TITIK (DOT)
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {dataTampil.map(o => {
                 const titip = parseTitipan(o.titipan_aktif)
                 const hasHutang = o.bonus_terhutang > 0
+                
                 return (
                   <div 
                     key={o.id} 
                     onClick={() => bukaDetailOutlet(o)}
-                    className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 hover:border-indigo-400 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group"
+                    className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 hover:border-indigo-400 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group relative overflow-hidden"
                   >
+                    {o.statusToko === 'Kritis' && <div className="absolute top-0 right-0 w-24 h-24 bg-red-500 opacity-5 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>}
+
                     <div>
-                      <div className="flex justify-between items-start mb-2">
-                        <h3 className="font-extrabold text-slate-800 text-lg uppercase tracking-tight line-clamp-1 group-hover:text-indigo-700 transition-colors">{o.nama_toko}</h3>
-                        {hasHutang && <span className="bg-red-100 text-red-600 px-2 py-0.5 rounded text-[9px] font-black shrink-0">🚨 HUTANG</span>}
+                      <div className="flex justify-between items-start mb-3 relative z-10">
+                        <div className="flex items-center gap-2">
+                          {/* INDIKATOR TITIK WARNA */}
+                          <span className={`w-3 h-3 rounded-full border border-white shadow-sm shrink-0 ${getDotColor(o.statusToko)}`} title={`Status: ${o.statusToko}`}></span>
+                          <h3 className="font-extrabold text-slate-800 text-lg uppercase tracking-tight line-clamp-1 group-hover:text-indigo-700 transition-colors">{o.nama_toko}</h3>
+                        </div>
+                        {hasHutang && <span className="bg-red-100 text-red-600 px-2 py-0.5 rounded text-[9px] font-black shrink-0 border border-red-200 mt-1">🚨 HUTANG</span>}
                       </div>
+
                       <div className="space-y-1.5 border-t border-slate-100 pt-3">
                         <p className="text-xs font-bold text-slate-600 flex items-center gap-2"><span>👤</span> {o.pemilik || '-'}</p>
                         <p className="text-xs font-bold text-slate-600 flex items-center gap-2"><span>📱</span> {o.no_hp || '-'}</p>
@@ -295,7 +358,7 @@ function Outlet() {
                       </div>
                     </div>
                     
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex justify-between items-center">
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex justify-between items-center relative z-10">
                       <div className="text-[10px] font-bold text-slate-500">
                         📦 Titipan: <span className="text-indigo-600">{titip.total}</span> pcs
                       </div>
@@ -308,7 +371,7 @@ function Outlet() {
             
           ) : (
             
-            // TAMPILAN LIST (TABEL) YANG BISA DIKLIK
+            // TAMPILAN LIST DENGAN INDIKATOR TITIK (DOT)
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
               <table className="w-full text-left text-sm whitespace-nowrap">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold tracking-wider">
@@ -322,11 +385,16 @@ function Outlet() {
                 <tbody className="divide-y divide-slate-100">
                   {dataTampil.map(o => {
                     const hasHutang = o.bonus_terhutang > 0
+                    
                     return (
                       <tr key={o.id} onClick={() => bukaDetailOutlet(o)} className="hover:bg-indigo-50/50 transition-colors cursor-pointer group">
                         <td className="p-4">
-                          <p className="font-extrabold text-slate-800 text-base group-hover:text-indigo-700 transition-colors">{o.nama_toko}</p>
-                          {hasHutang && <span className="bg-red-100 text-red-600 px-2 py-0.5 rounded text-[9px] font-black">🚨 HUTANG BONUS</span>}
+                          <div className="flex items-center gap-2 mb-1">
+                            {/* INDIKATOR TITIK WARNA */}
+                            <span className={`w-3 h-3 rounded-full border border-white shadow-sm shrink-0 ${getDotColor(o.statusToko)}`} title={`Status: ${o.statusToko}`}></span>
+                            <p className="font-extrabold text-slate-800 text-base group-hover:text-indigo-700 transition-colors">{o.nama_toko}</p>
+                          </div>
+                          {hasHutang && <span className="bg-red-100 text-red-600 px-1.5 py-0.5 rounded text-[9px] font-black border border-red-200 inline-block mt-0.5">🚨 HUTANG BONUS</span>}
                         </td>
                         <td className="p-4">
                           <p className="font-bold text-slate-700">{o.pemilik || '-'}</p>
@@ -353,7 +421,7 @@ function Outlet() {
         </div>
       </div>
 
-      {/* ================= MODAL DETAIL OUTLET (ANALITIK & AKSI) ================= */}
+      {/* ================= MODAL DETAIL OUTLET (TETAP MENAMPILKAN TEKS LENGKAP) ================= */}
       {showDetailModal && outletDetail && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col max-h-[90vh]">
@@ -365,17 +433,23 @@ function Outlet() {
             
             <div className="p-5 overflow-y-auto bg-slate-50 space-y-4">
               
-              {/* Header Toko */}
               <div className="text-center border-b border-slate-200 pb-4">
-                <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight">{outletDetail.nama_toko}</h2>
-                <p className="text-xs font-bold text-slate-500 mt-1">{outletDetail.kecamatan}, {outletDetail.kabupaten}</p>
-                <div className="mt-3 flex justify-center gap-2 text-[10px] font-bold">
+                <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight mb-2">{outletDetail.nama_toko}</h2>
+                {(() => {
+                  const badgeInfo = getBadgeStatus(outletDetail.statusToko, outletDetail.selisihHari)
+                  return (
+                    <span className={`inline-block px-3 py-1 rounded-full border text-[10px] font-black mb-2 shadow-sm ${badgeInfo.color}`}>
+                      Status: {badgeInfo.text}
+                    </span>
+                  )
+                })()}
+                <p className="text-xs font-bold text-slate-500">{outletDetail.kecamatan}, {outletDetail.kabupaten}</p>
+                <div className="mt-2 flex justify-center gap-2 text-[10px] font-bold">
                   <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded-md border border-slate-200">👤 {outletDetail.pemilik || 'Tanpa Nama'}</span>
                   <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded-md border border-slate-200">📱 {outletDetail.no_hp || 'Tanpa No HP'}</span>
                 </div>
               </div>
 
-              {/* Statistik Bisnis (Akumulasi Laku & Hutang Bonus) */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm text-center">
                   <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">Total Laku (All Time)</p>
@@ -389,16 +463,13 @@ function Outlet() {
                 </div>
               </div>
 
-              {/* Rincian Barang Titipan (Dipisah Roll dan Spray) */}
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                 <h3 className="text-xs font-bold text-slate-800 mb-3 uppercase tracking-wider flex items-center gap-2">📦 Barang Titipan Aktif</h3>
-                
                 {(!outletDetail.titipan_aktif || outletDetail.titipan_aktif.length === 0) ? (
                   <p className="text-center text-xs font-bold text-slate-400 py-4 bg-slate-50 rounded-lg">Tidak ada barang dititipkan.</p>
                 ) : (
                   <>
                     <div className="flex gap-2 mb-3">
-                      {/* Rekap Singkat Roll & Spray */}
                       {(() => {
                         const titip = parseTitipan(outletDetail.titipan_aktif)
                         return (
@@ -410,8 +481,6 @@ function Outlet() {
                         )
                       })()}
                     </div>
-                    
-                    {/* Daftar Rincian Lengkap */}
                     <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                       {outletDetail.titipan_aktif.map((t, idx) => (
                         <li key={idx} className="flex justify-between items-center bg-slate-50 p-2 rounded-lg border border-slate-100 text-xs">
@@ -424,7 +493,6 @@ function Outlet() {
                 )}
               </div>
 
-              {/* Alamat Lengkap */}
               <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                 <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">Alamat Lengkap:</p>
                 <p className="text-xs font-medium text-slate-600">{outletDetail.alamat || 'Tidak ada detail alamat.'}</p>
@@ -432,14 +500,13 @@ function Outlet() {
 
             </div>
 
-            {/* AREA TOMBOL AKSI (DI BAWAH MODAL) */}
             <div className="p-4 bg-white border-t border-slate-200 shrink-0 flex gap-2">
               <button onClick={() => bukaModalEdit(outletDetail)} className="flex-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold py-3 rounded-xl transition-colors text-sm border border-indigo-200">
                 ✏️ Edit Data
               </button>
               {(userRole === 'Owner' || userRole === 'Super Admin') && (
                 <button onClick={() => handleHapus(outletDetail.id, outletDetail.nama_toko)} className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold py-3 rounded-xl transition-colors text-sm border border-red-200">
-                  🗑️ Hapus Outlet
+                  🗑️ Hapus
                 </button>
               )}
             </div>
