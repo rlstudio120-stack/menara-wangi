@@ -239,27 +239,28 @@ function Outlet() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans">
       
-      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0 flex-wrap gap-3">
+      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
+      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0 flex-wrap gap-3">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Database Outlet</h1>
+          <h1 className="text-xl font-bold tracking-wide hidden sm:block">Database Outlet</h1>
         </div>
         
         <div className="flex gap-2">
           {(userRole === 'Owner' || userRole === 'Super Admin') && (
             <>
-              <button onClick={downloadTemplate} className="hidden sm:block bg-blue-50 text-blue-600 hover:bg-blue-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-200">
+              <button onClick={downloadTemplate} className="hidden sm:block bg-blue-900/50 text-blue-200 hover:bg-blue-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-800">
                 📥 Template
               </button>
-              <label className="hidden sm:block bg-amber-50 text-amber-600 hover:bg-amber-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-amber-200 cursor-pointer">
+              <label className="hidden sm:block bg-amber-900/50 text-amber-200 hover:bg-amber-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-amber-800 cursor-pointer">
                 📤 Upload Excel
                 <input type="file" accept=".xlsx, .xls" onChange={handleUploadExcel} className="hidden" />
               </label>
             </>
           )}
-          <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
+          <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
             + Outlet Baru
           </button>
         </div>
@@ -594,7 +595,6 @@ function Outlet() {
                 </div>
               </div>
 
-              {/* PERBAIKAN: DROPDOWN KABUPATEN & KECAMATAN */}
               <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Kabupaten *</label>

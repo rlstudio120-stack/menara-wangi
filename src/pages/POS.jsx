@@ -12,7 +12,6 @@ function POS() {
   const [pelangganList, setPelangganList] = useState([])
   const [nominalPerPoin, setNominalPerPoin] = useState(50000) 
   
-  // STATE PENGATURAN TOKO (Untuk Struk)
   const [pengaturanToko, setPengaturanToko] = useState({
     nama_toko: 'Hisyam Parfum',
     no_wa: '',
@@ -186,13 +185,11 @@ function POS() {
   
   // ================= 5. FUNGSI CETAK STRUK THERMAL =================
   const cetakStruk = (dataTrx) => {
-    // 58mm biasanya memiliki area cetak sekitar 48mm, 80mm sekitar 72mm
     const maxWidth = pengaturanToko.ukuran_kertas === '80mm' ? '76mm' : '48mm'
     const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
     
     const printWindow = window.open('', 'PRINT', 'height=600,width=400')
     
-    // Desain Khusus Printer Thermal Kertas Roll (Hitam Putih Murni)
     const htmlContent = `
       <html>
         <head>
@@ -258,7 +255,6 @@ function POS() {
     printWindow.document.close()
     printWindow.focus()
     
-    // Beri waktu 0.25 detik agar CSS dimuat browser sebelum jendela print muncul
     setTimeout(() => {
       printWindow.print()
       printWindow.close()
@@ -270,7 +266,6 @@ function POS() {
     Swal.showLoading()
 
     try {
-      // 1. Catat ke Database
       const waktuTrx = new Date()
       await addDoc(collection(db, 'transaksi'), {
         tanggal: waktuTrx.toISOString(),
@@ -285,13 +280,11 @@ function POS() {
         items: keranjang
       })
 
-      // 2. Potong Stok
       for (const item of keranjang) {
         const produkRef = doc(db, 'produk', item.id)
         await updateDoc(produkRef, { stok_toko: item.stok_toko - item.qty })
       }
 
-      // 3. Tambah Poin Pelanggan
       if (pelangganTerpilih) {
         const pelangganRef = doc(db, 'pelanggan', pelangganTerpilih.id)
         const totalBelanjaLama = pelangganTerpilih.total_belanja || 0
@@ -305,7 +298,6 @@ function POS() {
         })
       }
 
-      // 4. SIAPKAN DATA UNTUK STRUK LALU CETAK!
       const dataTrxStruk = {
         tanggal: waktuTrx.toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
         pelanggan: pelangganTerpilih ? pelangganTerpilih.nama : 'Umum',
@@ -319,12 +311,10 @@ function POS() {
         kembalian: nominalDiterima ? nominalDiterima - grandTotal : 0
       }
       
-      // PANGGIL FUNGSI CETAK!
       cetakStruk(dataTrxStruk)
 
       Swal.fire({ icon: 'success', title: 'Transaksi Berhasil!', text: 'Struk sedang dicetak...' })
       
-      // 5. Bersihkan Layar Kasir
       setKeranjang([])
       setPelangganTerpilih(null)
       setDiskonManual('')
@@ -349,14 +339,15 @@ function POS() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
+      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
+      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full transition-colors shadow-sm">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Mesin Kasir V2</h1>
+          <h1 className="text-xl font-bold tracking-wide hidden sm:block">Mesin Kasir V2</h1>
         </div>
-        <button onClick={() => setShowModalHold(true)} className="bg-amber-100 text-amber-700 hover:bg-amber-200 px-4 py-1.5 rounded-full font-bold text-sm border border-amber-200 transition-colors flex items-center gap-2">
+        <button onClick={() => setShowModalHold(true)} className="bg-amber-900/50 text-amber-200 hover:bg-amber-800 px-4 py-1.5 rounded-full font-bold text-sm border border-amber-800 transition-colors flex items-center gap-2 shadow-sm">
           <span>Hold Bill</span>
           {holdBills.length > 0 && <span className="bg-amber-500 text-white px-2 py-0.5 rounded-full text-xs shadow-sm">{holdBills.length}</span>}
         </button>
@@ -384,9 +375,8 @@ function POS() {
 
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row p-2 gap-2">
         
-        {/* ================= KOLOM KIRI: PRODUK ================= */}
+        {/* KOLOM KIRI: PRODUK */}
         <div className={`w-full md:w-8/12 h-full flex-col bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${mobileView === 'produk' ? 'flex' : 'hidden md:flex'}`}>
-          
           <div className="p-2 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row gap-2 flex-shrink-0">
             <div className="flex bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
               {['Semua', 'Bibit', 'Botol', 'Campuran'].map(kat => (
@@ -440,9 +430,8 @@ function POS() {
           </div>
         </div>
 
-        {/* ================= KOLOM KANAN: KERANJANG ================= */}
+        {/* KOLOM KANAN: KERANJANG */}
         <div className={`w-full md:w-4/12 h-full flex-col bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${mobileView === 'keranjang' ? 'flex' : 'hidden md:flex'}`}>
-          
           <div className="bg-indigo-50 p-3 border-b border-indigo-100 flex flex-col gap-2 flex-shrink-0">
             <div className="flex justify-between items-center">
               <h2 className="font-bold text-indigo-900 text-sm">Nota Transaksi</h2>
@@ -480,17 +469,14 @@ function POS() {
           </div>
 
           <div className="bg-white p-3 border-t border-slate-200 shadow-[0_-10px_15px_-3px_rgba(0,0,0,0.05)] flex-shrink-0">
-            
             <div className="flex justify-between items-center mb-2">
               <span className="text-xs font-bold text-slate-500">Subtotal</span>
               <span className="text-xs font-bold text-slate-800">Rp {subTotal.toLocaleString('id-ID')}</span>
             </div>
-            
             <div className="flex items-center gap-2 mb-2">
               <span className="text-xs font-bold text-red-500 w-16">Diskon</span>
               <input type="text" inputMode="numeric" value={diskonManual} onChange={e => setDiskonManual(formatRibuan(e.target.value))} placeholder="Rp" className="flex-1 bg-red-50 text-red-600 border border-red-200 px-2 py-1 rounded-md text-xs font-bold text-right outline-none focus:border-red-400" />
             </div>
-
             {pelangganTerpilih && pelangganTerpilih.poin > 0 && (
               <div className="flex items-center gap-2 mb-2 pb-2 border-b border-slate-100">
                 <span className="text-xs font-bold text-amber-500 w-16">Poin Pakai</span>
@@ -501,12 +487,10 @@ function POS() {
                   }} placeholder={`Max: ${pelangganTerpilih.poin}`} className="flex-1 bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded-md text-xs font-bold text-right outline-none focus:border-amber-400" />
               </div>
             )}
-
             <div className="flex justify-between items-end mb-3 pt-1">
               <span className="text-slate-800 font-extrabold text-sm">TOTAL</span>
               <span className="text-indigo-700 font-black text-xl whitespace-nowrap">Rp {grandTotal > 0 ? grandTotal.toLocaleString('id-ID') : 0}</span>
             </div>
-            
             <div className="flex gap-2">
               <button onClick={simpanHoldBill} disabled={keranjang.length === 0} className="w-1/3 py-2.5 rounded-xl font-bold text-xs bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-300 disabled:opacity-50">Hold</button>
               <button onClick={prosesKlikBayar} disabled={keranjang.length === 0 || grandTotal < 0} className="w-2/3 py-2.5 rounded-xl font-bold text-sm text-white shadow-lg bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-50">BAYAR</button>
@@ -515,7 +499,7 @@ function POS() {
         </div>
       </div>
 
-      {/* ================= MODAL PEMBAYARAN ================= */}
+      {/* MODAL PEMBAYARAN */}
       {showModalBayar && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200">
@@ -557,7 +541,7 @@ function POS() {
         </div>
       )}
 
-      {/* ================= MODAL HOLD & PELANGGAN ================= */}
+      {/* MODAL HOLD BILL */}
       {showModalHold && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[80vh]">
@@ -584,6 +568,7 @@ function POS() {
         </div>
       )}
 
+      {/* MODAL PELANGGAN MEMBER */}
       {showModalPelanggan && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col h-[80vh]">

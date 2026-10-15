@@ -11,25 +11,18 @@ function Setoran() {
   const [totalTunai, setTotalTunai] = useState(0)
   const [totalQRIS, setTotalQRIS] = useState(0)
   const [totalTransfer, setTotalTransfer] = useState(0)
-  const [pengeluaranKasir, setPengeluaranKasir] = useState(0) // Hanya pengeluaran toko/fisik
+  const [pengeluaranKasir, setPengeluaranKasir] = useState(0)
   const [trxCount, setTrxCount] = useState(0)
 
   // State Riwayat Shift
   const [riwayatShift, setRiwayatShift] = useState([])
 
-  // ================= BACA DATA FIREBASE (REAL-TIME) =================
   useEffect(() => {
     const hariIni = new Date().toISOString().split('T')[0]
 
-    // 1. Baca Transaksi Hari Ini
     const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
       let tunai = 0, qris = 0, transfer = 0, count = 0
-      
-      // Ambil semua dokumen
       const semuaTransaksi = snapshot.docs.map(doc => doc.data())
-      
-      // PERBAIKAN: Singkirkan transaksi Kanvas! 
-      // Hanya biarkan transaksi toko (yang tidak punya sumber atau yang sumbernya Toko)
       const transaksiKhususToko = semuaTransaksi.filter(t => t.sumber !== 'Kanvas (Lapangan)')
 
       transaksiKhususToko.forEach(data => {
@@ -47,12 +40,10 @@ function Setoran() {
       setTrxCount(count)
     })
 
-    // 2. Baca Pengeluaran Hari Ini (Khusus Toko Fisik)
     const unsubKeluar = onSnapshot(collection(db, 'pengeluaran'), (snapshot) => {
       let keluarLaci = 0
       snapshot.docs.forEach(doc => {
         const data = doc.data()
-        // Hanya kurangi laci jika pengeluaran bersumber dari Toko Fisik (Kasir)
         if (data.tanggal && data.tanggal.startsWith(hariIni) && data.sumber === 'Toko Fisik') {
           keluarLaci += (data.nominal || 0)
         }
@@ -60,7 +51,6 @@ function Setoran() {
       setPengeluaranKasir(keluarLaci)
     })
 
-    // 3. Baca Riwayat Shift yang Pernah Disimpan
     const qShift = query(collection(db, 'laporan_shift'), orderBy('waktu_tutup', 'desc'))
     const unsubShift = onSnapshot(qShift, (snapshot) => {
       setRiwayatShift(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
@@ -69,8 +59,6 @@ function Setoran() {
     return () => { unsubTrx(); unsubKeluar(); unsubShift() }
   }, [])
 
-  // ================= KALKULASI UANG LACI =================
-  // Uang Laci Fisik = (Total Tunai - Pengeluaran Toko)
   const uangLaciSeharusnya = totalTunai - pengeluaranKasir
   const omsetKotorTotal = totalTunai + totalQRIS + totalTransfer
 
@@ -79,7 +67,6 @@ function Setoran() {
     return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   }
 
-  // ================= PROSES TUTUP SHIFT =================
   const handleTutupShift = () => {
     if (trxCount === 0) {
       return Swal.fire({ icon: 'warning', title: 'Kosong', text: 'Belum ada transaksi hari ini.' })
@@ -97,7 +84,6 @@ function Setoran() {
     }).then(async (result) => {
       if (result.isConfirmed) {
         try {
-          // Simpan Rekap ke Firebase
           await addDoc(collection(db, 'laporan_shift'), {
             waktu_tutup: new Date().toISOString(),
             petugas: 'Raden Lukman',
@@ -121,15 +107,15 @@ function Setoran() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans relative">
       
-      {/* HEADER */}
-      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 sticky top-0">
+      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
+      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 sticky top-0">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full transition-colors shadow-sm">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Setoran & Tutup Shift</h1>
+          <h1 className="text-xl font-bold tracking-wide">Setoran & Tutup Shift</h1>
         </div>
-        <div className="bg-emerald-100 text-emerald-800 px-4 py-1.5 rounded-full font-bold text-sm border border-emerald-200">
+        <div className="bg-emerald-900/50 text-emerald-200 px-4 py-1.5 rounded-full font-bold text-xs border border-emerald-800 shadow-sm">
           Kasir Aktif
         </div>
       </div>

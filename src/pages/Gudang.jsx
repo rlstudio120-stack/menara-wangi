@@ -191,16 +191,18 @@ function Gudang() {
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
-      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
+      
+      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
+      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Stok Gudang Master</h1>
+          <h1 className="text-xl font-bold tracking-wide hidden sm:block">Stok Gudang Master</h1>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => bukaModalRestock('restock_lama')} className="bg-white text-indigo-600 border border-indigo-200 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all hover:bg-indigo-50">+ Stok Lama</button>
-          <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-md transition-all hover:scale-105">+ Barang Baru</button>
+          <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">+ Stok Lama</button>
+          <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-md transition-all hover:scale-[1.02]">+ Barang Baru</button>
         </div>
       </div>
 
@@ -227,7 +229,7 @@ function Gudang() {
       <div className="flex-1 overflow-y-auto p-2 md:p-6 bg-slate-50/50">
         <div className="max-w-6xl mx-auto">
           {produkTampil.length === 0 ? (
-            <div className="text-center py-10 bg-white rounded-2xl border-dashed">Barang tidak ditemukan.</div>
+            <div className="text-center py-10 bg-white rounded-2xl border-dashed shadow-sm">Barang tidak ditemukan.</div>
           ) : (
             <>
               {viewMode === 'card' && (
@@ -340,7 +342,6 @@ function Gudang() {
                         className="w-full bg-purple-50 border border-purple-200 p-3 rounded-xl font-bold text-purple-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
                       >
                         <option value="" disabled>-- Klik Untuk Memilih --</option>
-                        {/* INI KUNCI PERBAIKANNYA: Pilihan Owner Menggunakan Nama Asli Akun */}
                         <option value={userAktif}>Saya Sendiri ({userAktif})</option>
                         {salesList.map(s => <option key={s.id} value={s.nama}>Sales: {s.nama}</option>)}
                       </select>
