@@ -15,7 +15,6 @@ function Dashboard() {
   const [pengeluaranHariIni, setPengeluaranHariIni] = useState([])
   const [logoToko, setLogoToko] = useState('')
 
-  // PERBAIKAN: State Akumulasi Semua Waktu (Bukan Bulanan Lagi)
   const [transaksiSalesAllTime, setTransaksiSalesAllTime] = useState([])
   const [targetBonus, setTargetBonus] = useState({ mode: 'Pcs', target: 50, hadiahPcs: 1 })
   
@@ -44,10 +43,8 @@ function Dashboard() {
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       
-      // Ambil transaksi hari ini (Untuk Kartu Omset di atas)
       setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(today)))
       
-      // PERBAIKAN: Ambil SEMUA riwayat transaksi milik Sales tersebut tanpa batas waktu
       const trxSalesSaya = semua.filter(t => 
         t.sumber === 'Kanvas (Lapangan)' && 
         (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase()
@@ -104,7 +101,6 @@ function Dashboard() {
     }
   }
 
-  // ================= KALKULASI DATA =================
   const omsetKotor = transaksiHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
   const totalLabaKotor = transaksiHariIni.reduce((sum, t) => sum + (t.laba || 0), 0)
   const totalPengeluaran = pengeluaranHariIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
@@ -126,11 +122,9 @@ function Dashboard() {
     }
   })
 
-  // Omset Hari Ini untuk Sales/Kasir
   const trxSalesku = transaksiHariIni.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
   const omsetSalesku = trxSalesku.reduce((sum, t) => sum + (t.omset || 0), 0)
 
-  // ================= RUMUS TARGET BONUS SALES (ALL-TIME) =================
   let pencapaianTotal = 0
   transaksiSalesAllTime.forEach(t => {
     if (targetBonus.mode === 'Omset') {
@@ -150,7 +144,6 @@ function Dashboard() {
     progressPersen = (sisaProgress / targetBonus.target) * 100
   }
 
-  // ================= DAFTAR MENU TERKATEGORI =================
   const kategoriMenuOwner = [
     {
       judul: 'Bagian Kasir', icon: '🛒',
@@ -192,9 +185,9 @@ function Dashboard() {
     }
   ]
 
+  // PERBAIKAN: Tombol "Stok Gudang" dihapus secara permanen dari Dashboard Kasir
   const menuKasir = [
     { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' },
-    { title: 'Stok Gudang', desc: 'Cek & Atur Stok', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' },
     { title: 'Pelanggan', desc: 'Daftar Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' },
     { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' },
   ]
@@ -208,8 +201,6 @@ function Dashboard() {
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans pb-12">
-      
-      {/* HEADER MELENGKUNG SUPER MEWAH */}
       <div className="bg-slate-900 text-white pt-12 pb-24 px-6 rounded-b-[40px] relative overflow-hidden shadow-2xl">
         <div className="absolute top-0 right-0 w-72 h-72 bg-indigo-500 opacity-20 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
         <div className="absolute bottom-0 left-0 w-48 h-48 bg-blue-500 opacity-20 rounded-full blur-3xl transform -translate-x-1/2 translate-y-1/2"></div>
@@ -241,9 +232,7 @@ function Dashboard() {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 -mt-14 relative z-20 space-y-8">
-        
         {(userRole === 'Owner' || userRole === 'Super Admin') ? (
-          /* ================= 1. TAMPILAN DASHBOARD OWNER ================= */
           <>
             <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-indigo-100/50 border border-slate-100 relative overflow-hidden flex flex-col items-center text-center">
               <div className="absolute -right-10 -bottom-10 text-9xl opacity-5">💰</div>
@@ -251,9 +240,7 @@ function Dashboard() {
               <h2 className="text-5xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-700 to-blue-500 tracking-tighter drop-shadow-sm mb-4">
                 Rp {labaBersih.toLocaleString('id-ID')}
               </h2>
-              
               <div className="w-full h-px bg-gradient-to-r from-transparent via-slate-200 to-transparent my-2"></div>
-              
               <div className="grid grid-cols-2 w-full gap-4 mt-2">
                 <div className="bg-emerald-50 rounded-2xl p-3 border border-emerald-100">
                   <p className="text-[10px] font-bold text-emerald-600 uppercase mb-0.5">Omset Kotor</p>
@@ -311,7 +298,6 @@ function Dashboard() {
           </>
 
         ) : userRole === 'Kasir' ? (
-          /* ================= 2. TAMPILAN DASHBOARD KASIR ================= */
           <>
             <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-teal-100/50 border border-slate-100 text-center relative overflow-hidden">
               <div className="absolute top-0 right-0 w-32 h-32 bg-teal-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
@@ -347,7 +333,6 @@ function Dashboard() {
           </>
 
         ) : (
-          /* ================= 3. TAMPILAN DASHBOARD SALES (DENGAN PROGRESS BAR) ================= */
           <>
             <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-blue-100/50 border border-slate-100 relative overflow-hidden text-center">
               <div className="absolute top-0 right-0 w-32 h-32 bg-blue-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
@@ -357,7 +342,6 @@ function Dashboard() {
                 Rp {omsetSalesku.toLocaleString('id-ID')}
               </h2>
 
-              {/* PERBAIKAN: PROGRESS BAR BONUS SALES (AKUMULASI TERUS MENERUS) */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-left">
                 <div className="flex justify-between items-end mb-2">
                   <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">

@@ -10,15 +10,13 @@ function Gudang() {
   const [produkGudang, setProdukGudang] = useState([])
   const [salesList, setSalesList] = useState([]) 
   
-  // Deteksi Nama User Login
+  const userRole = localStorage.getItem('userRole') || 'Sales' // AMBIL DATA ROLE
   const [userAktif, setUserAktif] = useState('Owner')
-
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarian, setPencarian] = useState('')
   const [viewMode, setViewMode] = useState('list') 
 
   useEffect(() => {
-    // Membaca siapa yang sedang login secara akurat
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       if (user) setUserAktif(user.displayName || user.email.split('@')[0])
     })
@@ -44,6 +42,28 @@ function Gudang() {
 
     return () => { unsubAuth(); unsubProduk(); unsubSales() }
   }, [])
+
+  // PERBAIKAN: Gembok Keamanan Jika Kasir / Sales Memaksa Masuk
+  if (userRole !== 'Owner' && userRole !== 'Super Admin') {
+    return (
+      <div className="h-screen flex flex-col items-center justify-center bg-slate-100 font-sans p-4">
+        <div className="bg-white p-8 rounded-[32px] shadow-2xl text-center max-w-sm w-full border border-red-100 relative overflow-hidden">
+          <div className="absolute top-0 left-0 w-full h-2 bg-red-500"></div>
+          <div className="w-20 h-20 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-4xl mx-auto mb-5 shadow-sm border border-red-100">⛔</div>
+          <h1 className="text-xl font-black text-slate-800 mb-2">Akses Terlarang!</h1>
+          <p className="text-xs font-bold text-slate-500 mb-8 leading-relaxed">
+            Maaf, halaman <b>Stok Gudang Master</b> berisi Harga Modal dan wewenang Hapus Produk yang hanya boleh diakses oleh Owner / Super Admin.
+          </p>
+          <button 
+            onClick={() => navigate('/dashboard')} 
+            className="bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 px-6 rounded-xl w-full shadow-md transition-all transform hover:-translate-y-0.5"
+          >
+            Kembali ke Dashboard
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   const formatRibuan = (angka) => {
     if (!angka) return ''
@@ -86,21 +106,12 @@ function Gudang() {
     setActiveItem(item)
     setModalType('edit')
     setFormBaru({ 
-      nama: item.nama, kategori: item.kategori, modal: formatRibuan(item.modal), 
-      jual: formatRibuan(item.jual), stok_gudang: formatRibuan(item.stok_gudang) 
+      nama: item.nama, 
+      kategori: item.kategori, 
+      modal: formatRibuan(item.modal), 
+      jual: formatRibuan(item.jual)
     })
     setShowModal(true)
-  }
-
-  const handleSelectBarangLama = (id) => {
-    setSelectedProductId(id)
-    const barang = produkGudang.find(p => p.id === id)
-    if (barang) {
-      setFormBaru({
-        nama: barang.nama, kategori: barang.kategori, modal: formatRibuan(barang.modal),
-        jual: formatRibuan(barang.jual), stok_gudang: formatRibuan(barang.stok_gudang)
-      })
-    }
   }
 
   const handleProsesRestockBaru = async () => {
@@ -118,14 +129,13 @@ function Gudang() {
 
   const handleProsesRestockLama = async () => {
     const qtyTambah = parseRibuan(inputAngka)
-    if (!selectedProductId || qtyTambah <= 0) return Swal.fire('Error', 'Masukkan jumlah yang benar!', 'error')
+    if (!selectedProductId || qtyTambah <= 0) return Swal.fire('Error', 'Pilih barang dan masukkan jumlah!', 'error')
     try {
       const barangLama = produkGudang.find(p => p.id === selectedProductId)
       await updateDoc(doc(db, 'produk', selectedProductId), { 
-        stok_gudang: barangLama.stok_gudang + qtyTambah,
-        modal: parseRibuan(formBaru.modal), jual: parseRibuan(formBaru.jual)
+        stok_gudang: barangLama.stok_gudang + qtyTambah
       })
-      Swal.fire('Berhasil', `Menambah ${qtyTambah} stok!`, 'success')
+      Swal.fire('Berhasil', `Stok gudang bertambah ${qtyTambah} pcs.`, 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
   }
@@ -159,13 +169,15 @@ function Gudang() {
   }
 
   const handleProsesEdit = async () => {
-    if(!formBaru.nama || !formBaru.modal || !formBaru.stok_gudang) return Swal.fire('Error', 'Data tidak boleh kosong!', 'error')
+    if(!formBaru.nama || !formBaru.modal || !formBaru.jual) return Swal.fire('Error', 'Data tidak boleh kosong!', 'error')
     try {
       await updateDoc(doc(db, 'produk', activeItem.id), {
-        nama: formBaru.nama, kategori: formBaru.kategori, modal: parseRibuan(formBaru.modal),
-        jual: parseRibuan(formBaru.jual), stok_gudang: parseRibuan(formBaru.stok_gudang)
+        nama: formBaru.nama, 
+        kategori: formBaru.kategori, 
+        modal: parseRibuan(formBaru.modal),
+        jual: parseRibuan(formBaru.jual)
       })
-      Swal.fire('Berhasil', 'Data diperbarui!', 'success')
+      Swal.fire('Berhasil', 'Profil Barang diperbarui!', 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
   }
@@ -192,7 +204,6 @@ function Gudang() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
       
-      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
       <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
@@ -201,8 +212,12 @@ function Gudang() {
           <h1 className="text-xl font-bold tracking-wide hidden sm:block">Stok Gudang Master</h1>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">+ Stok Lama</button>
-          <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-md transition-all hover:scale-[1.02]">+ Barang Baru</button>
+          <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
+            + Tambah Stok
+          </button>
+          <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-md transition-all hover:scale-[1.02]">
+            + Barang Baru
+          </button>
         </div>
       </div>
 
@@ -321,11 +336,18 @@ function Gudang() {
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4 overflow-y-auto">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md my-auto overflow-hidden animate-in zoom-in duration-200">
-            <div className={`p-4 flex justify-between items-center text-white ${modalType === 'transfer' ? 'bg-indigo-600' : modalType === 'transfer_sales' ? 'bg-purple-600' : 'bg-emerald-600'}`}>
-              <h3 className="font-bold text-lg">{modalType === 'transfer' ? 'Kirim ke Toko' : modalType === 'transfer_sales' ? 'Isi Tas/Box Lapangan' : 'Data Barang'}</h3>
+            <div className={`p-4 flex justify-between items-center text-white ${modalType === 'transfer' ? 'bg-indigo-600' : modalType === 'transfer_sales' ? 'bg-purple-600' : modalType === 'edit' ? 'bg-slate-800' : 'bg-emerald-600'}`}>
+              <h3 className="font-bold text-lg">
+                {modalType === 'transfer' ? 'Kirim ke Etalase Toko' : 
+                 modalType === 'transfer_sales' ? 'Isi Tas Lapangan' : 
+                 modalType === 'edit' ? 'Ubah Profil Barang' : 
+                 modalType === 'restock_lama' ? 'Tambah Stok Gudang' : 'Barang Baru'}
+              </h3>
               <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
+            
             <div className="p-6">
+              
               {(modalType === 'transfer' || modalType === 'transfer_sales') && (
                 <>
                   <div className="text-center mb-6">
@@ -351,41 +373,79 @@ function Gudang() {
                   <label className="block text-sm font-bold text-slate-600 mb-2">
                     {modalType === 'transfer' ? 'Jumlah Dikirim ke Etalase Toko' : 'Jumlah Barang Bawaan'}
                   </label>
-                  <input type="text" inputMode="numeric" value={inputAngka} onChange={(e) => setInputAngka(formatRibuan(e.target.value))} className="w-full bg-slate-50 border p-4 rounded-xl font-bold text-xl text-center mb-6" />
-                  <button onClick={handleProsesTransfer} className={`w-full text-white py-4 rounded-xl font-bold text-lg shadow-md ${modalType === 'transfer' ? 'bg-indigo-600' : 'bg-purple-600'}`}>Proses Pengiriman</button>
+                  <input type="text" inputMode="numeric" value={inputAngka} onChange={(e) => setInputAngka(formatRibuan(e.target.value))} placeholder="Ketik jumlah..." className="w-full bg-slate-50 border border-slate-200 p-4 rounded-xl font-black text-2xl text-center text-slate-800 mb-6 focus:border-indigo-500 outline-none" />
+                  <button onClick={handleProsesTransfer} className={`w-full text-white py-4 rounded-xl font-bold text-lg shadow-md ${modalType === 'transfer' ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-purple-600 hover:bg-purple-700'}`}>Proses Pengiriman</button>
                 </>
               )}
 
-              {(modalType === 'restock_baru' || modalType === 'edit' || modalType === 'restock_lama') && (
-                <div className="space-y-4 max-h-[60vh] overflow-y-auto p-1">
-                  {modalType === 'restock_lama' && (
-                    <select value={selectedProductId} onChange={(e) => handleSelectBarangLama(e.target.value)} className="w-full border p-3 rounded-xl mb-4 font-bold text-emerald-700">
-                      <option value="">-- Pilih Barang --</option>
+              {modalType === 'restock_lama' && (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">Pilih Barang yang Masuk</label>
+                    <select value={selectedProductId} onChange={(e) => setSelectedProductId(e.target.value)} className="w-full bg-emerald-50 border border-emerald-200 p-3 rounded-xl font-bold text-emerald-800 outline-none focus:ring-2 focus:ring-emerald-500">
+                      <option value="">-- Klik Disini --</option>
                       {produkGudang.map(p => <option key={p.id} value={p.id}>{p.nama} (Sisa: {p.stok_gudang})</option>)}
                     </select>
+                  </div>
+                  
+                  {selectedProductId && (
+                    <div className="animate-in fade-in">
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Jumlah Tambahan Stok Masuk (Pcs/ml)</label>
+                      <input type="text" inputMode="numeric" value={inputAngka} onChange={e => setInputAngka(formatRibuan(e.target.value))} placeholder="Contoh: 150" className="w-full bg-slate-50 border border-slate-200 p-4 rounded-xl font-black text-2xl text-center text-emerald-700 outline-none focus:border-emerald-500" />
+                      
+                      <button onClick={handleProsesRestockLama} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-4 rounded-xl font-bold shadow-md mt-6 transition-colors">
+                        Simpan Tambahan Stok
+                      </button>
+                    </div>
                   )}
-                  {((modalType === 'restock_lama' && selectedProductId) || modalType !== 'restock_lama') && (
-                    <>
-                      {modalType !== 'restock_lama' && (
-                        <>
-                          <input type="text" value={formBaru.nama} onChange={e => setFormBaru({...formBaru, nama: e.target.value})} placeholder="Nama Barang..." className="w-full border p-3 rounded-xl font-medium" />
-                          <select value={formBaru.kategori} onChange={e => setFormBaru({...formBaru, kategori: e.target.value})} className="w-full border p-3 rounded-xl font-bold text-sm">
-                            <option value="Bibit">Bibit Parfum</option><option value="Campuran">Campuran</option><option value="Botol">Botol</option><option value="Produk Jadi">Produk Jadi</option>
-                          </select>
-                        </>
-                      )}
-                      <div className="grid grid-cols-2 gap-3">
-                        <input type="text" inputMode="numeric" value={formBaru.modal} onChange={e => setFormBaru({...formBaru, modal: formatRibuan(e.target.value)})} placeholder="Hrg Modal" className="w-full border p-3 rounded-xl font-bold text-red-500" />
-                        <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({...formBaru, jual: formatRibuan(e.target.value)})} placeholder="Hrg Jual" className="w-full border p-3 rounded-xl font-bold text-emerald-600" />
-                      </div>
-                      <input type="text" inputMode="numeric" value={modalType === 'restock_lama' ? inputAngka : formBaru.stok_gudang} onChange={e => modalType === 'restock_lama' ? setInputAngka(formatRibuan(e.target.value)) : setFormBaru({...formBaru, stok_gudang: formatRibuan(e.target.value)})} placeholder={modalType === 'restock_lama' ? "Jumlah Masuk..." : "Stok Awal..."} className="w-full border p-3 rounded-xl font-bold" />
-                      {modalType === 'edit' ? (
-                        <div className="flex gap-2 mt-4"><button onClick={handleHapusBarang} className="w-1/3 text-red-500 border border-red-200 rounded-xl font-bold">Hapus</button><button onClick={handleProsesEdit} className="w-2/3 bg-slate-800 text-white py-3 rounded-xl font-bold">Update</button></div>
-                      ) : (
-                        <button onClick={modalType === 'restock_lama' ? handleProsesRestockLama : handleProsesRestockBaru} className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold mt-4">Simpan Stok</button>
-                      )}
-                    </>
+                </div>
+              )}
+
+              {(modalType === 'edit' || modalType === 'restock_baru') && (
+                <div className="space-y-4 max-h-[60vh] overflow-y-auto p-1">
+                  
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">Nama Barang</label>
+                    <input type="text" value={formBaru.nama} onChange={e => setFormBaru({...formBaru, nama: e.target.value})} placeholder="Ketik nama produk..." className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none" />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">Kategori Produk</label>
+                    <select value={formBaru.kategori} onChange={e => setFormBaru({...formBaru, kategori: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 outline-none">
+                      <option value="Bibit">Bibit Parfum</option>
+                      <option value="Campuran">Campuran</option>
+                      <option value="Botol">Botol</option>
+                      <option value="Produk Jadi">Produk Jadi</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Modal</label>
+                      <input type="text" inputMode="numeric" value={formBaru.modal} onChange={e => setFormBaru({...formBaru, modal: formatRibuan(e.target.value)})} placeholder="Contoh: 15.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-red-500 outline-none focus:border-red-400" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Jual</label>
+                      <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({...formBaru, jual: formatRibuan(e.target.value)})} placeholder="Contoh: 30.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-emerald-600 outline-none focus:border-emerald-400" />
+                    </div>
+                  </div>
+
+                  {modalType === 'restock_baru' && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Stok Awal Masuk Gudang</label>
+                      <input type="text" inputMode="numeric" value={formBaru.stok_gudang} onChange={e => setFormBaru({...formBaru, stok_gudang: formatRibuan(e.target.value)})} placeholder="Jumlah masuk pertama..." className="w-full bg-indigo-50 border border-indigo-200 p-3 rounded-xl font-black text-indigo-700 outline-none focus:ring-2 focus:ring-indigo-400" />
+                    </div>
                   )}
+
+                  {modalType === 'edit' ? (
+                    <div className="flex gap-2 mt-6 pt-4 border-t border-slate-100">
+                      <button onClick={handleHapusBarang} className="w-1/3 text-red-500 bg-red-50 hover:bg-red-100 border border-red-200 py-3.5 rounded-xl font-bold transition-colors">Hapus</button>
+                      <button onClick={handleProsesEdit} className="w-2/3 bg-slate-800 hover:bg-slate-900 text-white py-3.5 rounded-xl font-bold shadow-md transition-colors">Simpan Perubahan</button>
+                    </div>
+                  ) : (
+                    <button onClick={handleProsesRestockBaru} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-xl font-bold mt-4 shadow-md transition-colors">Simpan Barang Baru</button>
+                  )}
+                  
                 </div>
               )}
             </div>
