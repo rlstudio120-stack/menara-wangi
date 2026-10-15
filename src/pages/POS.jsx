@@ -249,7 +249,7 @@ function POS() {
           <div class="divider"></div>
           <p class="center mt-2">Terima Kasih</p>
           <p class="center">Barang yang sudah dibeli tidak dapat ditukar.</p>
-          <br/><br/>
+          <br/><br/><br/><br/><br/>
         </body>
       </html>
     `

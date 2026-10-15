@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { signOut, updatePassword } from 'firebase/auth'
 import Swal from 'sweetalert2'
@@ -14,6 +14,10 @@ function Dashboard() {
   const [transaksiHariIni, setTransaksiHariIni] = useState([])
   const [pengeluaranHariIni, setPengeluaranHariIni] = useState([])
   const [logoToko, setLogoToko] = useState('')
+
+  // PERBAIKAN: State Akumulasi Semua Waktu (Bukan Bulanan Lagi)
+  const [transaksiSalesAllTime, setTransaksiSalesAllTime] = useState([])
+  const [targetBonus, setTargetBonus] = useState({ mode: 'Pcs', target: 50, hadiahPcs: 1 })
   
   const hour = new Date().getHours()
   const sapaan = hour < 11 ? 'Selamat Pagi' : hour < 15 ? 'Selamat Siang' : hour < 18 ? 'Selamat Sore' : 'Selamat Malam'
@@ -22,9 +26,33 @@ function Dashboard() {
   useEffect(() => {
     const today = new Date().toISOString().split('T')[0]
 
+    const fetchPengaturan = async () => {
+      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
+      if (docToko.exists()) setLogoToko(docToko.data().logo_url || '')
+
+      const docBonus = await getDoc(doc(db, 'pengaturan', 'bonus'))
+      if (docBonus.exists()) {
+        setTargetBonus({
+          mode: docBonus.data().mode_target_sales || 'Pcs',
+          target: docBonus.data().target_sales || 50,
+          hadiahPcs: docBonus.data().bonus_sales_pcs || 1
+        })
+      }
+    }
+    fetchPengaturan()
+
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      
+      // Ambil transaksi hari ini (Untuk Kartu Omset di atas)
       setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(today)))
+      
+      // PERBAIKAN: Ambil SEMUA riwayat transaksi milik Sales tersebut tanpa batas waktu
+      const trxSalesSaya = semua.filter(t => 
+        t.sumber === 'Kanvas (Lapangan)' && 
+        (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase()
+      )
+      setTransaksiSalesAllTime(trxSalesSaya)
     })
 
     const unsubPeng = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
@@ -32,12 +60,8 @@ function Dashboard() {
       setPengeluaranHariIni(semua.filter(p => p.tanggal.startsWith(today)))
     })
 
-    const unsubToko = onSnapshot(doc(db, 'pengaturan', 'toko'), (docSnap) => {
-      if (docSnap.exists()) setLogoToko(docSnap.data().logo_url || '')
-    })
-
-    return () => { unsubTrx(); unsubPeng(); unsubToko() }
-  }, [])
+    return () => { unsubTrx(); unsubPeng() }
+  }, [userNama])
 
   const handleLogout = () => {
     Swal.fire({
@@ -84,7 +108,6 @@ function Dashboard() {
   const omsetKotor = transaksiHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
   const totalLabaKotor = transaksiHariIni.reduce((sum, t) => sum + (t.laba || 0), 0)
   const totalPengeluaran = pengeluaranHariIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
-  
   const labaBersih = totalLabaKotor - totalPengeluaran
   const tokoDikunjungi = [...new Set(transaksiHariIni.map(t => t.pelanggan))].length
 
@@ -94,7 +117,6 @@ function Dashboard() {
     if (!omsetPerSales[nama]) omsetPerSales[nama] = 0
     omsetPerSales[nama] += (t.omset || 0)
   })
-  
   let topSalesName = '-'
   let topSalesOmset = 0
   Object.entries(omsetPerSales).forEach(([nama, omset]) => {
@@ -104,16 +126,35 @@ function Dashboard() {
     }
   })
 
-  // Omset spesifik untuk yang sedang Login (Berlaku untuk Sales maupun Kasir)
+  // Omset Hari Ini untuk Sales/Kasir
   const trxSalesku = transaksiHariIni.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
   const omsetSalesku = trxSalesku.reduce((sum, t) => sum + (t.omset || 0), 0)
 
-  // ================= DAFTAR MENU TERKATEGORI (UNTUK OWNER) =================
+  // ================= RUMUS TARGET BONUS SALES (ALL-TIME) =================
+  let pencapaianTotal = 0
+  transaksiSalesAllTime.forEach(t => {
+    if (targetBonus.mode === 'Omset') {
+      pencapaianTotal += (t.omset || 0)
+    } else {
+      t.items?.forEach(i => { pencapaianTotal += (Number(i.qty) || 0) })
+    }
+  })
+
+  let bonusDidapat = 0
+  let sisaProgress = 0
+  let progressPersen = 0
+
+  if (targetBonus.target > 0) {
+    bonusDidapat = Math.floor(pencapaianTotal / targetBonus.target) * targetBonus.hadiahPcs
+    sisaProgress = pencapaianTotal % targetBonus.target
+    progressPersen = (sisaProgress / targetBonus.target) * 100
+  }
+
+  // ================= DAFTAR MENU TERKATEGORI =================
   const kategoriMenuOwner = [
     {
       judul: 'Bagian Kasir', icon: '🛒',
       menu: [
-        // LINK SUDAH DIPERBAIKI SESUAI PERMINTAAN
         { title: 'Stok Gudang', desc: 'Produk & Bahan', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' },
         { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' },
         { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' },
@@ -151,7 +192,6 @@ function Dashboard() {
     }
   ]
 
-  // ================= MENU KHUSUS KASIR =================
   const menuKasir = [
     { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' },
     { title: 'Stok Gudang', desc: 'Cek & Atur Stok', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' },
@@ -159,11 +199,11 @@ function Dashboard() {
     { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' },
   ]
 
-  // ================= MENU KHUSUS SALES LAPANGAN =================
   const menuSalesBiasa = [
     { title: 'Kanvas Lapangan', desc: 'Tagih & Titip', icon: '🚗', path: '/kanvas', color: 'from-indigo-500 to-purple-600' },
     { title: 'Database Outlet', desc: 'Cari Alamat Toko', icon: '🏪', path: '/outlet', color: 'from-blue-400 to-sky-500' },
     { title: 'Rekap Setoran', desc: 'Cek Uang & Sisa Tas', icon: '📝', path: '/rekap-sales', color: 'from-emerald-400 to-emerald-600' },
+    { title: 'Kinerja & Bonus', desc: 'Pantau Target', icon: '🎯', path: '/sales', color: 'from-yellow-400 to-orange-500' },
   ]
 
   return (
@@ -171,12 +211,9 @@ function Dashboard() {
       
       {/* HEADER MELENGKUNG SUPER MEWAH */}
       <div className="bg-slate-900 text-white pt-12 pb-24 px-6 rounded-b-[40px] relative overflow-hidden shadow-2xl">
-        
-        {/* Ornamen Latar Belakang */}
         <div className="absolute top-0 right-0 w-72 h-72 bg-indigo-500 opacity-20 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
         <div className="absolute bottom-0 left-0 w-48 h-48 bg-blue-500 opacity-20 rounded-full blur-3xl transform -translate-x-1/2 translate-y-1/2"></div>
         
-        {/* WATERMARK LOGO / TEKS TRANSARAN */}
         {logoToko ? (
           <img src={logoToko} alt="Logo" className="absolute -right-4 top-4 w-48 h-48 opacity-10 object-contain grayscale mix-blend-overlay pointer-events-none" />
         ) : (
@@ -205,10 +242,9 @@ function Dashboard() {
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 -mt-14 relative z-20 space-y-8">
         
-        {/* ================= 1. TAMPILAN DASHBOARD OWNER ================= */}
         {(userRole === 'Owner' || userRole === 'Super Admin') ? (
+          /* ================= 1. TAMPILAN DASHBOARD OWNER ================= */
           <>
-            {/* KARTU LABA BERSIH */}
             <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-indigo-100/50 border border-slate-100 relative overflow-hidden flex flex-col items-center text-center">
               <div className="absolute -right-10 -bottom-10 text-9xl opacity-5">💰</div>
               <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Laba Bersih Hari Ini</p>
@@ -230,7 +266,6 @@ function Dashboard() {
               </div>
             </div>
 
-            {/* KARTU STATISTIK TAMBAHAN */}
             <div className="grid grid-cols-2 gap-4">
               <div className="bg-white rounded-[24px] p-5 shadow-sm border border-slate-100 flex items-center gap-4">
                 <div className="w-12 h-12 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-xl shrink-0">🏪</div>
@@ -248,7 +283,6 @@ function Dashboard() {
               </div>
             </div>
 
-            {/* GRID MENU OWNER */}
             <div className="space-y-6 pt-2">
               {kategoriMenuOwner.map((kategori, kIdx) => (
                 <div key={kIdx} className="bg-white p-6 rounded-[32px] shadow-sm border border-slate-100">
@@ -313,19 +347,40 @@ function Dashboard() {
           </>
 
         ) : (
-          /* ================= 3. TAMPILAN DASHBOARD SALES ================= */
+          /* ================= 3. TAMPILAN DASHBOARD SALES (DENGAN PROGRESS BAR) ================= */
           <>
-            <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-blue-100/50 border border-slate-100 text-center relative overflow-hidden">
+            <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-blue-100/50 border border-slate-100 relative overflow-hidden text-center">
               <div className="absolute top-0 right-0 w-32 h-32 bg-blue-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
+              
               <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Omset Saya Hari Ini</p>
-              <h2 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-blue-600 to-indigo-500 tracking-tighter drop-shadow-sm mb-2">
+              <h2 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-blue-600 to-indigo-500 tracking-tighter drop-shadow-sm mb-6">
                 Rp {omsetSalesku.toLocaleString('id-ID')}
               </h2>
-              {omsetSalesku > 0 ? (
-                <p className="text-xs font-bold text-emerald-500 bg-emerald-50 inline-block px-3 py-1 rounded-full border border-emerald-100">🔥 Semangat! Kerja Bagus Hari Ini!</p>
-              ) : (
-                <p className="text-xs font-bold text-slate-400">Belum ada tagihan masuk hari ini.</p>
-              )}
+
+              {/* PERBAIKAN: PROGRESS BAR BONUS SALES (AKUMULASI TERUS MENERUS) */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-left">
+                <div className="flex justify-between items-end mb-2">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                    PROGRES BONUS SALES: {sisaProgress.toLocaleString('id-ID')} / {targetBonus.target.toLocaleString('id-ID')} {targetBonus.mode}
+                  </span>
+                  {bonusDidapat > 0 && (
+                    <span className="bg-emerald-100 text-emerald-700 border border-emerald-300 px-2 py-0.5 rounded text-[10px] font-black animate-pulse">
+                      🎁 TERKUMPUL: {bonusDidapat} PCS
+                    </span>
+                  )}
+                </div>
+                
+                <div className="w-full bg-slate-200 rounded-full h-3 overflow-hidden border border-slate-300 shadow-inner">
+                  <div 
+                    className="bg-gradient-to-r from-indigo-500 to-purple-500 h-3 rounded-full transition-all duration-1000 ease-out"
+                    style={{ width: `${progressPersen}%` }}
+                  ></div>
+                </div>
+                <p className="text-[10px] font-bold text-indigo-500 mt-2 text-center italic">
+                  Ayo semangat! Kurang {targetBonus.mode === 'Omset' ? `Rp ${(targetBonus.target - sisaProgress).toLocaleString('id-ID')}` : `${targetBonus.target - sisaProgress} Pcs`} lagi untuk bonus tambahan.
+                </p>
+              </div>
+
             </div>
 
             <div className="bg-white p-6 rounded-[32px] shadow-sm border border-slate-100 mt-6">
