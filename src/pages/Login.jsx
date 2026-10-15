@@ -1,20 +1,16 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { signInWithEmailAndPassword } from 'firebase/auth'
-import { doc, getDoc } from 'firebase/firestore'
+import { signInWithEmailAndPassword, signOut } from 'firebase/auth'
+import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function Login() {
   const navigate = useNavigate()
-  const [email, setEmail] = useState('')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  
-  // STATE BARU UNTUK FITUR MATA (SHOW/HIDE PASSWORD)
   const [showPassword, setShowPassword] = useState(false)
-
-  // Ambil Logo Toko (Opsional untuk pemanis)
   const [logoToko, setLogoToko] = useState('')
 
   useEffect(() => {
@@ -30,32 +26,47 @@ function Login() {
     setLoading(true)
 
     try {
-      const userCredential = await signInWithEmailAndPassword(auth, email, password)
-      const user = userCredential.user
+      // 1. LOGIK LAMA YANG AMPUH: Ubah username biasa menjadi email (@hisyam.app)
+      const formatEmail = username.includes('@') ? username : `${username.replace(/\s+/g, '').toLowerCase()}@hisyam.app`
 
-      // Ambil Role (Jabatan) dari Database
-      const docRef = doc(db, 'users', user.uid)
-      const docSnap = await getDoc(docRef)
+      const userCredential = await signInWithEmailAndPassword(auth, formatEmail, password)
+      const uid = userCredential.user.uid
 
-      if (docSnap.exists()) {
-        const data = docSnap.data()
-        localStorage.setItem('userRole', data.role)
-        localStorage.setItem('userNama', data.nama)
-      } else {
-        localStorage.setItem('userRole', 'Sales')
-        localStorage.setItem('userNama', user.displayName || email.split('@')[0])
+      // 2. Cek Identitas dan Status di Tabel "users"
+      const q = query(collection(db, 'users'), where('uid', '==', uid))
+      const querySnapshot = await getDocs(q)
+
+      let roleUser = 'Owner'
+      let namaUser = 'Owner / Super Admin'
+
+      if (!querySnapshot.empty) {
+        const userData = querySnapshot.docs[0].data()
+        
+        // 3. Blokir jika Nonaktif!
+        if (userData.status === 'Nonaktif') {
+          await signOut(auth)
+          setLoading(false)
+          return Swal.fire('Akses Ditolak!', 'Akun Anda dinonaktifkan oleh Owner.', 'error')
+        }
+
+        roleUser = userData.role
+        namaUser = userData.nama_lengkap
       }
+
+      // 4. Simpan Role & Nama di memori lokal agar Dashboard tahu siapa yang login
+      localStorage.setItem('userRole', roleUser)
+      localStorage.setItem('userNama', namaUser)
 
       Swal.fire({
         toast: true, position: 'top-end', showConfirmButton: false, timer: 1500,
-        icon: 'success', title: 'Login Berhasil'
+        icon: 'success', title: `Selamat datang, ${namaUser}!`
       })
       navigate('/dashboard')
 
     } catch (error) {
       Swal.fire({
         icon: 'error', title: 'Akses Ditolak!', 
-        text: 'Email atau Password salah. Silakan coba lagi.'
+        text: 'Username atau Password salah. Silakan coba lagi.'
       })
     } finally {
       setLoading(false)
@@ -89,13 +100,13 @@ function Login() {
         <form onSubmit={handleLogin} className="space-y-5">
           
           <div>
-            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 ml-1">Alamat Email</label>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 ml-1">Username / Email</label>
             <input 
-              type="email" 
+              type="text" 
               required 
-              value={email} 
-              onChange={(e) => setEmail(e.target.value)} 
-              placeholder="contoh@email.com"
+              value={username} 
+              onChange={(e) => setUsername(e.target.value)} 
+              placeholder="Masukkan Username Anda"
               className="w-full bg-slate-50 border border-slate-200 px-4 py-3.5 rounded-2xl font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all shadow-inner"
             />
           </div>
@@ -112,17 +123,14 @@ function Login() {
                 className="w-full bg-slate-50 border border-slate-200 px-4 py-3.5 rounded-2xl font-black text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all shadow-inner tracking-wider"
               />
               
-              {/* TOMBOL MATA UNHIDE PASSWORD */}
               <button 
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute right-4 top-1/2 transform -translate-y-1/2 text-slate-400 hover:text-indigo-600 focus:outline-none transition-colors"
               >
                 {showPassword ? (
-                  // Ikon Mata Terbuka
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
                 ) : (
-                  // Ikon Mata Tertutup (Dicoret)
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>
                 )}
               </button>
