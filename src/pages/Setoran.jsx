@@ -16,24 +16,27 @@ function Setoran() {
   const [pengeluaranKasir, setPengeluaranKasir] = useState(0)
   const [trxCount, setTrxCount] = useState(0)
 
-  // BARU: Menyimpan ID dokumen yang belum direkap untuk diberi "Stempel" nanti
+  // Menyimpan data pengeluaran agar bisa ditampilkan sebagai rincian
+  const [daftarPengeluaran, setDaftarPengeluaran] = useState([])
+
   const [activeTrxIds, setActiveTrxIds] = useState([])
   const [activePengeluaranIds, setActivePengeluaranIds] = useState([])
 
-  // State Riwayat Shift
   const [riwayatShift, setRiwayatShift] = useState([])
+
+  // State Modal Pengeluaran
+  const [showModalPengeluaran, setShowModalPengeluaran] = useState(false)
+  const [formPengeluaran, setFormPengeluaran] = useState({ keterangan: '', nominal: '' })
 
   useEffect(() => {
     const hariIni = new Date().toISOString().split('T')[0]
 
-    // 1. Baca Transaksi (HANYA YANG BELUM DISTEMPEL 'is_rekapan_shift')
     const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
       let tunai = 0, qris = 0, transfer = 0, count = 0
       let unrecordedIds = []
 
       snapshot.docs.forEach(document => {
         const data = document.data()
-        // Filter: Sumber Toko, Hari Ini, dan BELUM DIREKAP
         if (data.sumber !== 'Kanvas (Lapangan)' && data.tanggal && data.tanggal.startsWith(hariIni) && !data.is_rekapan_shift) {
           count++
           unrecordedIds.push(document.id)
@@ -50,20 +53,26 @@ function Setoran() {
       setActiveTrxIds(unrecordedIds)
     })
 
-    // 2. Baca Pengeluaran (HANYA YANG BELUM DISTEMPEL)
     const unsubKeluar = onSnapshot(collection(db, 'pengeluaran'), (snapshot) => {
       let keluarLaci = 0
       let unrecordedIds = []
+      let listKeluar = []
 
       snapshot.docs.forEach(document => {
         const data = document.data()
         if (data.tanggal && data.tanggal.startsWith(hariIni) && data.sumber === 'Toko Fisik' && !data.is_rekapan_shift) {
           keluarLaci += (data.nominal || 0)
           unrecordedIds.push(document.id)
+          listKeluar.push({ id: document.id, ...data })
         }
       })
+      
+      // Urutkan pengeluaran dari yang terbaru
+      listKeluar.sort((a, b) => new Date(b.tanggal) - new Date(a.tanggal))
+
       setPengeluaranKasir(keluarLaci)
       setActivePengeluaranIds(unrecordedIds)
+      setDaftarPengeluaran(listKeluar)
     })
 
     const qShift = query(collection(db, 'laporan_shift'), orderBy('waktu_tutup', 'desc'))
@@ -80,6 +89,35 @@ function Setoran() {
   const formatTanggal = (isoString) => {
     const date = new Date(isoString)
     return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+
+  const formatRibuan = (angka) => {
+    const raw = angka.toString().replace(/\D/g, '')
+    return raw ? parseInt(raw, 10).toLocaleString('id-ID') : ''
+  }
+
+  const handleSimpanPengeluaran = async () => {
+    const nom = parseInt(formPengeluaran.nominal.replace(/\D/g, '')) || 0
+    if (nom <= 0) return Swal.fire('Error', 'Nominal pengeluaran tidak valid!', 'error')
+    if (!formPengeluaran.keterangan.trim()) return Swal.fire('Error', 'Keterangan wajib diisi!', 'error')
+
+    Swal.showLoading()
+    try {
+      await addDoc(collection(db, 'pengeluaran'), {
+        tanggal: new Date().toISOString(),
+        petugas: userNama,
+        nominal: nom,
+        keterangan: formPengeluaran.keterangan,
+        sumber: 'Toko Fisik',
+        is_rekapan_shift: false
+      })
+      
+      Swal.fire({ toast: true, position: 'top-end', showConfirmButton: false, timer: 1500, icon: 'success', title: 'Pengeluaran Dicatat' })
+      setShowModalPengeluaran(false)
+      setFormPengeluaran({ keterangan: '', nominal: '' })
+    } catch (err) {
+      Swal.fire('Gagal', err.message, 'error')
+    }
   }
 
   const handleTutupShift = () => {
@@ -101,7 +139,6 @@ function Setoran() {
         Swal.fire({ title: 'Menyimpan & Me-reset Data...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
         
         try {
-          // 1. Simpan Laporan ke Arsip
           await addDoc(collection(db, 'laporan_shift'), {
             waktu_tutup: new Date().toISOString(),
             petugas: userNama,
@@ -114,7 +151,6 @@ function Setoran() {
             omset_kotor: omsetKotorTotal
           })
 
-          // 2. Beri Stempel 'Sudah Direkap' pada semua transaksi & pengeluaran menggunakan Batch
           const batch = writeBatch(db)
 
           activeTrxIds.forEach(id => {
@@ -127,7 +163,6 @@ function Setoran() {
             batch.update(ref, { is_rekapan_shift: true })
           })
 
-          // Eksekusi Stempel secara serentak
           await batch.commit()
           
           Swal.fire({ icon: 'success', title: 'Shift Berhasil Ditutup!', text: 'Layar kasir telah di-reset untuk shift selanjutnya.', timer: 2500, showConfirmButton: false })
@@ -141,7 +176,6 @@ function Setoran() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans relative">
       
-      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
       <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 sticky top-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
@@ -156,17 +190,16 @@ function Setoran() {
 
       <div className="flex-1 p-4 md:p-6 max-w-6xl mx-auto w-full grid grid-cols-1 lg:grid-cols-2 gap-6">
         
-        {/* KOLOM KIRI: STATUS SHIFT BERJALAN */}
         <div className="space-y-4">
           <h2 className="text-lg font-bold text-slate-800">Status Transaksi Berjalan</h2>
           
           <div className="grid grid-cols-3 gap-3">
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
-              <p className="text-xs font-bold text-slate-500 mb-1">💵 Tunai Masuk</p>
+              <p className="text-xs font-bold text-slate-500 mb-1">💵 Tunai</p>
               <h3 className="text-lg font-black text-slate-800">Rp {totalTunai.toLocaleString('id-ID')}</h3>
             </div>
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
-              <p className="text-xs font-bold text-slate-500 mb-1">📱 Masuk QRIS</p>
+              <p className="text-xs font-bold text-slate-500 mb-1">📱 QRIS</p>
               <h3 className="text-lg font-black text-indigo-600">Rp {totalQRIS.toLocaleString('id-ID')}</h3>
             </div>
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
@@ -176,12 +209,30 @@ function Setoran() {
           </div>
 
           <div className="bg-white p-5 rounded-2xl shadow-md border-2 border-indigo-100 relative overflow-hidden">
-            <div className="flex justify-between items-center mb-4 pb-4 border-b border-slate-100">
-              <p className="text-sm font-bold text-slate-600">Dikurangi Pengeluaran Laci (Toko):</p>
-              <p className="text-lg font-black text-red-500">Rp {pengeluaranKasir.toLocaleString('id-ID')}</p>
-            </div>
             
-            <div className="flex justify-between items-end">
+            <div className="flex justify-between items-center mb-4">
+              <p className="text-sm font-bold text-slate-600">Pengeluaran Laci Kasir:</p>
+              <button 
+                onClick={() => setShowModalPengeluaran(true)} 
+                className="bg-orange-100 text-orange-700 hover:bg-orange-200 px-3 py-1.5 rounded-lg text-xs font-black transition-colors border border-orange-200 flex items-center gap-1 shadow-sm"
+              >
+                <span className="text-sm leading-none">+</span> Catat Keluar
+              </button>
+            </div>
+
+            {/* DAFTAR RINCIAN PENGELUARAN YANG DILAKUKAN HARI INI */}
+            {daftarPengeluaran.length > 0 && (
+              <div className="mb-4 space-y-2 max-h-32 overflow-y-auto pr-1">
+                {daftarPengeluaran.map(p => (
+                  <div key={p.id} className="flex justify-between items-center text-xs bg-red-50/50 p-2.5 rounded-lg border border-red-100">
+                    <span className="font-bold text-slate-700 truncate pr-2">{p.keterangan}</span>
+                    <span className="font-black text-red-500 whitespace-nowrap">- Rp {p.nominal.toLocaleString('id-ID')}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            
+            <div className="flex justify-between items-end border-t border-slate-100 pt-4">
               <div>
                 <p className="text-xs font-bold text-indigo-500 uppercase tracking-wider mb-1">Uang Fisik Wajib Disetor</p>
                 <h2 className="text-4xl font-black text-emerald-600 leading-none">Rp {uangLaciSeharusnya.toLocaleString('id-ID')}</h2>
@@ -207,7 +258,6 @@ function Setoran() {
           </div>
         </div>
 
-        {/* KOLOM KANAN: RIWAYAT SETORAN */}
         <div className="space-y-4 flex flex-col h-full">
           <h2 className="text-lg font-bold text-slate-800">Arsip Tutup Shift / Setoran</h2>
           
@@ -243,6 +293,52 @@ function Setoran() {
         </div>
 
       </div>
+
+      {/* ================= MODAL INPUT PENGELUARAN TOKO ================= */}
+      {/* PENGGUNAAN CLASS FIXED AGAR TIDAK TENGGELAM SAAT DI-SCROLL */}
+      {showModalPengeluaran && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">
+            <div className="bg-orange-500 p-4 flex justify-between items-center text-white shrink-0">
+              <h3 className="font-bold text-lg flex items-center gap-2"><span>💸</span> Ambil Uang Laci</h3>
+              <button onClick={() => setShowModalPengeluaran(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
+            </div>
+            
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Keterangan / Keperluan</label>
+                <input 
+                  type="text" 
+                  value={formPengeluaran.keterangan} 
+                  onChange={e => setFormPengeluaran({...formPengeluaran, keterangan: e.target.value})} 
+                  placeholder="Ketik keperluan (misal: Beli Kresek, Parkir...)" 
+                  className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm outline-none focus:border-orange-500" 
+                />
+              </div>
+              
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Nominal Terpakai (Rp)</label>
+                <input 
+                  type="text" 
+                  inputMode="numeric" 
+                  value={formPengeluaran.nominal} 
+                  onChange={e => setFormPengeluaran({...formPengeluaran, nominal: formatRibuan(e.target.value)})} 
+                  placeholder="Contoh: 15.000" 
+                  className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-2xl text-slate-800 outline-none focus:border-orange-500" 
+                />
+              </div>
+
+              <button 
+                onClick={handleSimpanPengeluaran} 
+                className="w-full bg-orange-500 hover:bg-orange-600 text-white py-3.5 rounded-xl font-bold shadow-md mt-4 transition-colors"
+              >
+                Catat Pengeluaran
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   )
 }
