@@ -6,6 +6,10 @@ import Swal from 'sweetalert2'
 
 function Pelanggan() {
   const navigate = useNavigate()
+  
+  // BARU: Ambil Role User yang sedang login
+  const userRole = localStorage.getItem('userRole') || 'Sales'
+
   const [pelangganList, setPelangganList] = useState([])
   const [pencarian, setPencarian] = useState('')
   
@@ -139,7 +143,11 @@ function Pelanggan() {
                     </div>
                     <div className="flex gap-2">
                       <button onClick={() => bukaModalEdit(p)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded-xl text-xs transition-colors">Edit</button>
-                      <button onClick={() => handleHapus(p.id, p.nama)} className="bg-red-50 hover:bg-red-100 text-red-600 font-bold px-3 py-2 rounded-xl text-xs border border-red-100">Hapus</button>
+                      
+                      {/* BARU: Tombol Hapus hanya muncul untuk Owner / Super Admin */}
+                      {(userRole === 'Owner' || userRole === 'Super Admin') && (
+                        <button onClick={() => handleHapus(p.id, p.nama)} className="bg-red-50 hover:bg-red-100 text-red-600 font-bold px-3 py-2 rounded-xl text-xs border border-red-100">Hapus</button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -173,16 +181,19 @@ function Pelanggan() {
                 <textarea value={form.alamat} onChange={e => setForm({...form, alamat: e.target.value})} rows="2" placeholder="Jalan, Desa, Kecamatan..." className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm resize-none"></textarea>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
-                  <label className="block text-[10px] font-bold text-emerald-800 mb-1 uppercase">Total Belanja (Rp)</label>
-                  <input type="number" value={form.total_belanja} onChange={e => setForm({...form, total_belanja: e.target.value})} className="w-full bg-white border border-emerald-300 p-2 rounded-lg font-black text-emerald-700" />
+              {/* BARU: Input Total Belanja dan Poin disembunyikan dari Kasir/Sales */}
+              {(userRole === 'Owner' || userRole === 'Super Admin') && (
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
+                    <label className="block text-[10px] font-bold text-emerald-800 mb-1 uppercase">Total Belanja (Rp)</label>
+                    <input type="number" value={form.total_belanja} onChange={e => setForm({...form, total_belanja: e.target.value})} className="w-full bg-white border border-emerald-300 p-2 rounded-lg font-black text-emerald-700" />
+                  </div>
+                  <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
+                    <label className="block text-[10px] font-bold text-amber-800 mb-1 uppercase">Poin Member</label>
+                    <input type="number" value={form.poin} onChange={e => setForm({...form, poin: e.target.value})} className="w-full bg-white border border-amber-300 p-2 rounded-lg font-black text-amber-700" />
+                  </div>
                 </div>
-                <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
-                  <label className="block text-[10px] font-bold text-amber-800 mb-1 uppercase">Poin Member</label>
-                  <input type="number" value={form.poin} onChange={e => setForm({...form, poin: e.target.value})} className="w-full bg-white border border-amber-300 p-2 rounded-lg font-black text-amber-700" />
-                </div>
-              </div>
+              )}
               
               <button onClick={handleSimpan} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-xl font-bold shadow-md mt-2">Simpan Data Pelanggan</button>
             </div>
