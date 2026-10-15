@@ -5,6 +5,14 @@ import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import * as XLSX from 'xlsx'
 
+// ================= DATABASE WILAYAH MADURA =================
+const DATA_WILAYAH = {
+  "Pamekasan": ["Batumarmar", "Galis", "Kadur", "Larangan", "Pademawu", "Pakong", "Pamekasan", "Pasean", "Pegantenan", "Proppo", "Tlanakan", "Waru"],
+  "Sumenep": ["Ambunten", "Arjasa", "Batang Batang", "Batuan", "Batuputih", "Bluto", "Dasuk", "Dungkek", "Ganding", "Gapura", "Gayam", "Giligenting", "Guluk-Guluk", "Kalianget", "Kangayan", "Kota Sumenep", "Lenteng", "Manding", "Masalembu", "Nonggunong", "Pasongsongan", "Pragaan", "Raas", "Rubaru", "Sapeken", "Saronggi", "Talango"],
+  "Sampang": ["Banyuates", "Camplong", "Jrengik", "Karang Penang", "Kedungdung", "Ketapang", "Omben", "Pangarengan", "Robatal", "Sampang", "Sokobanah", "Sreseh", "Tambelangan", "Torjun"],
+  "Bangkalan": ["Arosbaya", "Bangkalan", "Blega", "Burneh", "Galis", "Geger", "Kamal", "Klampis", "Kokop", "Konang", "Kwanyar", "Labang", "Modung", "Sepulu", "Socah", "Tanah Merah", "Tanjung Bumi", "Tragah"]
+}
+
 function Outlet() {
   const navigate = useNavigate()
   const [outletList, setOutletList] = useState([])
@@ -19,6 +27,8 @@ function Outlet() {
   const [showModal, setShowModal] = useState(false)
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
+  
+  // State Form Default
   const [form, setForm] = useState({ nama_toko: '', pemilik: '', no_hp: '', kabupaten: '', kecamatan: '', alamat: '' })
 
   const [showDetailModal, setShowDetailModal] = useState(false)
@@ -136,6 +146,21 @@ function Outlet() {
     reader.readAsBinaryString(file)
   }
 
+  const formatWA = (nomor) => {
+    if (!nomor) return null
+    let cleaned = nomor.replace(/\D/g, '')
+    if (cleaned.startsWith('0')) cleaned = '62' + cleaned.substring(1)
+    return cleaned
+  }
+
+  const buatLinkWA = (outlet) => {
+    const nomor = formatWA(outlet.no_hp)
+    if (!nomor) return null
+    const sapaanPemilik = outlet.pemilik ? `Bos ${outlet.pemilik}` : 'Bapak/Ibu'
+    const pesan = `Halo ${sapaanPemilik}, saya dari Hisyam Parfum. Izin mengabari, tujuan rute kunjungan saya selanjutnya adalah ke toko Bapak/Ibu (${outlet.nama_toko}). Mohon ditunggu ya 🙏`
+    return `https://wa.me/${nomor}?text=${encodeURIComponent(pesan)}`
+  }
+
   const hariIni = new Date()
   
   const outletDenganStatus = outletList.map(outlet => {
@@ -198,14 +223,12 @@ function Outlet() {
     return cocokPencarian && cocokKabupaten && cocokKecamatan && cocokStatus
   })
 
-  // HELPER 1: Warna Bulatan Titik (Untuk Grid & List)
   const getDotColor = (statusToko) => {
     if (statusToko === 'Aktif') return 'bg-emerald-500'
     if (statusToko === 'Waspada') return 'bg-amber-400'
     return 'bg-red-500'
   }
 
-  // HELPER 2: Badge Teks Lengkap (Hanya untuk Modal Detail)
   const getBadgeStatus = (statusToko, selisihHari) => {
     if (statusToko === 'Aktif') return { color: 'bg-emerald-100 text-emerald-700 border-emerald-200', text: `🟢 Aktif (${selisihHari} hr)` }
     if (statusToko === 'Waspada') return { color: 'bg-amber-100 text-amber-700 border-amber-200', text: `🟡 Waspada (${selisihHari} hr)` }
@@ -216,7 +239,6 @@ function Outlet() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans">
       
-      {/* HEADER UTAMA */}
       <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0 flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm">
@@ -243,7 +265,6 @@ function Outlet() {
         </div>
       </div>
 
-      {/* FILTER & PENCARIAN AREA */}
       <div className="p-4 pb-0 z-10 flex-shrink-0">
         <div className="max-w-6xl mx-auto space-y-3">
           
@@ -254,7 +275,6 @@ function Outlet() {
             </div>
           </div>
 
-          {/* Baris Bawah: Kabupaten, Filter Status & Toggle Tampilan */}
           <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
             
             <div className="flex bg-white rounded-xl shadow-sm border border-slate-200 p-1 w-full sm:w-auto overflow-x-auto">
@@ -283,7 +303,6 @@ function Outlet() {
                 </select>
               )}
 
-              {/* DROPDOWN FILTER STATUS (RINGKAS & SIMPEL) */}
               <select 
                 value={filterStatus} 
                 onChange={(e) => setFilterStatus(e.target.value)}
@@ -315,7 +334,6 @@ function Outlet() {
         </div>
       </div>
 
-      {/* AREA KONTEN LIST / GRID */}
       <div className="flex-1 overflow-y-auto p-4">
         <div className="max-w-6xl mx-auto">
           
@@ -325,11 +343,11 @@ function Outlet() {
             </div>
           ) : viewMode === 'grid' ? (
             
-            // TAMPILAN GRID DENGAN INDIKATOR TITIK (DOT)
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {dataTampil.map(o => {
                 const titip = parseTitipan(o.titipan_aktif)
                 const hasHutang = o.bonus_terhutang > 0
+                const linkWA = buatLinkWA(o)
                 
                 return (
                   <div 
@@ -342,16 +360,28 @@ function Outlet() {
                     <div>
                       <div className="flex justify-between items-start mb-3 relative z-10">
                         <div className="flex items-center gap-2">
-                          {/* INDIKATOR TITIK WARNA */}
                           <span className={`w-3 h-3 rounded-full border border-white shadow-sm shrink-0 ${getDotColor(o.statusToko)}`} title={`Status: ${o.statusToko}`}></span>
                           <h3 className="font-extrabold text-slate-800 text-lg uppercase tracking-tight line-clamp-1 group-hover:text-indigo-700 transition-colors">{o.nama_toko}</h3>
                         </div>
                         {hasHutang && <span className="bg-red-100 text-red-600 px-2 py-0.5 rounded text-[9px] font-black shrink-0 border border-red-200 mt-1">🚨 HUTANG</span>}
                       </div>
 
-                      <div className="space-y-1.5 border-t border-slate-100 pt-3">
+                      <div className="space-y-1.5 border-t border-slate-100 pt-3 relative z-10">
                         <p className="text-xs font-bold text-slate-600 flex items-center gap-2"><span>👤</span> {o.pemilik || '-'}</p>
-                        <p className="text-xs font-bold text-slate-600 flex items-center gap-2"><span>📱</span> {o.no_hp || '-'}</p>
+                        
+                        <div className="flex justify-between items-center">
+                          <p className="text-xs font-bold text-slate-600 flex items-center gap-2"><span>📱</span> {o.no_hp || '-'}</p>
+                          {linkWA && (
+                            <a 
+                              href={linkWA} target="_blank" rel="noopener noreferrer" 
+                              onClick={(e) => e.stopPropagation()} 
+                              className="bg-[#25D366]/10 hover:bg-[#25D366]/20 text-[#128C7E] px-2 py-1 rounded text-[10px] font-black flex items-center gap-1 transition-colors border border-[#25D366]/30 shadow-sm"
+                            >
+                              💬 Chat WA
+                            </a>
+                          )}
+                        </div>
+
                         <p className="text-xs font-bold text-slate-600 flex items-start gap-2">
                           <span>📍</span> <span className="line-clamp-2">{o.kecamatan}, {o.kabupaten}</span>
                         </p>
@@ -371,7 +401,6 @@ function Outlet() {
             
           ) : (
             
-            // TAMPILAN LIST DENGAN INDIKATOR TITIK (DOT)
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
               <table className="w-full text-left text-sm whitespace-nowrap">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold tracking-wider">
@@ -385,12 +414,12 @@ function Outlet() {
                 <tbody className="divide-y divide-slate-100">
                   {dataTampil.map(o => {
                     const hasHutang = o.bonus_terhutang > 0
+                    const linkWA = buatLinkWA(o)
                     
                     return (
                       <tr key={o.id} onClick={() => bukaDetailOutlet(o)} className="hover:bg-indigo-50/50 transition-colors cursor-pointer group">
                         <td className="p-4">
                           <div className="flex items-center gap-2 mb-1">
-                            {/* INDIKATOR TITIK WARNA */}
                             <span className={`w-3 h-3 rounded-full border border-white shadow-sm shrink-0 ${getDotColor(o.statusToko)}`} title={`Status: ${o.statusToko}`}></span>
                             <p className="font-extrabold text-slate-800 text-base group-hover:text-indigo-700 transition-colors">{o.nama_toko}</p>
                           </div>
@@ -398,7 +427,18 @@ function Outlet() {
                         </td>
                         <td className="p-4">
                           <p className="font-bold text-slate-700">{o.pemilik || '-'}</p>
-                          <p className="text-xs text-slate-500">{o.no_hp || '-'}</p>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <p className="text-xs text-slate-500">{o.no_hp || '-'}</p>
+                            {linkWA && (
+                              <a 
+                                href={linkWA} target="_blank" rel="noopener noreferrer" 
+                                onClick={(e) => e.stopPropagation()} 
+                                className="bg-[#25D366]/10 hover:bg-[#25D366]/20 text-[#128C7E] px-1.5 py-0.5 rounded text-[9px] font-black flex items-center gap-1 transition-colors border border-[#25D366]/30"
+                              >
+                                💬 WA
+                              </a>
+                            )}
+                          </div>
                         </td>
                         <td className="p-4">
                           <p className="font-bold text-slate-700">{o.kecamatan}, {o.kabupaten}</p>
@@ -421,7 +461,6 @@ function Outlet() {
         </div>
       </div>
 
-      {/* ================= MODAL DETAIL OUTLET (TETAP MENAMPILKAN TEKS LENGKAP) ================= */}
       {showDetailModal && outletDetail && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col max-h-[90vh]">
@@ -447,6 +486,21 @@ function Outlet() {
                 <div className="mt-2 flex justify-center gap-2 text-[10px] font-bold">
                   <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded-md border border-slate-200">👤 {outletDetail.pemilik || 'Tanpa Nama'}</span>
                   <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded-md border border-slate-200">📱 {outletDetail.no_hp || 'Tanpa No HP'}</span>
+                </div>
+
+                <div className="mt-4">
+                  {buatLinkWA(outletDetail) ? (
+                    <a 
+                      href={buatLinkWA(outletDetail)} target="_blank" rel="noopener noreferrer" 
+                      className="w-full bg-[#25D366] hover:bg-[#1ebe57] text-white font-bold py-2.5 rounded-xl transition-colors text-sm flex items-center justify-center gap-2 shadow-sm"
+                    >
+                      <span className="text-lg">💬</span> Mengabari via WhatsApp
+                    </a>
+                  ) : (
+                    <button disabled className="w-full bg-slate-100 text-slate-400 font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 border border-slate-200 cursor-not-allowed">
+                      <span className="text-lg opacity-50">💬</span> Nomor WA Tidak Tersedia
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -536,18 +590,38 @@ function Outlet() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Nomor HP</label>
-                  <input type="tel" value={form.no_hp} onChange={e => setForm({...form, no_hp: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm" />
+                  <input type="tel" value={form.no_hp} onChange={e => setForm({...form, no_hp: e.target.value})} placeholder="08..." className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm" />
                 </div>
               </div>
 
+              {/* PERBAIKAN: DROPDOWN KABUPATEN & KECAMATAN */}
               <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Kabupaten *</label>
-                  <input type="text" value={form.kabupaten} onChange={e => setForm({...form, kabupaten: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm" />
+                  <select 
+                    value={form.kabupaten} 
+                    onChange={e => setForm({...form, kabupaten: e.target.value, kecamatan: ''})} 
+                    className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="" disabled>-- Pilih --</option>
+                    {Object.keys(DATA_WILAYAH).map(kab => (
+                      <option key={kab} value={kab}>{kab}</option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Kecamatan *</label>
-                  <input type="text" value={form.kecamatan} onChange={e => setForm({...form, kecamatan: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm" />
+                  <select 
+                    value={form.kecamatan} 
+                    onChange={e => setForm({...form, kecamatan: e.target.value})} 
+                    disabled={!form.kabupaten}
+                    className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                  >
+                    <option value="" disabled>-- Pilih --</option>
+                    {form.kabupaten && DATA_WILAYAH[form.kabupaten].map(kec => (
+                      <option key={kec} value={kec}>{kec}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 

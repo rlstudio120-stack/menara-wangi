@@ -26,9 +26,13 @@ function Kanvas() {
 
   const [mobileView, setMobileView] = useState('input') 
 
+  // BARU: STATE UNTUK PENGELUARAN
+  const [fiturPengeluaran, setFiturPengeluaran] = useState(false)
+  const [showModalPengeluaran, setShowModalPengeluaran] = useState(false)
+  const [formPengeluaran, setFormPengeluaran] = useState({ nominal: '', keterangan: 'Bensin / Solar' })
+
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      // MENGGUNAKAN NAMA LENGKAP YANG TEPAT DARI LOCALSTORAGE
       const namaDariMemory = localStorage.getItem('userNama')
       if (namaDariMemory) {
         setUserAktif(namaDariMemory)
@@ -41,6 +45,11 @@ function Kanvas() {
       if (docSnap.exists()) setTargetBonusGlobal(docSnap.data().target || 100)
     })
 
+    // BARU: AMBIL STATUS IZIN PENGELUARAN DARI OWNER
+    const unsubFitur = onSnapshot(doc(db, 'pengaturan', 'fitur_sales'), (docSnap) => {
+      if (docSnap.exists()) setFiturPengeluaran(docSnap.data().izin_pengeluaran || false)
+    })
+
     const unsubOutlet = onSnapshot(collection(db, 'outlets'), (snapshot) => {
       setOutletList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
@@ -50,7 +59,7 @@ function Kanvas() {
       setProdukJadiList(semua.filter(p => p.kategori === 'Produk Jadi'))
     })
     
-    return () => { unsubOutlet(); unsubProduk(); unsubPengaturan(); unsubAuth() }
+    return () => { unsubOutlet(); unsubProduk(); unsubPengaturan(); unsubFitur(); unsubAuth() }
   }, [])
 
   const handleEditTargetBonus = async () => {
@@ -83,14 +92,12 @@ function Kanvas() {
   const maksimalSisaTitipan = dataTitipanOutlet ? dataTitipanOutlet.qty : 0
   const isInputTerkunci = !produkPilih || maksimalSisaTitipan === 0
 
-  // PERBAIKAN: Fungsi Helper Mengambil Stok Secara Case Insensitive
   const getStokPribadi = (produk) => {
     if (!produk || !produk.stok_sales_detail) return 0
     const keyYangCocok = Object.keys(produk.stok_sales_detail).find(k => k.trim().toLowerCase() === userAktif.trim().toLowerCase())
     return keyYangCocok ? produk.stok_sales_detail[keyYangCocok] : 0
   }
 
-  // FILTER BARANG BAWAAN 
   const barangBawaanSales = produkJadiList.filter(p => getStokPribadi(p) > 0)
 
   const tambahCatatan = () => {
@@ -140,6 +147,34 @@ function Kanvas() {
   const totalLakuPcs = keranjangLaku.reduce((sum, item) => sum + item.laku, 0)
   const totalReturPcs = keranjangLaku.reduce((sum, item) => sum + item.retur, 0)
   const totalLaba = keranjangLaku.reduce((sum, item) => sum + (item.laku * (item.jual - item.modal)), 0)
+
+  // ================= BARU: FUNGSI SIMPAN PENGELUARAN =================
+  const formatRibuan = (angka) => {
+    const raw = angka.toString().replace(/\D/g, '')
+    return raw ? parseInt(raw, 10).toLocaleString('id-ID') : ''
+  }
+
+  const simpanPengeluaran = async () => {
+    const nom = parseInt(formPengeluaran.nominal.replace(/\D/g, '')) || 0
+    if (nom <= 0) return Swal.fire('Error', 'Nominal pengeluaran tidak valid!', 'error')
+    if (!formPengeluaran.keterangan) return Swal.fire('Error', 'Keterangan wajib diisi!', 'error')
+
+    Swal.showLoading()
+    try {
+      await addDoc(collection(db, 'pengeluaran_sales'), {
+        tanggal: new Date().toISOString(),
+        petugas: userAktif,
+        nominal: nom,
+        keterangan: formPengeluaran.keterangan,
+        status_setoran: false // Tanda belum diaudit/dipotong oleh Owner
+      })
+      Swal.fire('Tersimpan', `${formPengeluaran.keterangan} Rp ${nom.toLocaleString('id-ID')} berhasil dicatat. Uang setoran Anda otomatis berkurang di rekap.`, 'success')
+      setShowModalPengeluaran(false)
+      setFormPengeluaran({ nominal: '', keterangan: 'Bensin / Solar' })
+    } catch (err) {
+      Swal.fire('Gagal', err.message, 'error')
+    }
+  }
 
   const prosesPenagihan = async () => {
     if (!outletData || keranjangLaku.length === 0) return
@@ -302,6 +337,16 @@ function Kanvas() {
                 )}
               </div>
             </div>
+
+            {/* BARU: TOMBOL PENGELUARAN (Tampil jika diizinkan Owner) */}
+            {fiturPengeluaran && (
+              <button 
+                onClick={() => setShowModalPengeluaran(true)} 
+                className="mt-4 w-full bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 transition-colors"
+              >
+                <span>⛽</span> Catat Pengeluaran Lapangan
+              </button>
+            )}
           </div>
 
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col gap-3 shrink-0">
@@ -461,6 +506,54 @@ function Kanvas() {
         </div>
 
       </div>
+
+      {/* ================= BARU: MODAL INPUT PENGELUARAN ================= */}
+      {showModalPengeluaran && (
+        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">
+            <div className="bg-orange-500 p-4 flex justify-between items-center text-white shrink-0">
+              <h3 className="font-bold text-lg flex items-center gap-2"><span>⛽</span> Catat Pengeluaran</h3>
+              <button onClick={() => setShowModalPengeluaran(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
+            </div>
+            
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Keperluan</label>
+                <select 
+                  value={formPengeluaran.keterangan} 
+                  onChange={e => setFormPengeluaran({...formPengeluaran, keterangan: e.target.value})} 
+                  className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm outline-none focus:border-orange-500"
+                >
+                  <option value="Bensin / Solar">Bensin / Solar</option>
+                  <option value="Uang Parkir">Uang Parkir</option>
+                  <option value="Tambal Ban / Servis">Tambal Ban / Servis</option>
+                  <option value="Beli Air / Konsumsi">Beli Air / Konsumsi</option>
+                </select>
+              </div>
+              
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Nominal Terpakai (Rp)</label>
+                <input 
+                  type="text" 
+                  inputMode="numeric" 
+                  value={formPengeluaran.nominal} 
+                  onChange={e => setFormPengeluaran({...formPengeluaran, nominal: formatRibuan(e.target.value)})} 
+                  placeholder="Contoh: 20.000" 
+                  className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-2xl text-slate-800 outline-none focus:border-orange-500" 
+                />
+              </div>
+
+              <button 
+                onClick={simpanPengeluaran} 
+                className="w-full bg-orange-500 hover:bg-orange-600 text-white py-3.5 rounded-xl font-bold shadow-md mt-4 transition-colors"
+              >
+                Simpan Pengeluaran
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   )
 }

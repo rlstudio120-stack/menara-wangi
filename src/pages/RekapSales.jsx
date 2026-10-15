@@ -11,10 +11,10 @@ function RekapSales() {
   const [produkJadiList, setProdukJadiList] = useState([])
   const [outletList, setOutletList] = useState([])
   
-  // STATE FILTER RIWAYAT
-  const [filterBonus, setFilterBonus] = useState('Semua') // 'Semua', 'Diberikan', 'Terhutang'
+  // STATE PENGELUARAN
+  const [pengeluaranHariIni, setPengeluaranHariIni] = useState([])
 
-  // MODAL DETAIL
+  const [filterBonus, setFilterBonus] = useState('Semua') 
   const [trxDetail, setTrxDetail] = useState(null)
   const [showModal, setShowModal] = useState(false)
 
@@ -32,6 +32,15 @@ function RekapSales() {
       setTransaksiHariIni(trxMilikku)
     })
 
+    const unsubPengeluaran = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
+      const semuaPengeluaran = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      const pengeluaranMilikku = semuaPengeluaran.filter(p => {
+        const tglP = p.tanggal.split('T')[0]
+        return tglP === today && (p.petugas || '').trim().toLowerCase() === salesName.trim().toLowerCase()
+      })
+      setPengeluaranHariIni(pengeluaranMilikku)
+    })
+
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       setProdukJadiList(semua.filter(p => p.kategori === 'Produk Jadi'))
@@ -41,10 +50,9 @@ function RekapSales() {
       setOutletList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
 
-    return () => { unsubTrx(); unsubProduk(); unsubOutlet() }
+    return () => { unsubTrx(); unsubPengeluaran(); unsubProduk(); unsubOutlet() }
   }, [salesName])
 
-  // ================= FUNGSI BANTUAN =================
   const getStokPribadi = (produk) => {
     if (!produk || !produk.stok_sales_detail) return 0
     const keyYangCocok = Object.keys(produk.stok_sales_detail).find(k => k.trim().toLowerCase() === salesName.trim().toLowerCase())
@@ -53,6 +61,8 @@ function RekapSales() {
 
   // ================= KALKULASI REKAP =================
   const totalUangTagihan = transaksiHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
+  const totalPengeluaran = pengeluaranHariIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
+  const setorBersih = totalUangTagihan - totalPengeluaran 
   
   let lakuRoll = 0, lakuSpray = 0, lakuLain = 0
   let returRoll = 0, returSpray = 0, returLain = 0
@@ -87,23 +97,16 @@ function RekapSales() {
     setShowModal(true)
   }
 
-  // ================= LOGIKA FILTER DAFTAR TRANSAKSI =================
   const transaksiTampil = transaksiHariIni.filter(trx => {
     if (filterBonus === 'Semua') return true
-    
-    if (filterBonus === 'Diberikan') {
-      return trx.bonus_diberikan && trx.bonus_diberikan !== '-'
-    }
-    
+    if (filterBonus === 'Diberikan') return trx.bonus_diberikan && trx.bonus_diberikan !== '-'
     if (filterBonus === 'Terhutang') {
       const outletTerkait = outletList.find(o => o.nama_toko === trx.pelanggan || o.nama === trx.pelanggan)
       return outletTerkait && outletTerkait.bonus_terhutang > 0
     }
-    
     return true
   })
 
-  // Hitung jumlah data filter untuk badge indikator
   const countDiberikan = transaksiHariIni.filter(trx => trx.bonus_diberikan && trx.bonus_diberikan !== '-').length
   const countTerhutang = transaksiHariIni.filter(trx => {
     const o = outletList.find(o => o.nama_toko === trx.pelanggan || o.nama === trx.pelanggan)
@@ -113,7 +116,6 @@ function RekapSales() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      {/* HEADER */}
       <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700">
@@ -129,15 +131,41 @@ function RekapSales() {
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
         <div className="max-w-3xl mx-auto space-y-4">
 
-          {/* KARTU 1: UANG SETORAN */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden relative">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500 opacity-10 rounded-full blur-2xl"></div>
-            <div className="bg-emerald-50/50 border-b border-emerald-100 p-5 text-center relative z-10">
-              <p className="text-xs font-bold text-emerald-600 uppercase tracking-wider mb-1">Uang Tunai Disetor</p>
-              <h2 className="text-4xl md:text-5xl font-black text-emerald-700 tracking-tighter">Rp {totalUangTagihan.toLocaleString('id-ID')}</h2>
-              <p className="text-[10px] font-bold text-slate-400 mt-2">Dari {transaksiHariIni.length} Kunjungan Outlet</p>
+          {/* KARTU 1 - UANG SETORAN BERSIH (HIJAU TUA) */}
+          <div className="bg-emerald-600 rounded-2xl shadow-sm border border-emerald-700 overflow-hidden relative text-white">
+            <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-400 opacity-20 rounded-full blur-2xl"></div>
+            <div className="p-5 text-center relative z-10">
+              <p className="text-xs font-bold text-emerald-100 uppercase tracking-wider mb-1">Setoran Uang Fisik</p>
+              <h2 className="text-4xl md:text-5xl font-black tracking-tighter drop-shadow-md">Rp {setorBersih.toLocaleString('id-ID')}</h2>
+              
+              <div className="flex justify-center items-center gap-2 mt-4 text-[10px] font-bold">
+                <span className="bg-emerald-700 text-white px-2.5 py-1 rounded-lg border border-emerald-500 shadow-sm backdrop-blur-sm">
+                  Omset Kotor: Rp {totalUangTagihan.toLocaleString('id-ID')}
+                </span>
+                {totalPengeluaran > 0 && (
+                  <span className="bg-red-700 text-white px-2.5 py-1 rounded-lg border border-red-400 shadow-sm backdrop-blur-sm">
+                    Pengeluaran: -Rp {totalPengeluaran.toLocaleString('id-ID')}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
+
+          {/* PERBAIKAN: KARTU RINCIAN PENGELUARAN (MERAH TAPI DALAMNYA PUTIH SOLID) */}
+          {pengeluaranHariIni.length > 0 && (
+            <div className="bg-red-600 p-4 rounded-2xl shadow-sm border border-red-700 relative overflow-hidden">
+              <div className="absolute -right-4 -bottom-4 text-6xl opacity-10">⛽</div>
+              <h3 className="font-bold text-white text-sm mb-3 flex items-center gap-2 relative z-10"><span>⛽</span> Rincian Pengeluaran</h3>
+              <ul className="space-y-2 relative z-10">
+                {pengeluaranHariIni.map((p, idx) => (
+                  <li key={idx} className="flex justify-between items-center bg-white px-3 py-2.5 rounded-xl border border-red-200 text-xs font-bold shadow-sm">
+                    <span className="text-slate-800">{p.keterangan}</span>
+                    <span className="text-red-600 bg-red-100 px-2.5 py-1 rounded-lg border border-red-300">-Rp {p.nominal.toLocaleString('id-ID')}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* KARTU 2 & 3: LAKU & RETUR */}
           <div className="grid grid-cols-2 gap-3 md:gap-4">
@@ -192,26 +220,10 @@ function RekapSales() {
               <span className="bg-slate-700 px-2 py-0.5 rounded text-[10px]">{transaksiHariIni.length} Nota</span>
             </div>
             
-            {/* FITUR BARU: TOMBOL FILTER BONUS */}
             <div className="bg-slate-50 border-b border-slate-200 p-2.5 flex gap-2 overflow-x-auto no-scrollbar">
-              <button 
-                onClick={() => setFilterBonus('Semua')} 
-                className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap transition-colors border ${filterBonus === 'Semua' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-100'}`}
-              >
-                Semua Kunjungan
-              </button>
-              <button 
-                onClick={() => setFilterBonus('Diberikan')} 
-                className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap transition-colors border flex items-center gap-1 ${filterBonus === 'Diberikan' ? 'bg-purple-600 text-white border-purple-600' : 'bg-purple-50 text-purple-600 border-purple-200 hover:bg-purple-100'}`}
-              >
-                Menerima Bonus <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${filterBonus === 'Diberikan' ? 'bg-purple-800 text-white' : 'bg-purple-200 text-purple-800'}`}>{countDiberikan}</span>
-              </button>
-              <button 
-                onClick={() => setFilterBonus('Terhutang')} 
-                className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap transition-colors border flex items-center gap-1 ${filterBonus === 'Terhutang' ? 'bg-red-600 text-white border-red-600' : 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'}`}
-              >
-                Hutang Bonus <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${filterBonus === 'Terhutang' ? 'bg-red-800 text-white' : 'bg-red-200 text-red-800'}`}>{countTerhutang}</span>
-              </button>
+              <button onClick={() => setFilterBonus('Semua')} className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap transition-colors border ${filterBonus === 'Semua' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-100'}`}>Semua Kunjungan</button>
+              <button onClick={() => setFilterBonus('Diberikan')} className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap transition-colors border flex items-center gap-1 ${filterBonus === 'Diberikan' ? 'bg-purple-600 text-white border-purple-600' : 'bg-purple-50 text-purple-600 border-purple-200 hover:bg-purple-100'}`}>Menerima Bonus <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${filterBonus === 'Diberikan' ? 'bg-purple-800 text-white' : 'bg-purple-200 text-purple-800'}`}>{countDiberikan}</span></button>
+              <button onClick={() => setFilterBonus('Terhutang')} className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap transition-colors border flex items-center gap-1 ${filterBonus === 'Terhutang' ? 'bg-red-600 text-white border-red-600' : 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'}`}>Hutang Bonus <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${filterBonus === 'Terhutang' ? 'bg-red-800 text-white' : 'bg-red-200 text-red-800'}`}>{countTerhutang}</span></button>
             </div>
             
             {transaksiTampil.length === 0 ? (
@@ -222,7 +234,6 @@ function RekapSales() {
             ) : (
               <div className="divide-y divide-slate-100">
                 {transaksiTampil.map((trx) => {
-                  // Cek apakah outlet di trx ini punya hutang bonus
                   const outletTerkait = outletList.find(o => o.nama_toko === trx.pelanggan || o.nama === trx.pelanggan)
                   const hasHutang = outletTerkait && outletTerkait.bonus_terhutang > 0
 
@@ -231,13 +242,8 @@ function RekapSales() {
                       <div>
                         <div className="flex items-center gap-2 mb-1.5">
                           <h4 className="font-extrabold text-slate-800 text-sm">{trx.pelanggan || 'Outlet Umum'}</h4>
-                          {/* BADGES */}
-                          {trx.bonus_diberikan !== '-' && (
-                            <span className="bg-purple-100 text-purple-700 text-[9px] font-black px-1.5 py-0.5 rounded border border-purple-200">🎁 CAIR</span>
-                          )}
-                          {hasHutang && (
-                            <span className="bg-red-100 text-red-700 text-[9px] font-black px-1.5 py-0.5 rounded border border-red-200">🚨 HUTANG</span>
-                          )}
+                          {trx.bonus_diberikan !== '-' && <span className="bg-purple-100 text-purple-700 text-[9px] font-black px-1.5 py-0.5 rounded border border-purple-200">🎁 CAIR</span>}
+                          {hasHutang && <span className="bg-red-100 text-red-700 text-[9px] font-black px-1.5 py-0.5 rounded border border-red-200">🚨 HUTANG</span>}
                         </div>
                         <p className="text-[10px] text-slate-500 font-bold">Waktu: {new Date(trx.tanggal).toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}</p>
                       </div>
@@ -247,9 +253,7 @@ function RekapSales() {
                           <p className="text-[10px] text-slate-400 font-bold uppercase mb-0.5">Tagihan</p>
                           <p className="font-black text-indigo-700">Rp {trx.omset.toLocaleString('id-ID')}</p>
                         </div>
-                        <button onClick={() => bukaDetail(trx)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded-xl text-xs transition-colors shadow-sm">
-                          Rincian
-                        </button>
+                        <button onClick={() => bukaDetail(trx)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded-xl text-xs transition-colors shadow-sm">Rincian</button>
                       </div>
                     </div>
                   )
@@ -265,7 +269,6 @@ function RekapSales() {
         </div>
       </div>
 
-      {/* ================= MODAL DETAIL OUTLET ================= */}
       {showModal && trxDetail && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[90vh]">
@@ -275,7 +278,6 @@ function RekapSales() {
             </div>
             
             <div className="p-5 overflow-y-auto bg-slate-50 space-y-4">
-              
               <div className="text-center border-b border-slate-200 pb-4">
                 <h2 className="text-2xl font-black text-slate-800 mb-1">{trxDetail.pelanggan || 'Outlet'}</h2>
                 <p className="text-xs font-bold text-indigo-600 bg-indigo-50 inline-block px-3 py-1 rounded-full">Tagihan: Rp {trxDetail.omset.toLocaleString('id-ID')}</p>
@@ -294,7 +296,6 @@ function RekapSales() {
                   </div>
                 ))}
               </div>
-
               <div className="border-t border-slate-200 pt-4 space-y-3">
                 {trxDetail.bonus_diberikan !== '-' && (
                   <div className="bg-purple-100 border border-purple-200 p-3 rounded-xl flex justify-between items-center">
@@ -302,23 +303,8 @@ function RekapSales() {
                     <span className="font-black text-purple-900 text-sm">{trxDetail.bonus_diberikan}</span>
                   </div>
                 )}
-
-                {(() => {
-                  const outletTerkait = outletList.find(o => o.nama_toko === trxDetail.pelanggan || o.nama === trxDetail.pelanggan)
-                  if (outletTerkait && outletTerkait.bonus_terhutang > 0) {
-                    return (
-                      <div className="bg-red-50 border border-red-200 p-3 rounded-xl flex justify-between items-center">
-                        <span className="text-xs font-bold text-red-600">🚨 Hutang Bonus</span>
-                        <span className="font-black text-red-700 text-sm">{outletTerkait.bonus_terhutang} pcs</span>
-                      </div>
-                    )
-                  }
-                  return null
-                })()}
               </div>
-
             </div>
-
             <div className="p-4 bg-white border-t border-slate-200 shrink-0">
               <button onClick={() => setShowModal(false)} className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl transition-colors text-sm">Tutup Rincian</button>
             </div>

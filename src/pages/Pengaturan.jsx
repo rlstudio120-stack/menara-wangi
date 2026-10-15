@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { doc, getDoc, setDoc } from 'firebase/firestore'
+import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
@@ -13,7 +13,8 @@ function Pengaturan() {
     logo_url: '',
     target_bonus_outlet: 100,
     target_bonus_sales: 500,
-    nominal_per_poin: 50000 // Standar: Tiap kelipatan 50rb dapat 1 poin
+    nominal_per_poin: 50000, // Standar: Tiap kelipatan 50rb dapat 1 poin
+    izin_pengeluaran: false // BARU: Default fitur pengeluaran mati
   })
 
   useEffect(() => {
@@ -21,6 +22,7 @@ function Pengaturan() {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
       const docBonus = await getDoc(doc(db, 'pengaturan', 'bonus'))
       const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
+      const docFitur = await getDoc(doc(db, 'pengaturan', 'fitur_sales')) // Ambil status fitur
 
       let dataBaru = { ...form }
       if (docToko.exists()) {
@@ -32,6 +34,9 @@ function Pengaturan() {
       }
       if (docPoin.exists()) {
         dataBaru.nominal_per_poin = docPoin.data().nominal_per_poin || 50000
+      }
+      if (docFitur.exists()) {
+        dataBaru.izin_pengeluaran = docFitur.data().izin_pengeluaran || false
       }
       setForm(dataBaru)
     }
@@ -53,8 +58,10 @@ function Pengaturan() {
     try {
       await setDoc(doc(db, 'pengaturan', 'toko'), { nama_toko: form.nama_toko, no_wa: form.no_wa, logo_url: form.logo_url })
       await setDoc(doc(db, 'pengaturan', 'bonus'), { target: Number(form.target_bonus_outlet), target_sales: Number(form.target_bonus_sales) })
-      // Simpan Pengaturan Poin Baru
       await setDoc(doc(db, 'pengaturan', 'poin'), { nominal_per_poin: Number(form.nominal_per_poin) })
+      
+      // BARU: Simpan status izin pengeluaran
+      await setDoc(doc(db, 'pengaturan', 'fitur_sales'), { izin_pengeluaran: form.izin_pengeluaran }) 
 
       Swal.fire('Tersimpan!', 'Semua pengaturan global telah diperbarui.', 'success')
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
@@ -133,6 +140,32 @@ function Pengaturan() {
                 </p>
               </div>
             </div>
+
+            {/* BARU: FITUR PENGELUARAN LAPANGAN */}
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-orange-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Sales Lapangan</div>
+              <div className="flex justify-between items-center mb-3">
+                <h2 className="text-lg font-black text-orange-600 flex items-center gap-2">⛽ Izin Catat Pengeluaran</h2>
+                
+                {/* Toggle Switch */}
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input 
+                    type="checkbox" 
+                    className="sr-only peer" 
+                    checked={form.izin_pengeluaran} 
+                    onChange={(e) => setForm({...form, izin_pengeluaran: e.target.checked})} 
+                  />
+                  <div className="w-14 h-7 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-orange-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-orange-500"></div>
+                </label>
+              </div>
+
+              <div className={`p-4 rounded-xl border transition-colors ${form.izin_pengeluaran ? 'bg-orange-50 border-orange-200' : 'bg-slate-50 border-slate-200'}`}>
+                <p className={`text-xs font-bold leading-relaxed ${form.izin_pengeluaran ? 'text-orange-800' : 'text-slate-500'}`}>
+                  Jika tombol ini <b className={form.izin_pengeluaran ? 'text-orange-600' : 'text-slate-400'}>Aktif</b>, Sales di lapangan akan memiliki fitur untuk mencatat pengeluaran (seperti Bensin, Parkir, Tambal Ban, dll). Nominal pengeluaran tersebut akan otomatis memotong total uang yang harus mereka setorkan ke Anda.
+                </p>
+              </div>
+            </div>
+
           </div>
 
         </div>

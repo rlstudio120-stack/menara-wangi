@@ -10,45 +10,48 @@ function SetoranSales() {
   const [salesList, setSalesList] = useState([])
   const [produkJadi, setProdukJadi] = useState([])
   const [transaksiHariIni, setTransaksiHariIni] = useState([])
+  
+  // BARU: STATE PENGELUARAN
+  const [pengeluaranHariIni, setPengeluaranHariIni] = useState([])
 
   const userAktif = auth.currentUser ? (auth.currentUser.displayName || auth.currentUser.email.split('@')[0]) : 'Owner'
 
   useEffect(() => {
-    // 1. Ambil daftar Sales (Termasuk Owner jika bawa barang)
     const unsubSales = onSnapshot(collection(db, 'sales'), (snapshot) => {
       const dataSales = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       setSalesList([{ id: 'owner', nama: localStorage.getItem('userNama') || 'Owner' }, ...dataSales])
     })
 
-    // 2. Ambil data produk untuk melihat stok tas masing-masing
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       setProdukJadi(semua.filter(p => p.kategori === 'Produk Jadi'))
     })
 
-    // 3. Ambil transaksi HARI INI saja
-    const hariIni = new Date().toISOString().split('T')[0] // Format: YYYY-MM-DD
+    const hariIni = new Date().toISOString().split('T')[0]
+    
     const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
       const trx = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       const trxFilter = trx.filter(t => t.tanggal.startsWith(hariIni) && t.sumber === 'Kanvas (Lapangan)')
       setTransaksiHariIni(trxFilter)
     })
 
-    return () => { unsubSales(); unsubProduk(); unsubTrx() }
+    // BARU: AMBIL PENGELUARAN HARI INI
+    const unsubPengeluaran = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
+      const pengeluaran = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      setPengeluaranHariIni(pengeluaran.filter(p => p.tanggal.startsWith(hariIni)))
+    })
+
+    return () => { unsubSales(); unsubProduk(); unsubTrx(); unsubPengeluaran() }
   }, [userAktif])
 
-  // ================= PERBAIKAN: HELPER MENDAPATKAN STOK (CASE INSENSITIVE) =================
   const getStokPribadi = (produk, namaSales) => {
     if (!produk || !produk.stok_sales_detail || !namaSales) return 0
     const keyYangCocok = Object.keys(produk.stok_sales_detail).find(k => k.trim().toLowerCase() === namaSales.trim().toLowerCase())
     return keyYangCocok ? produk.stok_sales_detail[keyYangCocok] : 0
   }
 
-  // ================= FUNGSI TARIK STOK KE GUDANG =================
   const handleTarikStok = async (namaSales) => {
-    // Cari barang apa saja yang dibawa oleh Sales ini
     const barangBawaan = produkJadi.filter(p => getStokPribadi(p, namaSales) > 0)
-    
     if (barangBawaan.length === 0) return Swal.fire('Tas Kosong', `${namaSales} tidak membawa barang apapun.`, 'info')
 
     const konfirmasi = await Swal.fire({
@@ -63,7 +66,6 @@ function SetoranSales() {
       try {
         let totalDitarik = 0
         for (const produk of barangBawaan) {
-          // Cari key yang benar dari database dengan ignore case
           const keyYangCocok = Object.keys(produk.stok_sales_detail).find(k => k.trim().toLowerCase() === namaSales.trim().toLowerCase())
           const qtyDiTas = produk.stok_sales_detail[keyYangCocok]
           const produkRef = doc(db, 'produk', produk.id)
@@ -75,24 +77,19 @@ function SetoranSales() {
           })
           totalDitarik += qtyDiTas
         }
-
-        await addDoc(collection(db, 'log_aktivitas'), { 
-          waktu: new Date().toISOString(), user: userAktif, aksi: 'Tarik Sisa Lapangan', 
-          detail: `Menarik ${totalDitarik} pcs sisa barang dari tas ${namaSales} kembali ke Gudang.` 
-        })
-
+        await addDoc(collection(db, 'log_aktivitas'), { waktu: new Date().toISOString(), user: userAktif, aksi: 'Tarik Sisa Lapangan', detail: `Menarik ${totalDitarik} pcs sisa barang dari tas ${namaSales}.` })
         Swal.fire('Berhasil!', `Seluruh sisa stok milik ${namaSales} telah kembali ke Gudang.`, 'success')
       } catch (error) { Swal.fire('Error', error.message, 'error') }
     }
   }
 
-  // ================= FUNGSI TERIMA SETORAN UANG =================
-  const handleTerimaSetoran = async (namaSales, totalUang) => {
-    if (totalUang <= 0) return Swal.fire('Nihil', 'Tidak ada uang yang perlu disetor.', 'info')
+  // ================= PERBAIKAN: FUNGSI TERIMA SETORAN UANG =================
+  const handleTerimaSetoran = async (namaSales, setorBersih, rincianPengeluaran) => {
+    if (setorBersih <= 0 && rincianPengeluaran.length === 0) return Swal.fire('Nihil', 'Tidak ada uang yang perlu disetor.', 'info')
 
     const konfirmasi = await Swal.fire({
       title: 'Terima Setoran?',
-      html: `Terima setoran uang tunai dari <b>${namaSales}</b> sebesar <b style="font-size:24px; color:#15803d; display:block; margin-top:10px;">Rp ${totalUang.toLocaleString('id-ID')}</b>`,
+      html: `Terima setoran uang tunai bersih dari <b>${namaSales}</b> sebesar <b style="font-size:24px; color:#15803d; display:block; margin-top:10px;">Rp ${setorBersih.toLocaleString('id-ID')}</b>`,
       icon: 'question', showCancelButton: true, confirmButtonText: 'Ya, Terima & Lunas!',
       confirmButtonColor: '#10b981'
     })
@@ -100,22 +97,22 @@ function SetoranSales() {
     if (konfirmasi.isConfirmed) {
       Swal.showLoading()
       try {
-        // Pengecekan Case Insensitive untuk transaksi
-        const trxBelumSetor = transaksiHariIni.filter(t => 
-          (t.petugas || '').trim().toLowerCase() === namaSales.trim().toLowerCase() && !t.status_setoran
-        )
-        
+        // 1. Lunasi Transaksi Penjualan
+        const trxBelumSetor = transaksiHariIni.filter(t => (t.petugas || '').trim().toLowerCase() === namaSales.trim().toLowerCase() && !t.status_setoran)
         for (const trx of trxBelumSetor) {
           await updateDoc(doc(db, 'transaksi', trx.id), { 
-            status_setoran: 'Lunas',
-            waktu_setor: new Date().toISOString(),
-            penerima_setoran: userAktif
+            status_setoran: 'Lunas', waktu_setor: new Date().toISOString(), penerima_setoran: userAktif
           })
+        }
+
+        // 2. Lunasi/Setujui Pengeluaran Lapangan
+        for (const p of rincianPengeluaran) {
+          await updateDoc(doc(db, 'pengeluaran_sales', p.id), { status_setoran: true })
         }
 
         await addDoc(collection(db, 'log_aktivitas'), { 
           waktu: new Date().toISOString(), user: userAktif, aksi: 'Terima Setoran Kanvas', 
-          detail: `Menerima setoran uang Rp ${totalUang.toLocaleString('id-ID')} dari ${namaSales}.` 
+          detail: `Menerima setoran uang Bersih Rp ${setorBersih.toLocaleString('id-ID')} dari ${namaSales}.` 
         })
 
         Swal.fire('Lunas!', `Setoran uang dari ${namaSales} telah diterima.`, 'success')
@@ -123,16 +120,24 @@ function SetoranSales() {
     }
   }
 
-  // Filter agar yang tampil hanya sales yang tasnya tidak kosong ATAU belum menyetor uang
+  // ================= ALGORITMA REKAP KARTU =================
   const dataTampil = salesList.map(sales => {
     const bawaan = produkJadi.filter(p => getStokPribadi(p, sales.nama) > 0)
     const totalPcs = bawaan.reduce((sum, p) => sum + getStokPribadi(p, sales.nama), 0)
 
     const trxSales = transaksiHariIni.filter(t => (t.petugas || '').trim().toLowerCase() === (sales.nama || '').trim().toLowerCase())
-    const belumSetor = trxSales.filter(t => !t.status_setoran).reduce((sum, t) => sum + (t.omset || 0), 0)
+    const omsetKotorBelumSetor = trxSales.filter(t => !t.status_setoran).reduce((sum, t) => sum + (t.omset || 0), 0)
     const sudahSetor = trxSales.filter(t => t.status_setoran === 'Lunas').reduce((sum, t) => sum + (t.omset || 0), 0)
 
-    // Hitung rincian laku & retur dari transaksi yang BELUM disetor
+    // Pengeluaran Sales Ini yang BELUM DIAUDIT
+    const pengeluaranSalesIni = pengeluaranHariIni.filter(p => 
+      (p.petugas || '').trim().toLowerCase() === (sales.nama || '').trim().toLowerCase() && !p.status_setoran
+    )
+    const totalPengeluaran = pengeluaranSalesIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
+
+    // Tagihan Bersih
+    const setorBersih = Math.max(0, omsetKotorBelumSetor - totalPengeluaran)
+
     let totalLaku = 0, totalRetur = 0
     trxSales.filter(t => !t.status_setoran).forEach(t => {
       if (t.items) {
@@ -143,8 +148,11 @@ function SetoranSales() {
       }
     })
 
-    return { ...sales, bawaan, totalPcs, belumSetor, sudahSetor, totalLaku, totalRetur }
-  }).filter(s => s.totalPcs > 0 || s.belumSetor > 0 || s.sudahSetor > 0)
+    return { 
+      ...sales, bawaan, totalPcs, omsetKotorBelumSetor, sudahSetor, totalLaku, totalRetur,
+      totalPengeluaran, pengeluaranSalesIni, setorBersih
+    }
+  }).filter(s => s.totalPcs > 0 || s.omsetKotorBelumSetor > 0 || s.sudahSetor > 0 || s.totalPengeluaran > 0)
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -198,30 +206,30 @@ function SetoranSales() {
                     {/* Bagian Uang Setoran */}
                     <div className="bg-emerald-50 rounded-2xl border border-emerald-200 p-4 relative overflow-hidden shadow-inner">
                       <div className="absolute -right-4 -bottom-4 text-6xl opacity-10">💰</div>
-                      <p className="text-[10px] font-bold text-emerald-800 uppercase mb-1 flex items-center gap-1"><span>💵</span> Belum Disetor (Hari Ini)</p>
+                      <p className="text-[10px] font-bold text-emerald-800 uppercase mb-1 flex items-center gap-1"><span>💵</span> Wajib Disetor (Bersih)</p>
                       
                       <div className="flex justify-between items-end mb-3 relative z-10">
-                        <span className="text-3xl font-black text-emerald-700 tracking-tighter">Rp {sales.belumSetor.toLocaleString('id-ID')}</span>
+                        <span className="text-3xl font-black text-emerald-700 tracking-tighter">Rp {sales.setorBersih.toLocaleString('id-ID')}</span>
                       </div>
                       
-                      {/* Info Laku & Retur di Dalam Tagihan */}
-                      <div className="flex gap-2 mb-3 relative z-10">
-                        <span className="bg-white/60 text-emerald-800 text-[10px] font-bold px-2 py-1 rounded border border-emerald-100 shadow-sm">Laku: {sales.totalLaku} pcs</span>
-                        <span className="bg-white/60 text-amber-800 text-[10px] font-bold px-2 py-1 rounded border border-emerald-100 shadow-sm">Retur: {sales.totalRetur} pcs</span>
+                      {/* Rincian Omset dan Pengeluaran */}
+                      <div className="bg-white/60 p-2 rounded-lg border border-emerald-100 text-[9px] font-bold mb-3 space-y-1 shadow-sm relative z-10">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Total Tagihan Toko:</span> <span>Rp {sales.omsetKotorBelumSetor.toLocaleString('id-ID')}</span>
+                        </div>
+                        {sales.totalPengeluaran > 0 && (
+                          <div className="flex justify-between text-orange-600 border-t border-slate-200/50 pt-1">
+                            <span>Bensin/Parkir (Potongan):</span> <span>-Rp {sales.totalPengeluaran.toLocaleString('id-ID')}</span>
+                          </div>
+                        )}
                       </div>
 
-                      {sales.sudahSetor > 0 && (
-                        <div className="text-[10px] font-bold text-emerald-600 bg-emerald-100/80 px-2 py-1.5 rounded-lg mb-3 flex justify-between relative z-10 border border-emerald-200">
-                          <span>Sudah Disetor:</span> <span>Rp {sales.sudahSetor.toLocaleString('id-ID')}</span>
-                        </div>
-                      )}
-                      
                       <button 
-                        onClick={() => handleTerimaSetoran(sales.nama, sales.belumSetor)}
-                        disabled={sales.belumSetor <= 0}
+                        onClick={() => handleTerimaSetoran(sales.nama, sales.setorBersih, sales.pengeluaranSalesIni)}
+                        disabled={sales.setorBersih <= 0 && sales.totalPengeluaran <= 0}
                         className="w-full relative z-10 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-200 disabled:text-emerald-500 text-white py-3 rounded-xl font-bold text-sm transition-transform hover:-translate-y-0.5 shadow-md flex justify-center items-center gap-2"
                       >
-                        {sales.belumSetor <= 0 ? '✔️ Setoran Lunas' : 'Terima Uang Fisik'}
+                        {sales.setorBersih <= 0 && sales.totalPengeluaran <= 0 ? '✔️ Setoran Lunas' : 'Terima Uang Fisik'}
                       </button>
                     </div>
 
