@@ -1,102 +1,150 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { signInWithEmailAndPassword, signOut } from 'firebase/auth'
-import { collection, query, where, getDocs } from 'firebase/firestore'
+import { signInWithEmailAndPassword } from 'firebase/auth'
+import { doc, getDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function Login() {
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
   const navigate = useNavigate()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [loading, setLoading] = useState(false)
+  
+  // STATE BARU UNTUK FITUR MATA (SHOW/HIDE PASSWORD)
+  const [showPassword, setShowPassword] = useState(false)
+
+  // Ambil Logo Toko (Opsional untuk pemanis)
+  const [logoToko, setLogoToko] = useState('')
+
+  useEffect(() => {
+    const fetchLogo = async () => {
+      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
+      if (docToko.exists()) setLogoToko(docToko.data().logo_url || '')
+    }
+    fetchLogo()
+  }, [])
 
   const handleLogin = async (e) => {
     e.preventDefault()
-    Swal.showLoading()
+    setLoading(true)
 
     try {
-      // 1. Trik mengubah username biasa menjadi email (untuk lolos Firebase)
-      // Jika pengguna adalah Owner lama yang memakai email asli (@), biarkan saja.
-      const formatEmail = username.includes('@') ? username : `${username.replace(/\s+/g, '').toLowerCase()}@hisyam.app`
+      const userCredential = await signInWithEmailAndPassword(auth, email, password)
+      const user = userCredential.user
 
-      const userCredential = await signInWithEmailAndPassword(auth, formatEmail, password)
-      const uid = userCredential.user.uid
+      // Ambil Role (Jabatan) dari Database
+      const docRef = doc(db, 'users', user.uid)
+      const docSnap = await getDoc(docRef)
 
-      // 2. Cek Identitas dan Status di Tabel "users"
-      const q = query(collection(db, 'users'), where('uid', '==', uid))
-      const querySnapshot = await getDocs(q)
-
-      if (!querySnapshot.empty) {
-        const userData = querySnapshot.docs[0].data()
-        
-        // 3. Blokir jika Nonaktif!
-        if (userData.status === 'Nonaktif') {
-          await signOut(auth)
-          return Swal.fire('Akses Ditolak!', 'Akun Anda dinonaktifkan oleh Owner.', 'error')
-        }
-
-        // 4. Simpan Role & Nama di memori lokal agar Dashboard tahu siapa yang login
-        localStorage.setItem('userRole', userData.role)
-        localStorage.setItem('userNama', userData.nama_lengkap)
+      if (docSnap.exists()) {
+        const data = docSnap.data()
+        localStorage.setItem('userRole', data.role)
+        localStorage.setItem('userNama', data.nama)
       } else {
-        // Jika yang login adalah Owner (karena akun lama tidak ada di tabel users)
-        localStorage.setItem('userRole', 'Owner')
-        localStorage.setItem('userNama', 'Owner / Super Admin')
+        localStorage.setItem('userRole', 'Sales')
+        localStorage.setItem('userNama', user.displayName || email.split('@')[0])
       }
 
-      Swal.close()
+      Swal.fire({
+        toast: true, position: 'top-end', showConfirmButton: false, timer: 1500,
+        icon: 'success', title: 'Login Berhasil'
+      })
       navigate('/dashboard')
+
     } catch (error) {
-      Swal.fire('Gagal Login', 'Username atau Password salah!', 'error')
+      Swal.fire({
+        icon: 'error', title: 'Akses Ditolak!', 
+        text: 'Email atau Password salah. Silakan coba lagi.'
+      })
+    } finally {
+      setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 font-sans relative overflow-hidden">
-      {/* Ornamen Latar */}
-      <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-indigo-500/20 rounded-full blur-3xl"></div>
-      <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-500/20 rounded-full blur-3xl"></div>
+    <div className="min-h-screen flex items-center justify-center bg-slate-100 font-sans p-4 relative overflow-hidden">
+      
+      {/* ORNAMEN BACKGROUND MEWAH */}
+      <div className="absolute top-0 left-0 w-full h-96 bg-slate-900 rounded-b-[60px] shadow-2xl">
+        <div className="absolute top-10 right-10 w-64 h-64 bg-indigo-500 opacity-20 rounded-full blur-3xl"></div>
+        <div className="absolute bottom-10 left-10 w-48 h-48 bg-blue-500 opacity-20 rounded-full blur-3xl"></div>
+      </div>
 
-      <div className="bg-white/80 backdrop-blur-xl p-8 md:p-10 rounded-[32px] shadow-2xl w-full max-w-md relative z-10 border border-white">
+      {/* KARTU LOGIN */}
+      <div className="bg-white w-full max-w-md rounded-[32px] shadow-2xl p-8 relative z-10 border border-slate-100">
+        
         <div className="text-center mb-8">
-          <div className="w-20 h-20 bg-gradient-to-tr from-indigo-600 to-blue-500 rounded-2xl mx-auto mb-4 flex items-center justify-center shadow-lg transform rotate-3">
-            <span className="text-4xl text-white font-black">H</span>
-          </div>
-          <h1 className="text-2xl font-black text-slate-800">Hisyam Parfum V2</h1>
-          <p className="text-slate-500 text-sm font-medium mt-1">Sistem ERP & Manajemen Kasir</p>
+          {logoToko ? (
+            <img src={logoToko} alt="Logo" className="h-20 mx-auto mb-4 object-contain drop-shadow-sm" />
+          ) : (
+            <div className="w-20 h-20 bg-gradient-to-br from-indigo-500 to-blue-600 rounded-2xl mx-auto flex items-center justify-center shadow-lg mb-4 transform rotate-3">
+              <span className="text-3xl font-black text-white -rotate-3">ERP</span>
+            </div>
+          )}
+          <h1 className="text-2xl font-black text-slate-800 tracking-tight">Selamat Datang</h1>
+          <p className="text-xs font-bold text-slate-400 mt-1">Sistem Manajemen & Distribusi</p>
         </div>
 
         <form onSubmit={handleLogin} className="space-y-5">
+          
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-2 uppercase tracking-wider">Username</label>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 ml-1">Alamat Email</label>
             <input 
-              type="text" 
-              value={username} 
-              onChange={(e) => setUsername(e.target.value)} 
-              className="w-full border-2 border-slate-200 bg-slate-50 p-3.5 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white transition-all font-bold text-slate-800" 
-              placeholder="Ketik username Anda..." 
+              type="email" 
               required 
+              value={email} 
+              onChange={(e) => setEmail(e.target.value)} 
+              placeholder="contoh@email.com"
+              className="w-full bg-slate-50 border border-slate-200 px-4 py-3.5 rounded-2xl font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all shadow-inner"
             />
           </div>
+
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-2 uppercase tracking-wider">Password</label>
-            <input 
-              type="password" 
-              value={password} 
-              onChange={(e) => setPassword(e.target.value)} 
-              className="w-full border-2 border-slate-200 bg-slate-50 p-3.5 rounded-xl focus:outline-none focus:border-indigo-500 focus:bg-white transition-all font-bold text-slate-800" 
-              placeholder="••••••••" 
-              required 
-            />
+            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 ml-1">Password</label>
+            <div className="relative">
+              <input 
+                type={showPassword ? "text" : "password"} 
+                required 
+                value={password} 
+                onChange={(e) => setPassword(e.target.value)} 
+                placeholder="••••••••"
+                className="w-full bg-slate-50 border border-slate-200 px-4 py-3.5 rounded-2xl font-black text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all shadow-inner tracking-wider"
+              />
+              
+              {/* TOMBOL MATA UNHIDE PASSWORD */}
+              <button 
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-4 top-1/2 transform -translate-y-1/2 text-slate-400 hover:text-indigo-600 focus:outline-none transition-colors"
+              >
+                {showPassword ? (
+                  // Ikon Mata Terbuka
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                ) : (
+                  // Ikon Mata Tertutup (Dicoret)
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" /></svg>
+                )}
+              </button>
+            </div>
           </div>
+
           <button 
             type="submit" 
-            className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-4 rounded-xl shadow-lg transition-transform hover:-translate-y-1 mt-2"
+            disabled={loading}
+            className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-4 rounded-2xl shadow-lg hover:shadow-xl transition-all transform hover:-translate-y-0.5 mt-2 flex items-center justify-center gap-2"
           >
-            Masuk ke Sistem
+            {loading ? 'Memeriksa Data...' : 'Masuk ke Sistem'} 
+            {!loading && <span className="text-xl">➔</span>}
           </button>
+          
         </form>
+
+        <p className="text-center text-[10px] font-bold text-slate-400 mt-8">
+          Aplikasi Internal Perusahaan &copy; {new Date().getFullYear()}
+        </p>
       </div>
+
     </div>
   )
 }
