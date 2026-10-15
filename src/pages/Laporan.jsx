@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import ExcelJS from 'exceljs'
@@ -11,6 +11,13 @@ function Laporan() {
   
   const [transaksiList, setTransaksiList] = useState([])
   const [pengeluaranList, setPengeluaranList] = useState([])
+  
+  // STATE PENGATURAN TOKO (Untuk Struk)
+  const [pengaturanToko, setPengaturanToko] = useState({
+    nama_toko: 'Hisyam Parfum',
+    no_wa: '',
+    ukuran_kertas: '58mm'
+  })
   
   const [tabAktif, setTabAktif] = useState('Toko') 
   const today = new Date().toISOString().split('T')[0]
@@ -23,10 +30,23 @@ function Laporan() {
   const [modeCetak, setModeCetak] = useState(false) 
 
   useEffect(() => {
+    // AMBIL PENGATURAN TOKO UNTUK UKURAN KERTAS
+    const fetchToko = async () => {
+      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
+      if (docToko.exists()) {
+        setPengaturanToko({
+          nama_toko: docToko.data().nama_toko || 'Hisyam Parfum',
+          no_wa: docToko.data().no_wa || '',
+          ukuran_kertas: docToko.data().ukuran_kertas || '58mm'
+        })
+      }
+    }
+    fetchToko()
+
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       setTransaksiList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
-    const unsubKeluar = onSnapshot(collection(db, 'pengeluaran'), (snapshot) => {
+    const unsubKeluar = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => { // PERBAIKAN
       setPengeluaranList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
     return () => { unsubTrx(); unsubKeluar() }
@@ -49,7 +69,7 @@ function Laporan() {
   const pengeluaranTampil = pengeluaranList.filter(p => {
     if (!p.tanggal) return false
     const tgl = p.tanggal.split('T')[0]
-    return tgl >= tglMulai && tgl <= tglAkhir && p.sumber === 'Toko Fisik'
+    return tgl >= tglMulai && tgl <= tglAkhir
   })
 
   // ================= 1. HELPER FUNGSI: MEMISAHKAN ROLL DAN SPRAY =================
@@ -78,7 +98,7 @@ function Laporan() {
     let lakuRoll = 0, lakuSpray = 0, lakuLain = 0
     let returRoll = 0, returSpray = 0, returLain = 0
 
-    if (tabAktif === 'Toko' || tabAktif === 'Gabungan') {
+    if (tabAktif === 'Toko' || tabAktif === 'Gabungan' || tabAktif === 'Lapangan') {
       pengeluaran = pengeluaranTampil.reduce((sum, p) => sum + (p.nominal || 0), 0)
     }
 
@@ -171,13 +191,102 @@ function Laporan() {
     saveAs(blob, `Laporan_${tabAktif}_${tglMulai}_sd_${tglAkhir}.xlsx`)
   }
 
-  const bukaDetail = (trx, cetakStruk = false) => {
+  // ================= 4. FUNGSI CETAK STRUK THERMAL (BARU) =================
+  const cetakStrukThermal = (dataTrx) => {
+    const maxWidth = pengaturanToko.ukuran_kertas === '80mm' ? '76mm' : '48mm'
+    const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
+    
+    const printWindow = window.open('', 'PRINT', 'height=600,width=400')
+    
+    // Hitung ulang subtotal agar akurat
+    const subTotalHitung = dataTrx.items?.reduce((sum, item) => sum + (item.jual * (item.qty || 0)), 0) || 0
+    const diskonHitung = dataTrx.diskon || 0
+    const poinHitung = dataTrx.poin_dipakai || 0
+    
+    const htmlContent = `
+      <html>
+        <head>
+          <title>Struk - ${pengaturanToko.nama_toko}</title>
+          <style>
+            @page { margin: 0; size: auto; }
+            body { 
+              font-family: 'Courier New', Courier, monospace; 
+              width: ${maxWidth}; 
+              margin: 0; 
+              padding: 0 5px; 
+              font-size: ${fontSize};
+              color: #000;
+              line-height: 1.2;
+            }
+            h2 { text-align: center; margin: 5px 0; font-size: ${pengaturanToko.ukuran_kertas === '80mm' ? '18px' : '14px'}; text-transform: uppercase;}
+            p { margin: 2px 0; }
+            .center { text-align: center; }
+            .divider { border-bottom: 1px dashed #000; margin: 5px 0; }
+            .flex { display: flex; justify-content: space-between; }
+            .bold { font-weight: bold; }
+            .item-name { margin-bottom: 2px; }
+          </style>
+        </head>
+        <body>
+          <h2>${pengaturanToko.nama_toko}</h2>
+          ${pengaturanToko.no_wa ? `<p class="center">WA: ${pengaturanToko.no_wa}</p>` : ''}
+          <div class="divider"></div>
+          <p>Tgl : ${new Date(dataTrx.tanggal).toLocaleString('id-ID')}</p>
+          <p>Kasir: ${dataTrx.petugas}</p>
+          <p>Plg  : ${dataTrx.pelanggan || 'Umum'}</p>
+          <div class="divider"></div>
+          
+          ${dataTrx.items?.map(item => `
+            <div>
+              <p class="item-name">${item.nama}</p>
+              <div class="flex">
+                <span>${item.qty} x${item.jual?.toLocaleString('id-ID')}</span>
+                <span>${(item.qty * (item.jual || 0)).toLocaleString('id-ID')}</span>
+              </div>
+              ${item.retur > 0 ? `<div class="flex"><span>Retur (-):</span><span>${item.retur} pcs</span></div>` : ''}
+            </div>
+          `).join('') || ''}
+          
+          <div class="divider"></div>
+          <div class="flex"><span>Subtotal:</span><span>${subTotalHitung.toLocaleString('id-ID')}</span></div>
+          ${diskonHitung > 0 ? `<div class="flex"><span>Diskon:</span><span>-${diskonHitung.toLocaleString('id-ID')}</span></div>` : ''}
+          ${poinHitung > 0 ? `<div class="flex"><span>Poin Pakai:</span><span>-${poinHitung.toLocaleString('id-ID')}</span></div>` : ''}
+          
+          <div class="divider"></div>
+          <div class="flex bold"><span>TOTAL:</span><span>${(dataTrx.omset || 0).toLocaleString('id-ID')}</span></div>
+          <div class="flex"><span>Metode:</span><span>${dataTrx.metode || 'Tunai'}</span></div>
+          ${dataTrx.sumber === 'Kanvas (Lapangan)' && dataTrx.bonus_diberikan !== '-' ? `
+            <div class="divider"></div>
+            <p class="center bold">Bonus: ${dataTrx.bonus_diberikan}</p>
+          ` : ''}
+          
+          <div class="divider"></div>
+          <p class="center mt-2">Terima Kasih</p>
+          <p class="center">Barang yang sudah dibeli tidak dapat ditukar.</p>
+          <br/><br/>
+        </body>
+      </html>
+    `
+    
+    printWindow.document.write(htmlContent)
+    printWindow.document.close()
+    printWindow.focus()
+    
+    setTimeout(() => {
+      printWindow.print()
+      printWindow.close()
+    }, 250)
+  }
+
+  const bukaDetail = (trx) => {
     setTrxDetail(trx)
-    setModeCetak(cetakStruk)
+    setModeCetak(false)
     setShowModal(true)
-    if (cetakStruk) {
-      setTimeout(() => { window.print() }, 500)
-    }
+  }
+
+  const cetakStrukDariModal = () => {
+    if (!trxDetail) return
+    cetakStrukThermal(trxDetail)
   }
 
   const cetakLaporanPDF = () => {
@@ -244,7 +353,7 @@ function Laporan() {
             </div>
           </div>
 
-          {/* ================= KARTU STATISTIK DENGAN PEMISAHAN ROLL & SPRAY ================= */}
+          {/* ================= KARTU STATISTIK ================= */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 print-grid-stats">
             
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 print-stat-card">
@@ -252,9 +361,9 @@ function Laporan() {
               <h3 className="text-xl md:text-2xl font-black text-indigo-700 print-stat-value">Rp {stat.omset.toLocaleString('id-ID')}</h3>
             </div>
             
-            {(tabAktif === 'Toko' || tabAktif === 'Gabungan') && (
+            {(tabAktif === 'Toko' || tabAktif === 'Gabungan' || tabAktif === 'Lapangan') && (
               <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 print-stat-card">
-                <p className="text-[10px] md:text-xs font-bold text-slate-500 uppercase print-stat-title">Pengeluaran Laci (Toko)</p>
+                <p className="text-[10px] md:text-xs font-bold text-slate-500 uppercase print-stat-title">Pengeluaran Laci/Bensin</p>
                 <h3 className="text-xl md:text-2xl font-black text-red-600 print-stat-value">Rp {stat.pengeluaran.toLocaleString('id-ID')}</h3>
               </div>
             )}
@@ -293,7 +402,7 @@ function Laporan() {
 
           </div>
 
-          {/* ================= DAFTAR TRANSAKSI (GAYA DASHBOARD) ================= */}
+          {/* ================= DAFTAR TRANSAKSI ================= */}
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden hide-on-print">
             <div className="bg-slate-800 text-white p-3 md:p-4 flex justify-between items-center">
               <h3 className="font-bold text-sm">Rincian Transaksi ({dataTampil.length} Data)</h3>
@@ -304,7 +413,6 @@ function Laporan() {
             ) : (
               <div className="divide-y divide-slate-100">
                 {dataTampil.map(trx => {
-                  // Memanggil Helper Rincian Laku dan Retur untuk list
                   const rincianLaku = formatRincian(trx.items, false)
                   const rincianRetur = formatRincian(trx.items, true)
 
@@ -319,7 +427,6 @@ function Laporan() {
                           {new Date(trx.tanggal).toLocaleString('id-ID')} • Oleh: {trx.petugas} • {trx.metode}
                         </p>
                         
-                        {/* Rincian Laku & Retur di Tiap List */}
                         <p className="text-[10px] text-slate-600 font-bold bg-slate-100 p-1.5 rounded-lg inline-flex flex-wrap items-center gap-2">
                           <span>📦 Laku: <span className="text-indigo-600 font-black">{rincianLaku}</span></span>
                           {trx.sumber === 'Kanvas (Lapangan)' && rincianRetur !== '0' && (
@@ -337,14 +444,12 @@ function Laporan() {
                         </div>
                         
                         <div className="flex gap-1.5">
-                          <button onClick={() => bukaDetail(trx, false)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs transition-colors">
+                          <button onClick={() => bukaDetail(trx)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs transition-colors">
                             Detail
                           </button>
-                          {trx.sumber === 'Toko (Kasir)' && (
-                            <button onClick={() => bukaDetail(trx, true)} className="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 font-bold px-3 py-1.5 rounded-lg text-xs transition-colors">
-                              Cetak Struk
-                            </button>
-                          )}
+                          <button onClick={() => cetakStrukThermal(trx)} className="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 font-bold px-3 py-1.5 rounded-lg text-xs transition-colors">
+                            🖨️ Cetak Struk
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -354,7 +459,7 @@ function Laporan() {
             )}
           </div>
 
-          {/* ================= TABEL RESMI (HANYA TAMPIL SAAT DI-PRINT PDF) ================= */}
+          {/* ================= TABEL RESMI (PDF) ================= */}
           <div className="show-on-print-only mt-6">
             <h3 className="font-bold text-sm mb-2 uppercase">Daftar Transaksi:</h3>
             <table className="w-full text-xs text-left border-collapse">
@@ -390,7 +495,6 @@ function Laporan() {
                       <td className="border border-black px-2 py-1">{trx.petugas}</td>
                       <td className="border border-black px-2 py-1 font-bold">{trx.pelanggan || 'Umum'}</td>
                       
-                      {/* Pemisahan Roll & Spray Otomatis di Cetakan Kertas */}
                       <td className="border border-black px-2 py-1 text-center">{lakuStr}</td>
                       <td className="border border-black px-2 py-1 text-[10px] text-center">{infoFinal}</td>
                       
@@ -398,7 +502,6 @@ function Laporan() {
                     </tr>
                   )
                 })}
-                {/* Baris Total Keseluruhan */}
                 <tr className="bg-gray-100">
                   <td colSpan="6" className="border border-black px-2 py-2 text-right font-black uppercase">Grand Total Pemasukan:</td>
                   <td className="border border-black px-2 py-2 text-right font-black text-sm">Rp {stat.omset.toLocaleString('id-ID')}</td>
@@ -406,7 +509,6 @@ function Laporan() {
               </tbody>
             </table>
 
-            {/* Kolom Tanda Tangan */}
             <div className="mt-12 flex justify-end">
               <div className="text-center">
                 <p className="mb-16 text-sm">Pamekasan, {new Date().toLocaleDateString('id-ID')}</p>
@@ -418,28 +520,25 @@ function Laporan() {
         </div>
       </div>
 
-      {/* ================= MODAL DETAIL & CETAK STRUK ================= */}
+      {/* ================= MODAL DETAIL TRANSAKSI ================= */}
       {showModal && trxDetail && (
-        <div className={`fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4 ${modeCetak ? 'print:bg-white print:p-0' : ''}`}>
-          
-          <div className={`bg-white shadow-2xl overflow-hidden flex flex-col ${modeCetak ? 'w-[80mm] rounded-none print:shadow-none' : 'w-full max-w-md rounded-[24px] max-h-[85vh] animate-in zoom-in print:hidden'}`}>
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+          <div className="bg-white shadow-2xl overflow-hidden flex flex-col w-full max-w-md rounded-[24px] max-h-[85vh] animate-in zoom-in">
             
-            {!modeCetak && (
-              <div className="bg-indigo-600 p-4 flex justify-between items-center text-white shrink-0">
-                <h3 className="font-bold text-lg">Detail Transaksi</h3>
-                <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
-              </div>
-            )}
+            <div className="bg-indigo-600 p-4 flex justify-between items-center text-white shrink-0">
+              <h3 className="font-bold text-lg">Detail Transaksi</h3>
+              <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
+            </div>
 
-            <div className={`overflow-y-auto ${modeCetak ? 'p-2 text-black' : 'p-5'}`}>
+            <div className="overflow-y-auto p-5">
               <div className="text-center mb-4 border-b border-dashed border-slate-300 pb-3">
-                <h2 className={`font-black uppercase ${modeCetak ? 'text-lg' : 'text-xl text-slate-800'}`}>Hisyam Parfum</h2>
-                <p className={`text-[10px] ${modeCetak ? 'text-black' : 'text-slate-500'}`}>{new Date(trxDetail.tanggal).toLocaleString('id-ID')}</p>
-                <div className={`flex justify-between text-[10px] mt-2 font-bold ${modeCetak ? 'text-black' : 'text-slate-600'}`}>
+                <h2 className="font-black uppercase text-xl text-slate-800">Hisyam Parfum</h2>
+                <p className="text-[10px] text-slate-500">{new Date(trxDetail.tanggal).toLocaleString('id-ID')}</p>
+                <div className="flex justify-between text-[10px] mt-2 font-bold text-slate-600">
                   <span>Kasir: {trxDetail.petugas}</span>
                   <span>{trxDetail.sumber.split(' ')[0]}</span>
                 </div>
-                <div className={`text-left text-[10px] font-bold mt-1 ${modeCetak ? 'text-black' : 'text-indigo-600'}`}>
+                <div className="text-left text-[10px] font-bold mt-1 text-indigo-600">
                   Pelanggan: {trxDetail.pelanggan || 'Umum'}
                 </div>
               </div>
@@ -447,10 +546,10 @@ function Laporan() {
               <div className="space-y-2 mb-4">
                 {trxDetail.items?.map((item, idx) => (
                   <div key={idx} className="text-xs">
-                    <div className={`font-bold ${modeCetak ? 'text-black' : 'text-slate-800'}`}>{item.nama}</div>
+                    <div className="font-bold text-slate-800">{item.nama}</div>
                     <div className="flex justify-between mt-0.5">
-                      <span className={modeCetak ? 'text-black' : 'text-slate-600'}>{item.qty} x {item.jual?.toLocaleString('id-ID')}</span>
-                      <span className={`font-bold ${modeCetak ? 'text-black' : 'text-slate-800'}`}>{(item.qty * (item.jual || 0)).toLocaleString('id-ID')}</span>
+                      <span className="text-slate-600">{item.qty} x {item.jual?.toLocaleString('id-ID')}</span>
+                      <span className="font-bold text-slate-800">{(item.qty * (item.jual || 0)).toLocaleString('id-ID')}</span>
                     </div>
                     {item.retur > 0 && (
                       <div className="text-[9px] text-red-500 italic mt-0.5">Retur/Tarik: {item.retur} pcs</div>
@@ -466,77 +565,65 @@ function Laporan() {
                     <div className="flex justify-between text-amber-500"><span>Poin Member</span><span>- {trxDetail.poin_dipakai?.toLocaleString('id-ID')}</span></div>
                   </>
                 )}
-                <div className={`flex justify-between items-end mt-2 pt-2 border-t border-solid border-slate-200 ${modeCetak ? 'text-black' : 'text-slate-800'}`}>
+                <div className="flex justify-between items-end mt-2 pt-2 border-t border-solid border-slate-200 text-slate-800">
                   <span className="font-bold text-sm">TOTAL</span>
                   <span className="font-black text-lg">Rp {trxDetail.omset.toLocaleString('id-ID')}</span>
                 </div>
-                <div className={`flex justify-between text-[10px] font-bold pt-1 ${modeCetak ? 'text-black' : 'text-slate-500'}`}>
+                <div className="flex justify-between text-[10px] font-bold pt-1 text-slate-500">
                   <span>Metode: {trxDetail.metode}</span>
                   <span>LUNAS</span>
                 </div>
               </div>
 
               {trxDetail.sumber === 'Kanvas (Lapangan)' && trxDetail.bonus_diberikan !== '-' && (
-                <div className="mt-4 bg-purple-50 border border-purple-200 p-2 rounded-lg text-center print:border-black print:bg-transparent">
-                  <p className="text-[9px] font-bold text-purple-800 uppercase print:text-black">🎁 Bonus Diberikan:</p>
-                  <p className="text-xs font-black text-purple-900 print:text-black">{trxDetail.bonus_diberikan}</p>
+                <div className="mt-4 bg-purple-50 border border-purple-200 p-2 rounded-lg text-center">
+                  <p className="text-[9px] font-bold text-purple-800 uppercase">🎁 Bonus Diberikan:</p>
+                  <p className="text-xs font-black text-purple-900">{trxDetail.bonus_diberikan}</p>
                 </div>
               )}
 
-              <div className="text-center mt-6 text-[9px] text-slate-500 italic font-medium print:text-black">
+              <div className="text-center mt-6 text-[9px] text-slate-500 italic font-medium">
                 Terima kasih atas kunjungannya.<br/>Barang yang sudah dibeli tidak dapat ditukar/dikembalikan.
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 shrink-0 print:hidden">
-              <button onClick={() => setShowModal(false)} className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 rounded-xl shadow-md">Tutup Detail</button>
+            <div className="p-4 bg-slate-50 border-t border-slate-200 shrink-0 flex gap-2">
+              <button onClick={() => setShowModal(false)} className="w-1/2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-3 rounded-xl shadow-sm transition-colors">Tutup</button>
+              <button onClick={cetakStrukDariModal} className="w-1/2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow-md transition-colors flex items-center justify-center gap-2">
+                <span className="text-lg">🖨️</span> Cetak Struk
+              </button>
             </div>
           </div>
-
-          {/* CSS UNTUK CETAK STRUK KASIR (Termal 58mm) */}
-          {modeCetak && (
-            <style dangerouslySetInnerHTML={{__html: `
-              @media print {
-                body * { visibility: hidden; }
-                .fixed.inset-0 { position: absolute; left: 0; top: 0; padding: 0; background: white; visibility: visible; }
-                .fixed.inset-0 * { visibility: visible; }
-                .w-\\[80mm\\] { width: 58mm; margin: 0; padding: 0; box-shadow: none; border: none; }
-                @page { size: 58mm auto; margin: 0mm; }
-              }
-            `}} />
-          )}
         </div>
       )}
 
       {/* ================= GLOBAL CSS UNTUK CETAK LAPORAN PDF A4 ================= */}
-      {!modeCetak && (
-        <style dangerouslySetInnerHTML={{__html: `
-          .show-on-print-only { display: none; }
+      <style dangerouslySetInnerHTML={{__html: `
+        .show-on-print-only { display: none; }
+        
+        @media print {
+          body { background: white !important; margin: 0; padding: 0; }
+          body * { visibility: hidden; }
           
-          @media print {
-            body { background: white !important; margin: 0; padding: 0; }
-            body * { visibility: hidden; }
-            
-            #area-laporan { 
-              visibility: visible; 
-              position: absolute; left: 0; top: 0; width: 100%; 
-              background: white !important; padding: 0 !important; margin: 0 !important; overflow: visible !important;
-            }
-            #area-laporan * { visibility: visible; }
-            
-            .hide-on-print { display: none !important; }
-            .show-on-print-only { display: block !important; }
-
-            .print-grid-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
-            .print-stat-card { border: 1px solid black !important; padding: 10px !important; box-shadow: none !important; background: transparent !important; }
-            .print-stat-title { color: black !important; font-size: 10px !important; }
-            .print-stat-value { color: black !important; font-size: 14px !important; }
-            .print-badge { border: none !important; background: transparent !important; color: black !important; padding: 0; width: auto; font-size: 11px !important;}
-
-            @page { size: A4 portrait; margin: 15mm; }
+          #area-laporan { 
+            visibility: visible; 
+            position: absolute; left: 0; top: 0; width: 100%; 
+            background: white !important; padding: 0 !important; margin: 0 !important; overflow: visible !important;
           }
-        `}} />
-      )}
+          #area-laporan * { visibility: visible; }
+          
+          .hide-on-print { display: none !important; }
+          .show-on-print-only { display: block !important; }
+
+          .print-grid-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
+          .print-stat-card { border: 1px solid black !important; padding: 10px !important; box-shadow: none !important; background: transparent !important; }
+          .print-stat-title { color: black !important; font-size: 10px !important; }
+          .print-stat-value { color: black !important; font-size: 14px !important; }
+          .print-badge { border: none !important; background: transparent !important; color: black !important; padding: 0; width: auto; font-size: 11px !important;}
+
+          @page { size: A4 portrait; margin: 15mm; }
+        }
+      `}} />
       
     </div>
   )

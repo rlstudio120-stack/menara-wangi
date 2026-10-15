@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore'
+import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
@@ -11,10 +11,11 @@ function Pengaturan() {
     nama_toko: 'Hisyam Parfum',
     no_wa: '08123456789',
     logo_url: '',
+    ukuran_kertas: '58mm', // BARU: Default ukuran kertas struk
     target_bonus_outlet: 100,
     target_bonus_sales: 500,
-    nominal_per_poin: 50000, // Standar: Tiap kelipatan 50rb dapat 1 poin
-    izin_pengeluaran: false // BARU: Default fitur pengeluaran mati
+    nominal_per_poin: 50000, 
+    izin_pengeluaran: false
   })
 
   useEffect(() => {
@@ -22,11 +23,13 @@ function Pengaturan() {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
       const docBonus = await getDoc(doc(db, 'pengaturan', 'bonus'))
       const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
-      const docFitur = await getDoc(doc(db, 'pengaturan', 'fitur_sales')) // Ambil status fitur
+      const docFitur = await getDoc(doc(db, 'pengaturan', 'fitur_sales'))
 
       let dataBaru = { ...form }
       if (docToko.exists()) {
         dataBaru = { ...dataBaru, ...docToko.data() }
+        // Pastikan ukuran kertas ada nilai defaultnya jika data lama belum punya
+        if (!docToko.data().ukuran_kertas) dataBaru.ukuran_kertas = '58mm'
       }
       if (docBonus.exists()) {
         dataBaru.target_bonus_outlet = docBonus.data().target || 100
@@ -41,6 +44,7 @@ function Pengaturan() {
       setForm(dataBaru)
     }
     ambilPengaturan()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const handleLogoUpload = (e) => {
@@ -56,11 +60,15 @@ function Pengaturan() {
   const handleSimpan = async () => {
     Swal.showLoading()
     try {
-      await setDoc(doc(db, 'pengaturan', 'toko'), { nama_toko: form.nama_toko, no_wa: form.no_wa, logo_url: form.logo_url })
+      // Menyimpan data toko DAN ukuran kertas
+      await setDoc(doc(db, 'pengaturan', 'toko'), { 
+        nama_toko: form.nama_toko, 
+        no_wa: form.no_wa, 
+        logo_url: form.logo_url,
+        ukuran_kertas: form.ukuran_kertas
+      })
       await setDoc(doc(db, 'pengaturan', 'bonus'), { target: Number(form.target_bonus_outlet), target_sales: Number(form.target_bonus_sales) })
       await setDoc(doc(db, 'pengaturan', 'poin'), { nominal_per_poin: Number(form.nominal_per_poin) })
-      
-      // BARU: Simpan status izin pengeluaran
       await setDoc(doc(db, 'pengaturan', 'fitur_sales'), { izin_pengeluaran: form.izin_pengeluaran }) 
 
       Swal.fire('Tersimpan!', 'Semua pengaturan global telah diperbarui.', 'success')
@@ -80,29 +88,51 @@ function Pengaturan() {
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
         <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6">
           
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
-            <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🏢 Branding & Identitas</h2>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-bold text-slate-600 mb-2">Logo Toko / Sistem</label>
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shrink-0 relative group">
-                    {form.logo_url ? (
-                      <><img src={form.logo_url} alt="Logo" className="w-full h-full object-contain bg-white" /><div onClick={() => setForm({ ...form, logo_url: '' })} className="absolute inset-0 bg-black/50 text-white flex justify-center items-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-xs font-bold">Hapus</div></>
-                    ) : (<span className="text-2xl opacity-50">🖼️</span>)}
-                  </div>
-                  <div className="flex-1">
-                     <input type="file" accept="image/png, image/jpeg, image/jpg" onChange={handleLogoUpload} className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer" />
+          <div className="space-y-6">
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+              <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🏢 Branding & Identitas</h2>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-bold text-slate-600 mb-2">Logo Toko / Sistem</label>
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shrink-0 relative group">
+                      {form.logo_url ? (
+                        <><img src={form.logo_url} alt="Logo" className="w-full h-full object-contain bg-white" /><div onClick={() => setForm({ ...form, logo_url: '' })} className="absolute inset-0 bg-black/50 text-white flex justify-center items-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-xs font-bold">Hapus</div></>
+                      ) : (<span className="text-2xl opacity-50">🖼️</span>)}
+                    </div>
+                    <div className="flex-1">
+                       <input type="file" accept="image/png, image/jpeg, image/jpg" onChange={handleLogoUpload} className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer" />
+                    </div>
                   </div>
                 </div>
+                <div>
+                  <label className="block text-sm font-bold text-slate-600 mb-1">Nama Toko</label>
+                  <input type="text" value={form.nama_toko} onChange={e => setForm({...form, nama_toko: e.target.value})} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+                </div>
+                <div>
+                  <label className="block text-sm font-bold text-slate-600 mb-1">No. WhatsApp</label>
+                  <input type="tel" value={form.no_wa} onChange={e => setForm({...form, no_wa: e.target.value})} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+                </div>
               </div>
-              <div>
-                <label className="block text-sm font-bold text-slate-600 mb-1">Nama Toko</label>
-                <input type="text" value={form.nama_toko} onChange={e => setForm({...form, nama_toko: e.target.value})} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
-              </div>
-              <div>
-                <label className="block text-sm font-bold text-slate-600 mb-1">No. WhatsApp</label>
-                <input type="tel" value={form.no_wa} onChange={e => setForm({...form, no_wa: e.target.value})} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+            </div>
+
+            {/* BARU: PENGATURAN PRINTER STRUK */}
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+              <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🖨️ Pengaturan Printer & Struk</h2>
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <label className="block text-sm font-bold text-slate-600 mb-2">Ukuran Kertas Printer Thermal</label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className={`cursor-pointer border-2 rounded-xl p-3 flex flex-col items-center justify-center transition-all ${form.ukuran_kertas === '58mm' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-500'}`}>
+                    <input type="radio" name="kertas" value="58mm" checked={form.ukuran_kertas === '58mm'} onChange={() => setForm({...form, ukuran_kertas: '58mm'})} className="hidden" />
+                    <span className="font-black text-lg">58mm</span>
+                    <span className="text-[10px] font-bold text-center mt-1">(Printer Kecil / Bluetooth)</span>
+                  </label>
+                  <label className={`cursor-pointer border-2 rounded-xl p-3 flex flex-col items-center justify-center transition-all ${form.ukuran_kertas === '80mm' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-500'}`}>
+                    <input type="radio" name="kertas" value="80mm" checked={form.ukuran_kertas === '80mm'} onChange={() => setForm({...form, ukuran_kertas: '80mm'})} className="hidden" />
+                    <span className="font-black text-lg">80mm</span>
+                    <span className="text-[10px] font-bold text-center mt-1">(Printer Meja / Kasir Besar)</span>
+                  </label>
+                </div>
               </div>
             </div>
           </div>
@@ -122,7 +152,6 @@ function Pengaturan() {
               </div>
             </div>
 
-            {/* PENGATURAN POIN PELANGGAN TOKO */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
               <div className="absolute top-0 right-0 bg-emerald-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kasir Toko</div>
               <h2 className="text-lg font-black text-emerald-600 mb-3 flex items-center gap-2">💳 Sistem Poin Member</h2>
@@ -136,18 +165,16 @@ function Pengaturan() {
                   }} className="w-full bg-white border border-emerald-300 p-3 pl-10 rounded-xl font-black text-emerald-700 text-lg" />
                 </div>
                 <p className="text-[11px] text-emerald-700 mt-2 font-bold leading-tight">
-                  Contoh: Jika diatur Rp 50.000, maka pelanggan yang berbelanja Rp 120.000 akan otomatis mendapatkan <b className="text-emerald-900">2 Poin</b> di mesin kasir.
+                  Contok: Jika diatur Rp 50.000, maka pelanggan yang berbelanja Rp 120.000 akan otomatis mendapatkan <b className="text-emerald-900">2 Poin</b>.
                 </p>
               </div>
             </div>
 
-            {/* BARU: FITUR PENGELUARAN LAPANGAN */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
               <div className="absolute top-0 right-0 bg-orange-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Sales Lapangan</div>
               <div className="flex justify-between items-center mb-3">
                 <h2 className="text-lg font-black text-orange-600 flex items-center gap-2">⛽ Izin Catat Pengeluaran</h2>
                 
-                {/* Toggle Switch */}
                 <label className="relative inline-flex items-center cursor-pointer">
                   <input 
                     type="checkbox" 
@@ -161,7 +188,7 @@ function Pengaturan() {
 
               <div className={`p-4 rounded-xl border transition-colors ${form.izin_pengeluaran ? 'bg-orange-50 border-orange-200' : 'bg-slate-50 border-slate-200'}`}>
                 <p className={`text-xs font-bold leading-relaxed ${form.izin_pengeluaran ? 'text-orange-800' : 'text-slate-500'}`}>
-                  Jika tombol ini <b className={form.izin_pengeluaran ? 'text-orange-600' : 'text-slate-400'}>Aktif</b>, Sales di lapangan akan memiliki fitur untuk mencatat pengeluaran (seperti Bensin, Parkir, Tambal Ban, dll). Nominal pengeluaran tersebut akan otomatis memotong total uang yang harus mereka setorkan ke Anda.
+                  Jika tombol ini <b className={form.izin_pengeluaran ? 'text-orange-600' : 'text-slate-400'}>Aktif</b>, Sales di lapangan akan memiliki fitur untuk mencatat pengeluaran (Bensin, Parkir). Nominal ini akan otomatis memotong setoran mereka.
                 </p>
               </div>
             </div>

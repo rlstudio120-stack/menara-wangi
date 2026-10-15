@@ -10,7 +10,14 @@ function POS() {
   // ================= 1. STATE DATA UTAMA =================
   const [produkList, setProdukList] = useState([])
   const [pelangganList, setPelangganList] = useState([])
-  const [nominalPerPoin, setNominalPerPoin] = useState(50000) // Nilai Default
+  const [nominalPerPoin, setNominalPerPoin] = useState(50000) 
+  
+  // STATE PENGATURAN TOKO (Untuk Struk)
+  const [pengaturanToko, setPengaturanToko] = useState({
+    nama_toko: 'Hisyam Parfum',
+    no_wa: '',
+    ukuran_kertas: '58mm'
+  })
   
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarianProduk, setPencarianProduk] = useState('')
@@ -30,31 +37,36 @@ function POS() {
   const [metodeBayar, setMetodeBayar] = useState('Tunai')
   const [uangDiterima, setUangDiterima] = useState('')
 
-  // Tampilan Mobile (Tab Switcher)
   const [mobileView, setMobileView] = useState('produk')
 
   // ================= 2. BACA DATA FIREBASE =================
   useEffect(() => {
-    // A. Baca Aturan Poin dari Pengaturan
-    const fetchAturanPoin = async () => {
+    const fetchPengaturan = async () => {
       const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
       if (docPoin.exists() && docPoin.data().nominal_per_poin) {
         setNominalPerPoin(docPoin.data().nominal_per_poin)
       }
+      
+      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
+      if (docToko.exists()) {
+        setPengaturanToko({
+          nama_toko: docToko.data().nama_toko || 'Hisyam Parfum',
+          no_wa: docToko.data().no_wa || '',
+          ukuran_kertas: docToko.data().ukuran_kertas || '58mm'
+        })
+      }
     }
-    fetchAturanPoin()
+    fetchPengaturan()
 
-    // B. Baca Produk (TANPA PRODUK JADI)
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
       const semuaProduk = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      // PERBAIKAN: Singkirkan 'Produk Jadi' dari layar Kasir
       setProdukList(semuaProduk.filter(p => p.kategori !== 'Produk Jadi'))
     })
     
-    // C. Baca Pelanggan
     const unsubPelanggan = onSnapshot(collection(db, 'pelanggan'), (snapshot) => {
       setPelangganList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
+    
     return () => { unsubProduk(); unsubPelanggan() }
   }, [])
 
@@ -107,7 +119,6 @@ function POS() {
     setKeranjang(keranjang.map(item => item.id === id ? { ...item, qty: newQty === '' ? '' : qtyInt } : item))
   }
 
-  // ================= 5. LOGIKA CEK KAPASITAS BOTOL =================
   const prosesKlikBayar = () => {
     const totalCairan = keranjang
       .filter(item => item.kategori === 'Bibit' || item.kategori === 'Campuran')
@@ -145,7 +156,6 @@ function POS() {
     setShowModalBayar(true)
   }
 
-  // ================= 6. PROSES HOLD BILL & PEMBAYARAN =================
   const simpanHoldBill = () => {
     if (keranjang.length === 0) return
     const waktu = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
@@ -173,13 +183,97 @@ function POS() {
 
   const nominalDiterima = parseRibuan(uangDiterima)
   const isUangKurang = metodeBayar === 'Tunai' && nominalDiterima < grandTotal
+  
+  // ================= 5. FUNGSI CETAK STRUK THERMAL =================
+  const cetakStruk = (dataTrx) => {
+    // 58mm biasanya memiliki area cetak sekitar 48mm, 80mm sekitar 72mm
+    const maxWidth = pengaturanToko.ukuran_kertas === '80mm' ? '76mm' : '48mm'
+    const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
+    
+    const printWindow = window.open('', 'PRINT', 'height=600,width=400')
+    
+    // Desain Khusus Printer Thermal Kertas Roll (Hitam Putih Murni)
+    const htmlContent = `
+      <html>
+        <head>
+          <title>Struk - ${pengaturanToko.nama_toko}</title>
+          <style>
+            @page { margin: 0; size: auto; }
+            body { 
+              font-family: 'Courier New', Courier, monospace; 
+              width: ${maxWidth}; 
+              margin: 0; 
+              padding: 0 5px; 
+              font-size: ${fontSize};
+              color: #000;
+              line-height: 1.2;
+            }
+            h2 { text-align: center; margin: 5px 0; font-size: ${pengaturanToko.ukuran_kertas === '80mm' ? '18px' : '14px'}; text-transform: uppercase;}
+            p { margin: 2px 0; }
+            .center { text-align: center; }
+            .divider { border-bottom: 1px dashed #000; margin: 5px 0; }
+            .flex { display: flex; justify-content: space-between; }
+            .bold { font-weight: bold; }
+            .item-name { margin-bottom: 2px; }
+          </style>
+        </head>
+        <body>
+          <h2>${pengaturanToko.nama_toko}</h2>
+          ${pengaturanToko.no_wa ? `<p class="center">WA: ${pengaturanToko.no_wa}</p>` : ''}
+          <div class="divider"></div>
+          <p>Tgl : ${dataTrx.tanggal}</p>
+          <p>Kasir: Kasir Utama</p>
+          <p>Plg  : ${dataTrx.pelanggan}</p>
+          <div class="divider"></div>
+          
+          ${dataTrx.items.map(item => `
+            <div>
+              <p class="item-name">${item.nama}</p>
+              <div class="flex">
+                <span>${item.qty} x${item.jual.toLocaleString('id-ID')}</span>
+                <span>${(item.qty * item.jual).toLocaleString('id-ID')}</span>
+              </div>
+            </div>
+          `).join('')}
+          
+          <div class="divider"></div>
+          <div class="flex"><span>Subtotal:</span><span>${dataTrx.subTotal.toLocaleString('id-ID')}</span></div>
+          ${dataTrx.diskon > 0 ? `<div class="flex"><span>Diskon:</span><span>-${dataTrx.diskon.toLocaleString('id-ID')}</span></div>` : ''}
+          ${dataTrx.poinDipakai > 0 ? `<div class="flex"><span>Poin Pakai:</span><span>-${dataTrx.poinDipakai.toLocaleString('id-ID')}</span></div>` : ''}
+          
+          <div class="divider"></div>
+          <div class="flex bold"><span>TOTAL:</span><span>${dataTrx.grandTotal.toLocaleString('id-ID')}</span></div>
+          <div class="flex"><span>Bayar (${dataTrx.metode}):</span><span>${dataTrx.uangDiterima.toLocaleString('id-ID')}</span></div>
+          ${dataTrx.metode === 'Tunai' ? `<div class="flex"><span>Kembali:</span><span>${dataTrx.kembalian.toLocaleString('id-ID')}</span></div>` : ''}
+          
+          <div class="divider"></div>
+          <p class="center mt-2">Terima Kasih</p>
+          <p class="center">Barang yang sudah dibeli tidak dapat ditukar.</p>
+          <br/><br/>
+        </body>
+      </html>
+    `
+    
+    printWindow.document.write(htmlContent)
+    printWindow.document.close()
+    printWindow.focus()
+    
+    // Beri waktu 0.25 detik agar CSS dimuat browser sebelum jendela print muncul
+    setTimeout(() => {
+      printWindow.print()
+      printWindow.close()
+    }, 250)
+  }
 
   const handleProsesBayar = async () => {
     if (isUangKurang) return
+    Swal.showLoading()
 
     try {
+      // 1. Catat ke Database
+      const waktuTrx = new Date()
       await addDoc(collection(db, 'transaksi'), {
-        tanggal: new Date().toISOString(),
+        tanggal: waktuTrx.toISOString(),
         sumber: 'Toko (Kasir)',
         petugas: 'Kasir',
         metode: metodeBayar,
@@ -191,19 +285,17 @@ function POS() {
         items: keranjang
       })
 
+      // 2. Potong Stok
       for (const item of keranjang) {
         const produkRef = doc(db, 'produk', item.id)
         await updateDoc(produkRef, { stok_toko: item.stok_toko - item.qty })
       }
 
-      // PERBAIKAN: Hitung Poin Berdasarkan Nominal Dinamis
+      // 3. Tambah Poin Pelanggan
       if (pelangganTerpilih) {
         const pelangganRef = doc(db, 'pelanggan', pelangganTerpilih.id)
-        // Hitung total belanja lama + struk baru ini
         const totalBelanjaLama = pelangganTerpilih.total_belanja || 0
         const totalBelanjaBaru = totalBelanjaLama + grandTotal
-
-        // Hitung dapat berapa poin (Misal: 150.000 / 50.000 = 3 poin)
         const poinHadiah = Math.floor(grandTotal / nominalPerPoin) 
         const poinAkhir = pelangganTerpilih.poin - nominalPoin + poinHadiah
         
@@ -213,8 +305,26 @@ function POS() {
         })
       }
 
-      Swal.fire({ icon: 'success', title: 'Transaksi Berhasil!', text: 'Stok dipotong & poin member ditambahkan.' })
+      // 4. SIAPKAN DATA UNTUK STRUK LALU CETAK!
+      const dataTrxStruk = {
+        tanggal: waktuTrx.toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        pelanggan: pelangganTerpilih ? pelangganTerpilih.nama : 'Umum',
+        items: [...keranjang],
+        subTotal,
+        diskon: nominalDiskon,
+        poinDipakai: nominalPoin,
+        grandTotal,
+        metode: metodeBayar,
+        uangDiterima: nominalDiterima || grandTotal,
+        kembalian: nominalDiterima ? nominalDiterima - grandTotal : 0
+      }
       
+      // PANGGIL FUNGSI CETAK!
+      cetakStruk(dataTrxStruk)
+
+      Swal.fire({ icon: 'success', title: 'Transaksi Berhasil!', text: 'Struk sedang dicetak...' })
+      
+      // 5. Bersihkan Layar Kasir
       setKeranjang([])
       setPelangganTerpilih(null)
       setDiskonManual('')
@@ -222,7 +332,10 @@ function POS() {
       setShowModalBayar(false)
       setUangDiterima('')
       setMobileView('produk') 
-    } catch (error) { Swal.fire({ icon: 'error', title: 'Gagal', text: error.message }) }
+
+    } catch (error) { 
+      Swal.fire({ icon: 'error', title: 'Gagal', text: error.message }) 
+    }
   }
 
   const produkTampil = produkList.filter(p => {
@@ -236,7 +349,6 @@ function POS() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      {/* HEADER UTAMA */}
       <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full transition-colors shadow-sm">
@@ -250,7 +362,6 @@ function POS() {
         </button>
       </div>
 
-      {/* TAB NAVIGASI (HANYA MUNCUL DI HP) */}
       <div className="md:hidden flex bg-white p-2 border-b border-slate-200 gap-2 flex-shrink-0 z-10">
         <button 
           onClick={() => setMobileView('produk')} 
@@ -271,7 +382,6 @@ function POS() {
         </button>
       </div>
 
-      {/* AREA KONTEN (FLEX-1 MENGISI SISA LAYAR) */}
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row p-2 gap-2">
         
         {/* ================= KOLOM KIRI: PRODUK ================= */}
@@ -279,7 +389,6 @@ function POS() {
           
           <div className="p-2 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row gap-2 flex-shrink-0">
             <div className="flex bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
-              {/* Tombol filter Produk Jadi dihapus! */}
               {['Semua', 'Bibit', 'Botol', 'Campuran'].map(kat => (
                 <button key={kat} onClick={() => setKategoriAktif(kat)} className={`px-3 py-2 text-xs font-bold flex-1 transition-colors ${kategoriAktif === kat ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
                   {kat}
@@ -441,14 +550,14 @@ function POS() {
                 </div>
               )}
               <button onClick={handleProsesBayar} disabled={isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)} className={`w-full py-4 rounded-xl font-bold text-lg shadow-md transition-all mt-2 ${(isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}>
-                CETAK STRUK & SIMPAN
+                🖨️ CETAK STRUK & SIMPAN
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* ================= MODAL HOLD & PELANGGAN DI BAWAH SINI ================= */}
+      {/* ================= MODAL HOLD & PELANGGAN ================= */}
       {showModalHold && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[80vh]">
@@ -464,7 +573,7 @@ function POS() {
                   <div key={bill.id} className="bg-slate-50 border border-slate-200 p-4 rounded-xl flex justify-between items-center">
                     <div>
                       <h4 className="font-bold text-slate-800">{bill.nama}</h4>
-                      <p className="text-xs text-slate-500">Pkl {bill.waktu} - {bill.items.length} Item</p>
+                      <p className="text-xs text-slate-500">Pkl {bill.waktu} • {bill.items.length} Item</p>
                     </div>
                     <button onClick={() => bukaHoldBill(bill)} className="bg-amber-100 text-amber-700 font-bold px-4 py-2 rounded-lg hover:bg-amber-200">Buka</button>
                   </div>
