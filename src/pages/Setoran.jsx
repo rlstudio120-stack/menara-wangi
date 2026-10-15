@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, query, orderBy } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, query, orderBy, doc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function Setoran() {
   const navigate = useNavigate()
+  
+  const userNama = localStorage.getItem('userNama') || 'Kasir'
   
   // State Hari Ini
   const [totalTunai, setTotalTunai] = useState(0)
@@ -14,20 +16,27 @@ function Setoran() {
   const [pengeluaranKasir, setPengeluaranKasir] = useState(0)
   const [trxCount, setTrxCount] = useState(0)
 
+  // BARU: Menyimpan ID dokumen yang belum direkap untuk diberi "Stempel" nanti
+  const [activeTrxIds, setActiveTrxIds] = useState([])
+  const [activePengeluaranIds, setActivePengeluaranIds] = useState([])
+
   // State Riwayat Shift
   const [riwayatShift, setRiwayatShift] = useState([])
 
   useEffect(() => {
     const hariIni = new Date().toISOString().split('T')[0]
 
+    // 1. Baca Transaksi (HANYA YANG BELUM DISTEMPEL 'is_rekapan_shift')
     const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
       let tunai = 0, qris = 0, transfer = 0, count = 0
-      const semuaTransaksi = snapshot.docs.map(doc => doc.data())
-      const transaksiKhususToko = semuaTransaksi.filter(t => t.sumber !== 'Kanvas (Lapangan)')
+      let unrecordedIds = []
 
-      transaksiKhususToko.forEach(data => {
-        if (data.tanggal && data.tanggal.startsWith(hariIni)) {
+      snapshot.docs.forEach(document => {
+        const data = document.data()
+        // Filter: Sumber Toko, Hari Ini, dan BELUM DIREKAP
+        if (data.sumber !== 'Kanvas (Lapangan)' && data.tanggal && data.tanggal.startsWith(hariIni) && !data.is_rekapan_shift) {
           count++
+          unrecordedIds.push(document.id)
           if (data.metode === 'Tunai') tunai += data.omset
           else if (data.metode === 'QRIS') qris += data.omset
           else if (data.metode === 'Transfer') transfer += data.omset
@@ -38,17 +47,23 @@ function Setoran() {
       setTotalQRIS(qris)
       setTotalTransfer(transfer)
       setTrxCount(count)
+      setActiveTrxIds(unrecordedIds)
     })
 
+    // 2. Baca Pengeluaran (HANYA YANG BELUM DISTEMPEL)
     const unsubKeluar = onSnapshot(collection(db, 'pengeluaran'), (snapshot) => {
       let keluarLaci = 0
-      snapshot.docs.forEach(doc => {
-        const data = doc.data()
-        if (data.tanggal && data.tanggal.startsWith(hariIni) && data.sumber === 'Toko Fisik') {
+      let unrecordedIds = []
+
+      snapshot.docs.forEach(document => {
+        const data = document.data()
+        if (data.tanggal && data.tanggal.startsWith(hariIni) && data.sumber === 'Toko Fisik' && !data.is_rekapan_shift) {
           keluarLaci += (data.nominal || 0)
+          unrecordedIds.push(document.id)
         }
       })
       setPengeluaranKasir(keluarLaci)
+      setActivePengeluaranIds(unrecordedIds)
     })
 
     const qShift = query(collection(db, 'laporan_shift'), orderBy('waktu_tutup', 'desc'))
@@ -69,12 +84,12 @@ function Setoran() {
 
   const handleTutupShift = () => {
     if (trxCount === 0) {
-      return Swal.fire({ icon: 'warning', title: 'Kosong', text: 'Belum ada transaksi hari ini.' })
+      return Swal.fire({ icon: 'warning', title: 'Sudah Bersih', text: 'Tidak ada transaksi baru yang perlu direkap saat ini.' })
     }
 
     Swal.fire({
       title: 'Tutup Shift Sekarang?',
-      html: `Uang fisik yang harus ada di laci kasir: <br/><b style="font-size:24px; color:#10b981;">Rp ${uangLaciSeharusnya.toLocaleString('id-ID')}</b><br/><br/>Tindakan ini akan menyimpan laporan ini secara permanen ke sistem.`,
+      html: `Uang fisik yang harus ada di laci kasir: <br/><b style="font-size:24px; color:#10b981;">Rp ${uangLaciSeharusnya.toLocaleString('id-ID')}</b><br/><br/>Setelah ditutup, angka akan di-reset menjadi Rp 0 untuk shift berikutnya.`,
       icon: 'info',
       showCancelButton: true,
       confirmButtonColor: '#4f46e5',
@@ -83,10 +98,13 @@ function Setoran() {
       cancelButtonText: 'Batal'
     }).then(async (result) => {
       if (result.isConfirmed) {
+        Swal.fire({ title: 'Menyimpan & Me-reset Data...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+        
         try {
+          // 1. Simpan Laporan ke Arsip
           await addDoc(collection(db, 'laporan_shift'), {
             waktu_tutup: new Date().toISOString(),
-            petugas: 'Raden Lukman',
+            petugas: userNama,
             total_struk: trxCount,
             total_tunai: totalTunai,
             total_qris: totalQRIS,
@@ -95,8 +113,24 @@ function Setoran() {
             setoran_tunai: uangLaciSeharusnya,
             omset_kotor: omsetKotorTotal
           })
+
+          // 2. Beri Stempel 'Sudah Direkap' pada semua transaksi & pengeluaran menggunakan Batch
+          const batch = writeBatch(db)
+
+          activeTrxIds.forEach(id => {
+            const ref = doc(db, 'transaksi', id)
+            batch.update(ref, { is_rekapan_shift: true })
+          })
+
+          activePengeluaranIds.forEach(id => {
+            const ref = doc(db, 'pengeluaran', id)
+            batch.update(ref, { is_rekapan_shift: true })
+          })
+
+          // Eksekusi Stempel secara serentak
+          await batch.commit()
           
-          Swal.fire({ icon: 'success', title: 'Shift Ditutup!', text: 'Laporan Setoran berhasil diarsipkan.', timer: 2000, showConfirmButton: false })
+          Swal.fire({ icon: 'success', title: 'Shift Berhasil Ditutup!', text: 'Layar kasir telah di-reset untuk shift selanjutnya.', timer: 2500, showConfirmButton: false })
         } catch (error) {
           Swal.fire({ icon: 'error', title: 'Gagal', text: error.message })
         }
@@ -116,7 +150,7 @@ function Setoran() {
           <h1 className="text-xl font-bold tracking-wide">Setoran & Tutup Shift</h1>
         </div>
         <div className="bg-emerald-900/50 text-emerald-200 px-4 py-1.5 rounded-full font-bold text-xs border border-emerald-800 shadow-sm">
-          Kasir Aktif
+          Kasir Aktif: {userNama.split(' ')[0]}
         </div>
       </div>
 
@@ -124,7 +158,7 @@ function Setoran() {
         
         {/* KOLOM KIRI: STATUS SHIFT BERJALAN */}
         <div className="space-y-4">
-          <h2 className="text-lg font-bold text-slate-800">Status Transaksi Hari Ini</h2>
+          <h2 className="text-lg font-bold text-slate-800">Status Transaksi Berjalan</h2>
           
           <div className="grid grid-cols-3 gap-3">
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
@@ -158,13 +192,18 @@ function Setoran() {
               </div>
             </div>
 
-            <button 
-              onClick={handleTutupShift}
-              disabled={trxCount === 0}
-              className="w-full mt-6 bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-700 hover:to-blue-800 text-white py-4 rounded-xl font-bold text-lg shadow-lg disabled:opacity-50 transition-all transform hover:-translate-y-1"
-            >
-              🔐 TUTUP SHIFT & REKAP SEKARANG
-            </button>
+            {trxCount > 0 ? (
+              <button 
+                onClick={handleTutupShift}
+                className="w-full mt-6 bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-700 hover:to-blue-800 text-white py-4 rounded-xl font-bold text-lg shadow-lg transition-all transform hover:-translate-y-1"
+              >
+                🔐 TUTUP SHIFT & REKAP SEKARANG
+              </button>
+            ) : (
+              <div className="w-full mt-6 bg-emerald-50 border border-emerald-200 text-emerald-700 py-4 rounded-xl font-bold text-sm text-center flex items-center justify-center gap-2">
+                <span className="text-lg">✅</span> Semua transaksi sudah direkap. Laci aman.
+              </div>
+            )}
           </div>
         </div>
 
@@ -182,7 +221,7 @@ function Setoran() {
                     <div className="flex justify-between items-start mb-3 border-b border-slate-200 pb-2">
                       <div>
                         <h4 className="font-bold text-slate-800 text-sm">{formatTanggal(shift.waktu_tutup)}</h4>
-                        <p className="text-xs text-slate-500">Kasir: {shift.petugas}</p>
+                        <p className="text-xs text-slate-500">Kasir: <span className="font-bold text-slate-700">{shift.petugas}</span></p>
                       </div>
                       <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-2 py-1 rounded-md">{shift.total_struk} Transaksi</span>
                     </div>
