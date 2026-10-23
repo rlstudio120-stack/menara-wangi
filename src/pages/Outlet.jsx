@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import * as XLSX from 'xlsx'
@@ -28,7 +28,6 @@ function Outlet() {
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
   
-  // State Form Default
   const [form, setForm] = useState({ nama_toko: '', pemilik: '', no_hp: '', kabupaten: '', kecamatan: '', alamat: '' })
 
   const [showDetailModal, setShowDetailModal] = useState(false)
@@ -48,6 +47,21 @@ function Outlet() {
 
     return () => { unsubOutlet(); unsubTrx() }
   }, [])
+
+  const parseTitipan = (titipanArray) => {
+    if (!titipanArray || titipanArray.length === 0) return { roll: 0, spray: 0, lain: 0, total: 0 }
+    let roll = 0, spray = 0, lain = 0
+    titipanArray.forEach(t => {
+      const nama = (t.nama || '').toLowerCase()
+      const qty = Number(t.qty) || 0
+      if (qty > 0) {
+        if (nama.includes('roll')) roll += qty
+        else if (nama.includes('spray')) spray += qty
+        else lain += qty
+      }
+    })
+    return { roll, spray, lain, total: roll + spray + lain }
+  }
 
   const bukaDetailOutlet = (outlet) => {
     setOutletDetail(outlet)
@@ -102,17 +116,30 @@ function Outlet() {
     })
   }
 
-  const downloadTemplate = () => {
-    const ws = XLSX.utils.json_to_sheet([{
-      NAMA_TOKO: "Toko Berkah", PEMILIK: "Budi", NO_HP: "08123456789",
-      KABUPATEN: "Pamekasan", KECAMATAN: "Tlanakan", ALAMAT_LENGKAP: "Jl. Raya Tlanakan No. 1"
-    }])
+  // ================= EXPORT DATA STOK KE EXCEL =================
+  const downloadDataStok = () => {
+    if (outletList.length === 0) return Swal.fire('Kosong', 'Belum ada data outlet untuk didownload.', 'info')
+
+    const dataExport = outletList.map(o => {
+      const titip = parseTitipan(o.titipan_aktif)
+      return {
+        ID_FIREBASE_JANGAN_DIUBAH: o.id,
+        NAMA_TOKO: o.nama_toko || o.nama,
+        KABUPATEN: o.kabupaten,
+        KECAMATAN: o.kecamatan,
+        SISA_ROLL_ON: titip.roll,
+        SISA_SPRAY: titip.spray
+      }
+    })
+
+    const ws = XLSX.utils.json_to_sheet(dataExport)
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, "Template")
-    XLSX.writeFile(wb, "Template_Upload_Outlet.xlsx")
+    XLSX.utils.book_append_sheet(wb, ws, "Stok Outlet")
+    XLSX.writeFile(wb, "Data_Update_Stok_Outlet.xlsx")
   }
 
-  const handleUploadExcel = (e) => {
+  // ================= IMPORT & UPDATE STOK MASSAL =================
+  const handleUploadUpdateStok = (e) => {
     const file = e.target.files[0]
     if (!file) return
 
@@ -125,22 +152,51 @@ function Outlet() {
         const data = XLSX.utils.sheet_to_json(wb.Sheets[wsname])
 
         if (data.length === 0) return Swal.fire('Kosong', 'File Excel tidak ada isinya.', 'error')
+        if (!data[0].ID_FIREBASE_JANGAN_DIUBAH) {
+          return Swal.fire('Format Salah', 'Gunakan file hasil Download dari tombol di sebelah kiri. Jangan ubah nama kolomnya!', 'error')
+        }
 
-        Swal.showLoading()
-        let sukses = 0
+        Swal.fire({ title: 'Memproses Update Stok Massal...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+        
+        let batch = writeBatch(db)
+        let count = 0
+        let totalSuccess = 0
+
         for (const row of data) {
-          if (row.NAMA_TOKO && row.KABUPATEN && row.KECAMATAN) {
-            await addDoc(collection(db, 'outlets'), {
-              nama_toko: String(row.NAMA_TOKO), nama: String(row.NAMA_TOKO), 
-              pemilik: String(row.PEMILIK || ''), no_hp: String(row.NO_HP || ''),
-              kabupaten: String(row.KABUPATEN), kecamatan: String(row.KECAMATAN), alamat: String(row.ALAMAT_LENGKAP || '')
-            })
-            sukses++
+          if (row.ID_FIREBASE_JANGAN_DIUBAH) {
+            const rollQty = Number(row.SISA_ROLL_ON) || 0
+            const sprayQty = Number(row.SISA_SPRAY) || 0
+            
+            // Format ulang array titipan sesuai sistem POS kita
+            const titipanBaru = []
+            if (rollQty > 0) titipanBaru.push({ nama: 'Roll On', qty: rollQty })
+            if (sprayQty > 0) titipanBaru.push({ nama: 'Spray', qty: sprayQty })
+
+            const ref = doc(db, 'outlets', String(row.ID_FIREBASE_JANGAN_DIUBAH))
+            batch.update(ref, { titipan_aktif: titipanBaru })
+            
+            count++
+            totalSuccess++
+
+            // Batas maksimal Batch Firebase adalah 500, kita pecah otomatis jika lebih
+            if (count === 400) {
+              await batch.commit()
+              batch = writeBatch(db)
+              count = 0
+            }
           }
         }
-        Swal.fire('Selesai', `Berhasil mengunggah ${sukses} data outlet.`, 'success')
+        
+        if (count > 0) {
+          await batch.commit()
+        }
+
+        // Reset nilai input agar bisa upload file yang sama lagi jika perlu
+        e.target.value = null
+
+        Swal.fire('Selesai!', `Berhasil memperbarui stok untuk ${totalSuccess} toko.`, 'success')
       } catch (err) {
-        Swal.fire('Gagal', 'Format file salah atau terjadi kesalahan.', 'error')
+        Swal.fire('Gagal', 'Format file salah atau terjadi kesalahan pada sistem.', 'error')
       }
     }
     reader.readAsBinaryString(file)
@@ -187,21 +243,6 @@ function Outlet() {
 
     return { ...outlet, statusToko, selisihHari, tglTerakhirStr }
   })
-
-  const parseTitipan = (titipanArray) => {
-    if (!titipanArray || titipanArray.length === 0) return { roll: 0, spray: 0, lain: 0, total: 0 }
-    let roll = 0, spray = 0, lain = 0
-    titipanArray.forEach(t => {
-      const nama = (t.nama || '').toLowerCase()
-      const qty = Number(t.qty) || 0
-      if (qty > 0) {
-        if (nama.includes('roll')) roll += qty
-        else if (nama.includes('spray')) spray += qty
-        else lain += qty
-      }
-    })
-    return { roll, spray, lain, total: roll + spray + lain }
-  }
 
   const listKecamatanSesuaiKab = filterKab === 'Semua' 
     ? [] 
@@ -251,12 +292,15 @@ function Outlet() {
         <div className="flex gap-2">
           {(userRole === 'Owner' || userRole === 'Super Admin') && (
             <>
-              <button onClick={downloadTemplate} className="hidden sm:block bg-blue-900/50 text-blue-200 hover:bg-blue-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-800">
-                📥 Template
+              {/* TOMBOL DOWNLOAD DATA SEKARANG */}
+              <button onClick={downloadDataStok} className="hidden sm:block bg-blue-900/50 text-blue-200 hover:bg-blue-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-800">
+                📥 Download Data Stok
               </button>
+              
+              {/* TOMBOL UPLOAD HASIL KETIKAN */}
               <label className="hidden sm:block bg-amber-900/50 text-amber-200 hover:bg-amber-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-amber-800 cursor-pointer">
-                📤 Upload Excel
-                <input type="file" accept=".xlsx, .xls" onChange={handleUploadExcel} className="hidden" />
+                📤 Upload Update Stok
+                <input type="file" accept=".xlsx, .xls" onChange={handleUploadUpdateStok} className="hidden" />
               </label>
             </>
           )}
