@@ -10,7 +10,7 @@ function Gudang() {
   const [produkGudang, setProdukGudang] = useState([])
   const [salesList, setSalesList] = useState([]) 
   
-  const userRole = localStorage.getItem('userRole') || 'Sales' // AMBIL DATA ROLE
+  const userRole = localStorage.getItem('userRole') || 'Sales'
   const [userAktif, setUserAktif] = useState('Owner')
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarian, setPencarian] = useState('')
@@ -43,7 +43,6 @@ function Gudang() {
     return () => { unsubAuth(); unsubProduk(); unsubSales() }
   }, [])
 
-  // PERBAIKAN: Gembok Keamanan Jika Kasir / Sales Memaksa Masuk
   if (userRole !== 'Owner' && userRole !== 'Super Admin') {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 font-sans p-4">
@@ -54,10 +53,7 @@ function Gudang() {
           <p className="text-xs font-bold text-slate-500 mb-8 leading-relaxed">
             Maaf, halaman <b>Stok Gudang Master</b> berisi Harga Modal dan wewenang Hapus Produk yang hanya boleh diakses oleh Owner / Super Admin.
           </p>
-          <button 
-            onClick={() => navigate('/dashboard')} 
-            className="bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 px-6 rounded-xl w-full shadow-md transition-all transform hover:-translate-y-0.5"
-          >
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 px-6 rounded-xl w-full shadow-md transition-all transform hover:-translate-y-0.5">
             Kembali ke Dashboard
           </button>
         </div>
@@ -81,7 +77,7 @@ function Gudang() {
   const [activeItem, setActiveItem] = useState(null)
   
   const [inputAngka, setInputAngka] = useState('')
-  const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', modal: '', jual: '', stok_gudang: '' })
+  const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '' })
   const [selectedProductId, setSelectedProductId] = useState('')
   const [namaSalesTerpilih, setNamaSalesTerpilih] = useState('')
 
@@ -96,7 +92,7 @@ function Gudang() {
   const bukaModalRestock = (jenis) => {
     setActiveItem(null)
     setModalType(jenis)
-    setFormBaru({ nama: '', kategori: 'Bibit', modal: '', jual: '', stok_gudang: '' })
+    setFormBaru({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '' })
     setSelectedProductId('')
     setInputAngka('')
     setShowModal(true)
@@ -109,17 +105,22 @@ function Gudang() {
       nama: item.nama, 
       kategori: item.kategori, 
       modal: formatRibuan(item.modal), 
+      up: formatRibuan(item.up || 0),
       jual: formatRibuan(item.jual)
     })
     setShowModal(true)
   }
 
   const handleProsesRestockBaru = async () => {
-    if(!formBaru.nama || !formBaru.modal || !formBaru.jual || !formBaru.stok_gudang) return Swal.fire('Error', 'Lengkapi semua data!', 'error')
+    if(!formBaru.nama || !formBaru.modal || !formBaru.jual || !formBaru.stok_gudang) return Swal.fire('Error', 'Nama, Modal, Jual, dan Stok wajib diisi!', 'error')
     try {
       await addDoc(collection(db, 'produk'), {
-        nama: formBaru.nama, kategori: formBaru.kategori, modal: parseRibuan(formBaru.modal),
-        jual: parseRibuan(formBaru.jual), stok_gudang: parseRibuan(formBaru.stok_gudang),
+        nama: formBaru.nama, 
+        kategori: formBaru.kategori, 
+        modal: parseRibuan(formBaru.modal),
+        up: parseRibuan(formBaru.up),
+        jual: parseRibuan(formBaru.jual), 
+        stok_gudang: parseRibuan(formBaru.stok_gudang),
         stok_toko: 0, stok_sales: 0, stok_sales_detail: {}
       })
       Swal.fire('Berhasil!', 'Barang BARU ditambahkan.', 'success')
@@ -169,12 +170,13 @@ function Gudang() {
   }
 
   const handleProsesEdit = async () => {
-    if(!formBaru.nama || !formBaru.modal || !formBaru.jual) return Swal.fire('Error', 'Data tidak boleh kosong!', 'error')
+    if(!formBaru.nama || !formBaru.modal || !formBaru.jual) return Swal.fire('Error', 'Nama, Modal, dan Jual tidak boleh kosong!', 'error')
     try {
       await updateDoc(doc(db, 'produk', activeItem.id), {
         nama: formBaru.nama, 
         kategori: formBaru.kategori, 
         modal: parseRibuan(formBaru.modal),
+        up: parseRibuan(formBaru.up),
         jual: parseRibuan(formBaru.jual)
       })
       Swal.fire('Berhasil', 'Profil Barang diperbarui!', 'success')
@@ -223,7 +225,8 @@ function Gudang() {
 
       <div className="bg-white border-b border-slate-200 p-3 z-10 flex flex-col lg:flex-row gap-3 shadow-sm flex-shrink-0">
         <div className="flex bg-slate-100 rounded-xl p-1 overflow-x-auto gap-1">
-          {['Semua', 'Bibit', 'Botol', 'Campuran', 'Produk Jadi'].map(kat => (
+          {/* Campuran Dihapus */}
+          {['Semua', 'Bibit', 'Botol', 'Produk Jadi'].map(kat => (
             <button key={kat} onClick={() => setKategoriAktif(kat)} className={`px-4 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${kategoriAktif === kat ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-200'}`}>{kat}</button>
           ))}
         </div>
@@ -256,9 +259,10 @@ function Gudang() {
                           <h3 className="font-bold text-slate-800 text-lg leading-tight line-clamp-2">{item.nama}</h3>
                           <span className={`text-[9px] px-2 py-1 rounded-md font-bold uppercase shrink-0 ${item.kategori === 'Produk Jadi' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>{item.kategori}</span>
                         </div>
-                        <div className="flex gap-4 mb-4 mt-3 border-b border-slate-100 pb-3">
-                          <div><p className="text-[10px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
-                          <div><p className="text-[10px] font-bold text-slate-400 mb-0.5 uppercase">Jual</p><p className="text-sm font-extrabold text-emerald-600">Rp {item.jual?.toLocaleString('id-ID')}</p></div>
+                        <div className="flex gap-2 mb-4 mt-3 border-b border-slate-100 pb-3">
+                          <div className="flex-1"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
+                          <div className="flex-1 border-l border-slate-100 pl-2"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Up</p><p className="text-xs font-extrabold text-amber-500">Rp {item.up?.toLocaleString('id-ID') || 0}</p></div>
+                          <div className="flex-1 border-l border-slate-100 pl-2"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Jual</p><p className="text-xs font-extrabold text-emerald-600">Rp {item.jual?.toLocaleString('id-ID')}</p></div>
                         </div>
                       </div>
                       <div className="mt-auto">
@@ -296,6 +300,7 @@ function Gudang() {
                         </div>
                         <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate">
                           <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
+                          <span>U: <b className="text-amber-500">{item.up?.toLocaleString('id-ID') || 0}</b></span>
                           <span>J: <b className="text-emerald-600">{item.jual?.toLocaleString('id-ID')}</b></span>
                         </div>
                       </div>
@@ -320,7 +325,7 @@ function Gudang() {
                         {item.kategori === 'Produk Jadi' && (
                           <button onClick={() => bukaModalTransfer(item, 'transfer_sales')} className="p-1.5 md:px-3 md:py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Tas/Box Lapangan">
                             <svg className="w-3.5 h-3.5 md:w-4 md:h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path></svg>
-                            <span className="hidden sm:inline text-xs">Isi Tas/Box</span>
+                            <span className="hidden sm:inline text-xs">Tas</span>
                           </button>
                         )}
                       </div>
@@ -413,20 +418,23 @@ function Gudang() {
                     <label className="block text-xs font-bold text-slate-600 mb-1">Kategori Produk</label>
                     <select value={formBaru.kategori} onChange={e => setFormBaru({...formBaru, kategori: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 outline-none">
                       <option value="Bibit">Bibit Parfum</option>
-                      <option value="Campuran">Campuran</option>
                       <option value="Botol">Botol</option>
                       <option value="Produk Jadi">Produk Jadi</option>
                     </select>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Modal</label>
-                      <input type="text" inputMode="numeric" value={formBaru.modal} onChange={e => setFormBaru({...formBaru, modal: formatRibuan(e.target.value)})} placeholder="Contoh: 15.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-red-500 outline-none focus:border-red-400" />
+                      <label className="block text-xs font-bold text-slate-600 mb-1">H. Modal</label>
+                      <input type="text" inputMode="numeric" value={formBaru.modal} onChange={e => setFormBaru({...formBaru, modal: formatRibuan(e.target.value)})} placeholder="1.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-red-500 outline-none focus:border-red-400" />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Jual</label>
-                      <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({...formBaru, jual: formatRibuan(e.target.value)})} placeholder="Contoh: 30.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-emerald-600 outline-none focus:border-emerald-400" />
+                      <label className="block text-xs font-bold text-slate-600 mb-1">H. Up / Opr</label>
+                      <input type="text" inputMode="numeric" value={formBaru.up} onChange={e => setFormBaru({...formBaru, up: formatRibuan(e.target.value)})} placeholder="200" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-amber-500 outline-none focus:border-amber-400" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">H. Jual</label>
+                      <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({...formBaru, jual: formatRibuan(e.target.value)})} placeholder="1.500" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-emerald-600 outline-none focus:border-emerald-400" />
                     </div>
                   </div>
 
