@@ -235,7 +235,9 @@ function Setoran() {
             <div className="flex justify-between items-end border-t border-slate-100 pt-4">
               <div>
                 <p className="text-xs font-bold text-indigo-500 uppercase tracking-wider mb-1">Uang Fisik Wajib Disetor</p>
-                <h2 className="text-4xl font-black text-emerald-600 leading-none">Rp {uangLaciSeharusnya.toLocaleString('id-ID')}</h2>
+                <h2 className="text-4xl font-black text-emerald-600 leading-none">
+                  {uangLaciSeharusnya < 0 ? `-Rp ${Math.abs(uangLaciSeharusnya).toLocaleString('id-ID')}` : `Rp ${uangLaciSeharusnya.toLocaleString('id-ID')}`}
+                </h2>
               </div>
               <div className="text-right">
                 <p className="text-[10px] font-bold text-slate-400">Total Transaksi</p>
