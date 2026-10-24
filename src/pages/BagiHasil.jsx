@@ -8,40 +8,49 @@ function BagiHasil() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Sales'
 
+  // ================= GENERATOR DAFTAR PERIODE (12 BULAN TERAKHIR) =================
+  const generateDaftarPeriode = () => {
+    const periods = []
+    const today = new Date()
+    let currentMonth = today.getMonth()
+    let currentYear = today.getFullYear()
+    
+    // Jika tanggal sekarang masih sebelum 15, maka siklus bulan ini ikut ke bulan lalu
+    if (today.getDate() < 15) {
+      currentMonth -= 1
+    }
+
+    for (let i = 0; i < 12; i++) {
+      const startDate = new Date(currentYear, currentMonth - i, 15, 0, 0, 0)
+      const endDate = new Date(currentYear, currentMonth - i + 1, 14, 23, 59, 59)
+      
+      const label = `${startDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} - ${endDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}`
+      
+      periods.push({
+        id: `periode-${i}`,
+        label,
+        start: startDate,
+        end: endDate
+      })
+    }
+    return periods
+  }
+
+  const [daftarPeriode] = useState(generateDaftarPeriode())
+  const [periodeAktif, setPeriodeAktif] = useState(daftarPeriode[0]) // Default: Periode Saat Ini
+
   const [investorList, setInvestorList] = useState([])
-  const [labaBersihTotal, setLabaBersihTotal] = useState(0)
-  const [labaUpTotal, setLabaUpTotal] = useState(0)
+  const [transaksiList, setTransaksiList] = useState([])
   
   const [showModal, setShowModal] = useState(false)
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
   const [form, setForm] = useState({ nama: '', bank: '', norek: '', an: '', persentase: '' })
 
-  // ================= LOGIKA PERIODE 15 s/d 14 =================
-  const getPeriodeAktif = () => {
-    const now = new Date()
-    let start, end
-    
-    // Jika hari ini tanggal 15 atau lebih, berarti periode baru saja dimulai (15 Bulan Ini s/d 14 Bulan Depan)
-    if (now.getDate() >= 15) {
-      start = new Date(now.getFullYear(), now.getMonth(), 15, 0, 0, 0)
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 14, 23, 59, 59)
-    } 
-    // Jika hari ini tanggal 1 s/d 14, berarti masih masuk periode bulan sebelumnya (15 Bulan Lalu s/d 14 Bulan Ini)
-    else {
-      start = new Date(now.getFullYear(), now.getMonth() - 1, 15, 0, 0, 0)
-      end = new Date(now.getFullYear(), now.getMonth(), 14, 23, 59, 59)
-    }
-    return { start, end }
-  }
-
-  const periode = getPeriodeAktif()
-  const labelPeriode = `${periode.start.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} - ${periode.end.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}`
-
   const hariIni = new Date()
   const tanggalHariIni = hariIni.getDate()
-  // Peringatan menyala khusus tanggal 14 dan 15
-  const isWaktuBagiHasil = tanggalHariIni === 14 || tanggalHariIni === 15
+  // Peringatan hanya menyala jika melihat "Periode Saat Ini" dan berada di tanggal 14/15
+  const isWaktuBagiHasil = (tanggalHariIni === 14 || tanggalHariIni === 15) && periodeAktif.id === 'periode-0'
 
   useEffect(() => {
     const unsubInvestor = onSnapshot(collection(db, 'investor'), (snapshot) => {
@@ -49,26 +58,28 @@ function BagiHasil() {
     })
 
     const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
-      let totalBersih = 0
-      let totalUp = 0
-      
-      snapshot.docs.forEach(doc => {
-        const data = doc.data()
-        const trxDate = new Date(data.tanggal)
-        
-        // HANYA menghitung transaksi yang masuk di dalam rentang tanggal 15 s/d 14
-        if (trxDate >= periode.start && trxDate <= periode.end) {
-          if (data.laba_bersih) totalBersih += data.laba_bersih
-          if (data.dana_operasional) totalUp += data.dana_operasional
-        }
-      })
-      
-      setLabaBersihTotal(totalBersih)
-      setLabaUpTotal(totalUp)
+      setTransaksiList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
 
     return () => { unsubInvestor(); unsubTrx() }
-  }, [periode.start, periode.end])
+  }, [])
+
+  // ================= KALKULASI BERDASARKAN PERIODE TERPILIH =================
+  const labaBersihTotal = transaksiList.reduce((sum, trx) => {
+    const trxDate = new Date(trx.tanggal)
+    if (trxDate >= periodeAktif.start && trxDate <= periodeAktif.end) {
+      return sum + (trx.laba_bersih || 0)
+    }
+    return sum
+  }, 0)
+
+  const labaUpTotal = transaksiList.reduce((sum, trx) => {
+    const trxDate = new Date(trx.tanggal)
+    if (trxDate >= periodeAktif.start && trxDate <= periodeAktif.end) {
+      return sum + (trx.dana_operasional || 0)
+    }
+    return sum
+  }, 0)
 
   if (userRole !== 'Owner' && userRole !== 'Super Admin') {
     return (
@@ -83,7 +94,6 @@ function BagiHasil() {
     )
   }
 
-  // KALKULASI BAGI HASIL
   const porsiOwner = labaBersihTotal * 0.60
   const porsiInvestorTerkumpul = labaBersihTotal * 0.40
 
@@ -113,7 +123,7 @@ function BagiHasil() {
       ? sisaPersen 
       : sisaPersen + Number(investorList.find(i => i.id === activeId)?.persentase || 0)
 
-    // PERBAIKAN: Mengatasi bug floating-point Javascript dengan mengalikan 100 dan membulatkannya
+    // Perbaikan Bug Floating-Point Javascript
     const persenInputBulat = Math.round(inputPersen * 100)
     const persenTersediaBulat = Math.round(persenTersedia * 100)
 
@@ -145,6 +155,12 @@ function BagiHasil() {
     })
   }
 
+  // FUNGSI COPY NO REKENING
+  const handleCopy = (teks) => {
+    navigator.clipboard.writeText(teks)
+    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'No Rekening Disalin!', showConfirmButton: false, timer: 1500 })
+  }
+
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans overflow-hidden relative">
       
@@ -173,9 +189,18 @@ function BagiHasil() {
             </div>
           )}
 
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 text-center">
-            <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Periode Perhitungan Aktif</p>
-            <h2 className="text-xl font-black text-indigo-700 mt-1">{labelPeriode}</h2>
+          {/* DROPDOWN PEMILIHAN PERIODE */}
+          <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center justify-center text-center">
+            <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Pilih Periode Perhitungan</p>
+            <select 
+              value={periodeAktif.id}
+              onChange={(e) => setPeriodeAktif(daftarPeriode.find(p => p.id === e.target.value))}
+              className="bg-indigo-50 border border-indigo-200 text-indigo-700 font-black text-lg md:text-xl py-2 px-4 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer text-center w-full max-w-md appearance-none shadow-sm"
+            >
+              {daftarPeriode.map(p => (
+                <option key={p.id} value={p.id}>{p.label} {p.id === 'periode-0' ? '(Saat Ini)' : ''}</option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -229,38 +254,49 @@ function BagiHasil() {
                 <div className="p-10 text-center text-slate-400 font-bold">Belum ada data investor.</div>
               ) : (
                 [...investorList]
-                  .sort((a, b) => Number(b.persentase) - Number(a.persentase))
+                  .sort((a, b) => Number(b.persentase) - Number(a.persentase)) // Diurutkan dari terbesar
                   .map((inv, index) => {
-                  const nominalDapat = porsiInvestorTerkumpul * (Number(inv.persentase) / 100)
-                  return (
-                    <div key={inv.id} className="p-4 flex flex-col md:flex-row justify-between md:items-center gap-4 hover:bg-slate-50 transition-colors">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-black shrink-0">{index + 1}</div>
-                        <div>
-                          <h4 className="font-bold text-slate-800 text-lg">{inv.nama}</h4>
-                          <p className="text-xs font-medium text-slate-500 mt-1">
-                            <span className="font-bold text-slate-700">{inv.bank}</span> • {inv.norek} <br/>
-                            a/n {inv.an || inv.nama}
-                          </p>
+                    const nominalDapat = porsiInvestorTerkumpul * (Number(inv.persentase) / 100)
+                    return (
+                      <div key={inv.id} className="p-4 flex flex-col md:flex-row justify-between md:items-center gap-4 hover:bg-slate-50 transition-colors">
+                        <div className="flex items-start gap-4">
+                          <div className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-black shrink-0 mt-1">{index + 1}</div>
+                          <div>
+                            <h4 className="font-bold text-slate-800 text-lg">{inv.nama}</h4>
+                            
+                            {/* TOMBOL COPY NO REKENING */}
+                            <div className="flex items-center gap-2 mt-1">
+                              <p className="text-xs font-medium text-slate-500">
+                                <span className="font-bold text-slate-700">{inv.bank}</span> • <span className="font-mono text-slate-800">{inv.norek}</span>
+                              </p>
+                              <button 
+                                onClick={() => handleCopy(inv.norek)}
+                                className="bg-slate-200 hover:bg-slate-300 text-slate-600 px-2 py-0.5 rounded text-[10px] font-bold transition-colors shadow-sm"
+                                title="Copy No Rekening"
+                              >
+                                📋 Copy
+                              </button>
+                            </div>
+                            <p className="text-xs font-medium text-slate-500 mt-0.5">a/n {inv.an || inv.nama}</p>
+                          </div>
+                        </div>
+                        
+                        <div className="flex items-center justify-between md:justify-end gap-4 md:gap-6 bg-slate-100 md:bg-transparent p-3 md:p-0 rounded-xl">
+                          <div className="text-left md:text-right">
+                            <p className="text-[9px] font-bold text-slate-400 uppercase">Porsi Bagi Hasil</p>
+                            <p className="font-black text-lg text-indigo-600">{Number(inv.persentase).toFixed(2)}%</p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-[9px] font-bold text-slate-400 uppercase">Nominal Diterima</p>
+                            <p className="font-black text-xl text-emerald-600 whitespace-nowrap">Rp {formatRibuan(nominalDapat)}</p>
+                          </div>
+                          <div className="flex flex-col gap-1 border-l border-slate-200 pl-4 ml-2 shrink-0">
+                            <button onClick={() => bukaModalEdit(inv)} className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded hover:bg-indigo-100">Edit</button>
+                            <button onClick={() => handleHapus(inv.id)} className="text-[10px] font-bold text-red-600 bg-red-50 px-3 py-1 rounded hover:bg-red-100">Hapus</button>
+                          </div>
                         </div>
                       </div>
-                      
-                      <div className="flex items-center justify-between md:justify-end gap-4 md:gap-6 bg-slate-100 md:bg-transparent p-3 md:p-0 rounded-xl">
-                        <div className="text-left md:text-right">
-                          <p className="text-[9px] font-bold text-slate-400 uppercase">Porsi Bagi Hasil</p>
-                          <p className="font-black text-lg text-indigo-600">{Number(inv.persentase).toFixed(2)}%</p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-[9px] font-bold text-slate-400 uppercase">Nominal Diterima</p>
-                          <p className="font-black text-xl text-emerald-600 whitespace-nowrap">Rp {formatRibuan(nominalDapat)}</p>
-                        </div>
-                        <div className="flex flex-col gap-1 border-l border-slate-200 pl-4 ml-2 shrink-0">
-                          <button onClick={() => bukaModalEdit(inv)} className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded hover:bg-indigo-100">Edit</button>
-                          <button onClick={() => handleHapus(inv.id)} className="text-[10px] font-bold text-red-600 bg-red-50 px-3 py-1 rounded hover:bg-red-100">Hapus</button>
-                        </div>
-                      </div>
-                    </div>
-                  )
+                    )
                 })
               )}
             </div>
