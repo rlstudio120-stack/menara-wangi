@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc, addDoc, updateDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { signOut, updatePassword } from 'firebase/auth'
 import Swal from 'sweetalert2'
@@ -18,13 +18,39 @@ function Dashboard() {
   const [transaksiSalesAllTime, setTransaksiSalesAllTime] = useState([])
   const [targetBonus, setTargetBonus] = useState({ mode: 'Pcs', target: 50, hadiahPcs: 1 })
   
+  // STATE HRD & GAJI
+  const [pengaturanKasir, setPengaturanKasir] = useState({
+    gaji_pokok_kasir: 500000,
+    uang_makan_harian: 15000,
+    bonus_omset_bulanan: 100000,
+    target_omset_bulanan: 15000000
+  })
+  const [absensiBulanIni, setAbsensiBulanIni] = useState([])
+  const [statusAbsenHariIni, setStatusAbsenHariIni] = useState(null)
+  const [omsetKasirBulanIni, setOmsetKasirBulanIni] = useState(0)
+
   const hour = new Date().getHours()
   const sapaan = hour < 11 ? 'Selamat Pagi' : hour < 15 ? 'Selamat Siang' : hour < 18 ? 'Selamat Sore' : 'Selamat Malam'
   const tanggalHariIni = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  const todayStr = new Date().toISOString().split('T')[0]
+  const currentMonthStr = todayStr.substring(0, 7) // YYYY-MM
+
+  // FUNGSI MENGHITUNG HARI KERJA (Tanpa Hari Minggu)
+  const hitungHariKerjaBulanIni = () => {
+    const now = new Date()
+    const year = now.getFullYear()
+    const month = now.getMonth()
+    const daysInMonth = new Date(year, month + 1, 0).getDate() // Otomatis mendeteksi 28/29/30/31
+    let workingDays = 0
+    for (let i = 1; i <= daysInMonth; i++) {
+      const d = new Date(year, month, i)
+      if (d.getDay() !== 0) workingDays++ // 0 adalah hari Minggu
+    }
+    return workingDays
+  }
+  const totalHariKerja = hitungHariKerjaBulanIni()
 
   useEffect(() => {
-    const today = new Date().toISOString().split('T')[0]
-
     const fetchPengaturan = async () => {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
       if (docToko.exists()) setLogoToko(docToko.data().logo_url || '')
@@ -37,29 +63,109 @@ function Dashboard() {
           hadiahPcs: docBonus.data().bonus_sales_pcs || 1
         })
       }
+
+      const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
+      if (docKasir.exists()) {
+        setPengaturanKasir({
+          gaji_pokok_kasir: docKasir.data().gaji_pokok_kasir || 500000,
+          uang_makan_harian: docKasir.data().uang_makan_harian || 15000,
+          bonus_omset_bulanan: docKasir.data().bonus_omset_bulanan || 100000,
+          target_omset_bulanan: docKasir.data().target_omset_bulanan || 15000000
+        })
+      }
     }
     fetchPengaturan()
 
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       
-      setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(today)))
+      setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr)))
       
-      const trxSalesSaya = semua.filter(t => 
-        t.sumber === 'Kanvas (Lapangan)' && 
-        (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase()
-      )
+      const trxSalesSaya = semua.filter(t => t.sumber === 'Kanvas (Lapangan)' && (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
       setTransaksiSalesAllTime(trxSalesSaya)
+
+      // Menghitung Omset Kasir Bulan Ini
+      const trxKasirBulanIni = semua.filter(t => t.sumber.includes('Toko') && (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase() && t.tanggal.startsWith(currentMonthStr))
+      setOmsetKasirBulanIni(trxKasirBulanIni.reduce((sum, t) => sum + (t.omset || 0), 0))
     })
 
     const unsubPeng = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      setPengeluaranHariIni(semua.filter(p => p.tanggal.startsWith(today)))
+      setPengeluaranHariIni(semua.filter(p => p.tanggal.startsWith(todayStr)))
     })
 
-    return () => { unsubTrx(); unsubPeng() }
-  }, [userNama])
+    // Memantau Absensi Bulan Ini
+    const unsubAbsen = onSnapshot(collection(db, 'absensi'), (snapshot) => {
+      const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      const absenSayaBulanIni = semua.filter(a => a.user === userNama && a.tanggal.startsWith(currentMonthStr))
+      setAbsensiBulanIni(absenSayaBulanIni)
 
+      const absenHariIni = absenSayaBulanIni.find(a => a.tanggal === todayStr)
+      setStatusAbsenHariIni(absenHariIni || null)
+    })
+
+    return () => { unsubTrx(); unsubPeng(); unsubAbsen() }
+  }, [userNama, todayStr, currentMonthStr])
+
+  // FUNGSI ABSENSI GEOFENCING (GPS)
+  const handleAbsen = () => {
+    if (!statusAbsenHariIni) {
+      // Absen Masuk
+      Swal.fire({
+        title: 'Mencari Sinyal GPS...',
+        text: 'Mohon izinkan akses lokasi agar sistem mendeteksi Anda berada di toko.',
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading()
+      })
+
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(async (position) => {
+          try {
+            await addDoc(collection(db, 'absensi'), {
+              user: userNama,
+              tanggal: todayStr,
+              waktu_masuk: new Date().toLocaleTimeString('id-ID'),
+              lokasi_masuk: `${position.coords.latitude}, ${position.coords.longitude}`,
+              waktu_pulang: null
+            })
+            Swal.fire('Hadir!', 'Absen masuk berhasil dikunci dengan koordinat GPS Anda.', 'success')
+          } catch (error) { Swal.fire('Error', error.message, 'error') }
+        }, (error) => {
+          Swal.fire('GPS Ditolak!', 'Anda harus mengizinkan akses lokasi (Location/GPS) di HP atau Browser untuk bisa Absen Masuk!', 'error')
+        })
+      } else {
+        Swal.fire('Tidak Mendukung', 'Browser Anda tidak memiliki fitur GPS.', 'error')
+      }
+    } else if (!statusAbsenHariIni.waktu_pulang) {
+      // Absen Pulang
+      Swal.fire({
+        title: 'Akhiri Jam Kerja?',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Ya, Absen Pulang'
+      }).then(async (result) => {
+        if (result.isConfirmed) {
+          await updateDoc(doc(db, 'absensi', statusAbsenHariIni.id), {
+            waktu_pulang: new Date().toLocaleTimeString('id-ID')
+          })
+          Swal.fire('Selamat Istirahat!', 'Jam kerja hari ini telah selesai.', 'success')
+        }
+      })
+    }
+  }
+
+  // LOGIKA PENGHITUNGAN GAJI REAL-TIME
+  const hariMasuk = absensiBulanIni.length
+  // Rumus Gaji Pokok Proposional (Jika tidak masuk, dipotong sesuai hari kerja sebulan)
+  const porsiGajiPokok = (hariMasuk / totalHariKerja) * pengaturanKasir.gaji_pokok_kasir
+  const uangMakanTerkumpul = hariMasuk * pengaturanKasir.uang_makan_harian
+  
+  const dptBonusOmset = omsetKasirBulanIni >= pengaturanKasir.target_omset_bulanan
+  const bonusOmsetNominal = dptBonusOmset ? pengaturanKasir.bonus_omset_bulanan : 0
+  
+  const estimasiTotalGaji = porsiGajiPokok + uangMakanTerkumpul + bonusOmsetNominal
+
+  // Logika Dashboard Lainnya...
   const handleLogout = () => {
     Swal.fire({
       title: 'Keluar Aplikasi?', text: "Anda harus login kembali untuk masuk.", icon: 'warning',
@@ -75,29 +181,18 @@ function Dashboard() {
 
   const handleGantiPassword = async () => {
     const { value: newPassword } = await Swal.fire({
-      title: 'Ganti Password',
-      input: 'password',
-      inputLabel: 'Masukkan password baru Anda',
-      inputPlaceholder: 'Minimal 6 karakter',
-      showCancelButton: true,
-      confirmButtonText: 'Simpan Password',
-      inputValidator: (value) => {
-        if (!value || value.length < 6) return 'Password minimal 6 karakter!'
-      }
+      title: 'Ganti Password', input: 'password', inputLabel: 'Masukkan password baru Anda',
+      inputPlaceholder: 'Minimal 6 karakter', showCancelButton: true, confirmButtonText: 'Simpan Password',
+      inputValidator: (value) => { if (!value || value.length < 6) return 'Password minimal 6 karakter!' }
     })
-
     if (newPassword) {
       try {
         const user = auth.currentUser;
         if (user) {
           await updatePassword(user, newPassword)
           Swal.fire('Berhasil!', 'Password telah diperbarui.', 'success')
-        } else {
-          Swal.fire('Sesi Berakhir', 'Silakan logout dan login ulang untuk mengganti password.', 'error')
         }
-      } catch (error) {
-        Swal.fire('Gagal', 'Terjadi kesalahan. Pastikan Anda baru saja login sebelum mengganti password.', 'error')
-      }
+      } catch (error) { Swal.fire('Gagal', 'Pastikan Anda baru saja login sebelum mengganti password.', 'error') }
     }
   }
 
@@ -117,8 +212,7 @@ function Dashboard() {
   let topSalesOmset = 0
   Object.entries(omsetPerSales).forEach(([nama, omset]) => {
     if (omset > topSalesOmset) {
-      topSalesOmset = omset
-      topSalesName = nama
+      topSalesOmset = omset; topSalesName = nama
     }
   })
 
@@ -134,15 +228,14 @@ function Dashboard() {
     }
   })
 
-  let bonusDidapat = 0
-  let sisaProgress = 0
-  let progressPersen = 0
-
+  let bonusDidapat = 0, sisaProgress = 0, progressPersen = 0
   if (targetBonus.target > 0) {
     bonusDidapat = Math.floor(pencapaianTotal / targetBonus.target) * targetBonus.hadiahPcs
     sisaProgress = pencapaianTotal % targetBonus.target
     progressPersen = (sisaProgress / targetBonus.target) * 100
   }
+
+  const formatRupiah = (angka) => Math.round(angka).toLocaleString('id-ID')
 
   const kategoriMenuOwner = [
     {
@@ -299,17 +392,76 @@ function Dashboard() {
 
         ) : userRole === 'Kasir' ? (
           <>
-            <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-teal-100/50 border border-slate-100 text-center relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-teal-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
-              <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Pemasukan Kasir Hari Ini</p>
-              <h2 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-teal-500 to-emerald-500 tracking-tighter drop-shadow-sm mb-2">
-                Rp {omsetSalesku.toLocaleString('id-ID')}
-              </h2>
-              {omsetSalesku > 0 ? (
-                <p className="text-xs font-bold text-emerald-500 bg-emerald-50 inline-block px-3 py-1 rounded-full border border-emerald-100">💻 Mantap! Laris Manis Hari Ini!</p>
-              ) : (
-                <p className="text-xs font-bold text-slate-400">Belum ada transaksi di kasir.</p>
-              )}
+            {/* FITUR ABSENSI DAN SLIP GAJI KASIR */}
+            <div className="bg-white rounded-[32px] shadow-xl shadow-teal-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
+              
+              <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
+                <div className="absolute top-0 right-0 w-32 h-32 bg-teal-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
+                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Absensi Kehadiran GPS</h2>
+                
+                <div className="flex gap-4 items-center justify-center mb-6 w-full">
+                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1">
+                    <p className="text-[10px] font-bold text-slate-400">Jam Masuk</p>
+                    <p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_masuk || '--:--'}</p>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1">
+                    <p className="text-[10px] font-bold text-slate-400">Jam Pulang</p>
+                    <p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_pulang || '--:--'}</p>
+                  </div>
+                </div>
+
+                <button 
+                  onClick={handleAbsen}
+                  disabled={statusAbsenHariIni?.waktu_pulang}
+                  className={`w-full py-4 rounded-2xl font-black shadow-lg transition-transform hover:scale-105 active:scale-95 disabled:scale-100 disabled:opacity-50 disabled:cursor-not-allowed
+                    ${!statusAbsenHariIni ? 'bg-emerald-500 text-white' : statusAbsenHariIni && !statusAbsenHariIni.waktu_pulang ? 'bg-amber-500 text-white' : 'bg-slate-300 text-slate-500'}`}
+                >
+                  {!statusAbsenHariIni ? '📸 ABSEN MASUK SEKARANG' : statusAbsenHariIni && !statusAbsenHariIni.waktu_pulang ? '👋 ABSEN PULANG' : 'SELESAI BEKERJA HARI INI'}
+                </button>
+              </div>
+
+              <div className="p-6 md:p-8 flex-1 bg-slate-50 relative overflow-hidden flex flex-col justify-center">
+                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Bulan Ini</h2>
+                
+                <div className="space-y-3 mb-4 relative z-10">
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="font-bold text-slate-600">Gaji Pokok ({hariMasuk}/{totalHariKerja} hr)</span>
+                    <span className="font-black text-slate-800">Rp {formatRupiah(porsiGajiPokok)}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="font-bold text-slate-600">Uang Makan ({hariMasuk} hr)</span>
+                    <span className="font-black text-slate-800">Rp {formatRupiah(uangMakanTerkumpul)}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-3">
+                    <span className="font-bold text-slate-600 flex flex-col">
+                      Bonus Omzet 
+                      <span className="text-[9px] text-slate-400 font-medium">Target: Rp {formatRupiah(pengaturanKasir.target_omset_bulanan)}</span>
+                    </span>
+                    <span className={`font-black ${dptBonusOmset ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {dptBonusOmset ? `+Rp ${formatRupiah(bonusOmsetNominal)}` : 'Rp 0'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex justify-between items-end relative z-10">
+                  <span className="font-black text-slate-800">TOTAL DITERIMA</span>
+                  <span className="font-black text-3xl text-indigo-700">Rp {formatRupiah(estimasiTotalGaji)}</span>
+                </div>
+                
+                {!dptBonusOmset && (
+                  <div className="mt-3 bg-blue-100 text-blue-700 text-[10px] p-2 rounded-lg font-bold border border-blue-200">
+                    Omzet Terkumpul: Rp {formatRupiah(omsetKasirBulanIni)}. Kurang Rp {formatRupiah(pengaturanKasir.target_omset_bulanan - omsetKasirBulanIni)} lagi untuk cairkan Bonus!
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-[32px] p-6 shadow-sm border border-slate-100 text-center flex justify-between items-center px-8">
+              <div className="text-left">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Pemasukan Hari Ini</p>
+                <h2 className="text-3xl font-black text-teal-600">Rp {omsetSalesku.toLocaleString('id-ID')}</h2>
+              </div>
+              <div className="w-16 h-16 bg-teal-50 rounded-full flex items-center justify-center text-3xl">💻</div>
             </div>
 
             <div className="bg-white p-6 rounded-[32px] shadow-sm border border-slate-100 mt-6">

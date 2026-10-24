@@ -246,7 +246,7 @@ function POS() {
           ${pengaturanToko.no_wa ? `<p class="center">WA: ${pengaturanToko.no_wa}</p>` : ''}
           <div class="divider"></div>
           <p>Tgl : ${dataTrx.tanggal}</p>
-          <p>Kasir: Kasir Utama</p>
+          <p>Kasir: ${userNama}</p>
           <p>Plg  : ${dataTrx.pelanggan}</p>
           <div class="divider"></div>
           
@@ -291,7 +291,7 @@ function POS() {
       // 1. Simpan Transaksi
       await addDoc(collection(db, 'transaksi'), {
         tanggal: waktuTrx.toISOString(),
-        sumber: 'Toko (Kasir)', petugas: 'Kasir', metode: metodeBayar,
+        sumber: 'Toko (Kasir)', petugas: userNama, metode: metodeBayar,
         omset: grandTotal, modal: totalModal, laba_kotor: labaKotor,
         dana_operasional: totalUp, laba_bersih: labaBersihFinal, laba: labaBersihFinal,
         diskon: nominalDiskon, diskon_persen: persenAktif,
