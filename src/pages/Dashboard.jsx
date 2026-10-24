@@ -178,6 +178,7 @@ function Dashboard() {
     {
       judul: 'Akun Owner', icon: '👑',
       menu: [
+        { title: 'Bagi Hasil', desc: 'Sistem Investor', icon: '💸', path: '/bagihasil', color: 'from-amber-400 to-amber-600' },
         { title: 'Akun Pegawai', desc: 'Manajemen Tim', icon: '👨‍💼', path: '/akun', color: 'from-slate-500 to-slate-700' },
         { title: 'Pengaturan', desc: 'Sistem & Toko', icon: '⚙️', path: '/pengaturan', color: 'from-slate-600 to-slate-800' },
         { title: 'Log CCTV', desc: 'Riwayat Aktivitas', icon: '📹', path: '/log', color: 'from-gray-500 to-gray-800' },
@@ -185,7 +186,6 @@ function Dashboard() {
     }
   ]
 
-  // PERBAIKAN: Tombol "Stok Gudang" dihapus secara permanen dari Dashboard Kasir
   const menuKasir = [
     { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' },
     { title: 'Pelanggan', desc: 'Daftar Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' },
