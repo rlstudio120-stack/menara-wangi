@@ -79,7 +79,6 @@ function Gudang() {
   const [inputAngka, setInputAngka] = useState('')
   const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '' })
   
-  // STATE KHUSUS PENCARIAN RESTOCK LAMA
   const [selectedProductId, setSelectedProductId] = useState('')
   const [pencarianRestock, setPencarianRestock] = useState('')
   const [showDropdownRestock, setShowDropdownRestock] = useState(false)
@@ -121,11 +120,13 @@ function Gudang() {
   const handleProsesRestockBaru = async () => {
     if(!formBaru.nama || !formBaru.modal || !formBaru.jual || !formBaru.stok_gudang) return Swal.fire('Error', 'Nama, Modal, Jual, dan Stok wajib diisi!', 'error')
     try {
+      const finalUp = formBaru.kategori === 'Produk Jadi' ? 0 : parseRibuan(formBaru.up)
+      
       await addDoc(collection(db, 'produk'), {
         nama: formBaru.nama, 
         kategori: formBaru.kategori, 
         modal: parseRibuan(formBaru.modal),
-        up: parseRibuan(formBaru.up),
+        up: finalUp,
         jual: parseRibuan(formBaru.jual), 
         stok_gudang: parseRibuan(formBaru.stok_gudang),
         stok_toko: 0, stok_sales: 0, stok_sales_detail: {}
@@ -179,11 +180,13 @@ function Gudang() {
   const handleProsesEdit = async () => {
     if(!formBaru.nama || !formBaru.modal || !formBaru.jual) return Swal.fire('Error', 'Nama, Modal, dan Jual tidak boleh kosong!', 'error')
     try {
+      const finalUp = formBaru.kategori === 'Produk Jadi' ? 0 : parseRibuan(formBaru.up)
+      
       await updateDoc(doc(db, 'produk', activeItem.id), {
         nama: formBaru.nama, 
         kategori: formBaru.kategori, 
         modal: parseRibuan(formBaru.modal),
-        up: parseRibuan(formBaru.up),
+        up: finalUp,
         jual: parseRibuan(formBaru.jual)
       })
       Swal.fire('Berhasil', 'Profil Barang diperbarui!', 'success')
@@ -389,7 +392,6 @@ function Gudang() {
                 </>
               )}
 
-              {/* FITUR BARU: SEARCHABLE COMBOBOX UNTUK RESTOCK LAMA */}
               {modalType === 'restock_lama' && (
                 <div className="space-y-4">
                   <div className="flex flex-col">
@@ -458,19 +460,21 @@ function Gudang() {
                     <select value={formBaru.kategori} onChange={e => setFormBaru({...formBaru, kategori: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 outline-none">
                       <option value="Bibit">Bibit Parfum</option>
                       <option value="Botol">Botol</option>
-                      <option value="Produk Jadi">Produk Jadi</option>
+                      <option value="Produk Jadi">Produk Jadi (Lapangan)</option>
                     </select>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className={`grid ${formBaru.kategori === 'Produk Jadi' ? 'grid-cols-2' : 'grid-cols-3'} gap-3`}>
                     <div>
                       <label className="block text-xs font-bold text-slate-600 mb-1">H. Modal</label>
                       <input type="text" inputMode="numeric" value={formBaru.modal} onChange={e => setFormBaru({...formBaru, modal: formatRibuan(e.target.value)})} placeholder="1.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-red-500 outline-none focus:border-red-400" />
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">H. Up / Opr</label>
-                      <input type="text" inputMode="numeric" value={formBaru.up} onChange={e => setFormBaru({...formBaru, up: formatRibuan(e.target.value)})} placeholder="200" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-amber-500 outline-none focus:border-amber-400" />
-                    </div>
+                    {formBaru.kategori !== 'Produk Jadi' && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">H. Up / Opr</label>
+                        <input type="text" inputMode="numeric" value={formBaru.up} onChange={e => setFormBaru({...formBaru, up: formatRibuan(e.target.value)})} placeholder="200" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-amber-500 outline-none focus:border-amber-400" />
+                      </div>
+                    )}
                     <div>
                       <label className="block text-xs font-bold text-slate-600 mb-1">H. Jual</label>
                       <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({...formBaru, jual: formatRibuan(e.target.value)})} placeholder="1.500" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-emerald-600 outline-none focus:border-emerald-400" />

@@ -8,9 +8,9 @@ function Laporan() {
   const userRole = localStorage.getItem('userRole') || 'Sales'
   
   const [transaksiList, setTransaksiList] = useState([])
-  const [logShift, setLogShift] = useState([]) // Data Tutup Shift Kasir
+  const [logShift, setLogShift] = useState([])
   const [filterWaktu, setFilterWaktu] = useState('Bulan Ini')
-  const [tabAktif, setTabAktif] = useState('Toko') // Toko | Lapangan | Keduanya
+  const [tabAktif, setTabAktif] = useState('Toko') 
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -20,7 +20,6 @@ function Laporan() {
       setLoading(false)
     })
 
-    // Mengambil data arsip Setoran / Tutup Shift Kasir
     const qShift = query(collection(db, 'setoran'), orderBy('waktu', 'desc'))
     const unsubShift = onSnapshot(qShift, (snapshot) => {
       setLogShift(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
@@ -59,17 +58,24 @@ function Laporan() {
   const dataToko = semuaDataTampil.filter(t => t.sumber && t.sumber.includes('Toko'))
   const dataLapangan = semuaDataTampil.filter(t => t.sumber === 'Kanvas (Lapangan)')
 
-  // Tentukan data mana yang akan dihitung & ditampilkan berdasarkan Tab Aktif
   const dataMetrik = tabAktif === 'Toko' ? dataToko : tabAktif === 'Lapangan' ? dataLapangan : semuaDataTampil
 
   // ================= KALKULASI METRIK GLOBAL =================
   const totalOmset = dataMetrik.reduce((sum, item) => sum + (Number(item.omset) || 0), 0)
   const totalModal = dataMetrik.reduce((sum, item) => sum + (Number(item.modal) || 0), 0)
+  const totalLabaKotor = totalOmset - totalModal 
+  
   const totalLabaUp = dataMetrik.reduce((sum, item) => sum + (Number(item.dana_operasional) || 0), 0)
   const totalLabaBersih = dataMetrik.reduce((sum, item) => sum + (Number(item.laba_bersih) || 0), 0)
+  
+  const hakOwner60Toko = totalLabaBersih * 0.6
+  const hakInvestor40Toko = totalLabaBersih * 0.4
+
+  const labaBersihTokoGlobal = dataToko.reduce((sum, t) => sum + (Number(t.laba_bersih) || 0), 0)
+  const labaBersihLapanganGlobal = dataLapangan.reduce((sum, t) => sum + (Number(t.laba_bersih) || 0), 0)
+  const hakOwnerGlobal = (labaBersihTokoGlobal * 0.6) + labaBersihLapanganGlobal
 
   // ================= KALKULASI KHUSUS LAPANGAN (SPRAY vs ROLL ON) =================
-  // Membaca isi array `items` pada setiap transaksi lapangan
   let omsetSpray = 0; let labaSpray = 0; let pcsSpray = 0;
   let omsetRollOn = 0; let labaRollOn = 0; let pcsRollOn = 0;
 
@@ -80,13 +86,10 @@ function Laporan() {
           const qty = Number(item.qty) || 0
           const hargaJual = Number(item.jual) || 0
           const hargaModal = Number(item.modal) || 0
-          const hargaUp = Number(item.up) || 0
           
           const itemOmset = hargaJual * qty
-          // Laba per item (sebelum dipisah ke modal dan UP)
-          const itemLaba = (hargaJual - hargaModal - hargaUp) * qty
+          const itemLaba = (hargaJual - hargaModal) * qty 
 
-          // Cek nama item untuk mendeteksi varian (case insensitive)
           const namaItem = (item.nama || '').toLowerCase()
           if (namaItem.includes('spray')) {
             omsetSpray += itemOmset; labaSpray += itemLaba; pcsSpray += qty;
@@ -139,29 +142,92 @@ function Laporan() {
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
         <div className="max-w-7xl mx-auto space-y-6">
           
-          {/* KARTU REKAPAN METRIK 4 PILAR */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
-            <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
-              <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Total Omset</p>
-              <h2 className="text-xl md:text-2xl font-black text-slate-800 break-words">Rp {formatRibuan(totalOmset)}</h2>
-              <p className="text-[9px] font-bold text-slate-400 mt-2 bg-slate-50 inline-block px-2 py-1 rounded">Penjualan Kotor</p>
+          {/* KARTU REKAPAN METRIK DINAMIS BERDASARKAN TAB */}
+          {tabAktif === 'Toko' && (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
+              <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Total Omset</p>
+                <h2 className="text-xl md:text-2xl font-black text-slate-800 break-words">Rp {formatRibuan(totalOmset)}</h2>
+                <p className="text-[9px] font-bold text-slate-400 mt-2 bg-slate-50 inline-block px-2 py-1 rounded">Penjualan Kotor</p>
+              </div>
+              <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Pokok</p>
+                <h2 className="text-xl md:text-2xl font-black text-red-500 break-words">Rp {formatRibuan(totalModal)}</h2>
+                <p className="text-[9px] font-bold text-red-400 mt-2 bg-red-50 inline-block px-2 py-1 rounded">Uang Kulakan</p>
+              </div>
+              <div className="bg-blue-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-blue-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-blue-600 uppercase tracking-widest mb-1">Laba Kotor</p>
+                <h2 className="text-xl md:text-2xl font-black text-blue-600 break-words">Rp {formatRibuan(totalLabaKotor)}</h2>
+                <p className="text-[9px] font-bold text-blue-700 mt-2 bg-blue-100 inline-block px-2 py-1 rounded">Omset - Modal</p>
+              </div>
+              <div className="bg-amber-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-amber-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-amber-600 uppercase tracking-widest mb-1">Laba Up (Kas)</p>
+                <h2 className="text-xl md:text-2xl font-black text-amber-600 break-words">Rp {formatRibuan(totalLabaUp)}</h2>
+                <p className="text-[9px] font-bold text-amber-700 mt-2 bg-amber-100 inline-block px-2 py-1 rounded">Dana Operasional</p>
+              </div>
+              <div className="bg-indigo-50/80 p-4 md:p-5 rounded-2xl shadow-sm border-2 border-indigo-300 transform scale-105 transition-transform relative">
+                <div className="absolute top-0 right-0 w-12 h-12 bg-indigo-200 opacity-20 rounded-bl-full"></div>
+                <p className="text-[9px] md:text-[10px] font-bold text-indigo-700 uppercase tracking-widest mb-1">Hak Owner (60%)</p>
+                <h2 className="text-xl md:text-2xl font-black text-indigo-700 break-words">Rp {formatRibuan(hakOwner60Toko)}</h2>
+                <p className="text-[9px] font-bold text-indigo-800 mt-2 bg-indigo-200/50 inline-block px-2 py-1 rounded">Laba Bersih Pribadi</p>
+              </div>
+              <div className="bg-emerald-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-emerald-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Porsi Inv. (40%)</p>
+                <h2 className="text-xl md:text-2xl font-black text-emerald-600 break-words">Rp {formatRibuan(hakInvestor40Toko)}</h2>
+                <p className="text-[9px] font-bold text-emerald-700 mt-2 bg-emerald-100 inline-block px-2 py-1 rounded">Hak Investor</p>
+              </div>
             </div>
-            <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
-              <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Pokok</p>
-              <h2 className="text-xl md:text-2xl font-black text-red-500 break-words">Rp {formatRibuan(totalModal)}</h2>
-              <p className="text-[9px] font-bold text-red-400 mt-2 bg-red-50 inline-block px-2 py-1 rounded">Uang Kulakan</p>
+          )}
+
+          {tabAktif === 'Lapangan' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
+              <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Total Omset Lapangan</p>
+                <h2 className="text-xl md:text-3xl font-black text-slate-800 break-words">Rp {formatRibuan(totalOmset)}</h2>
+              </div>
+              <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Lapangan</p>
+                <h2 className="text-xl md:text-3xl font-black text-red-500 break-words">Rp {formatRibuan(totalModal)}</h2>
+              </div>
+              <div className="bg-emerald-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-emerald-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Hak Owner (100%)</p>
+                <h2 className="text-xl md:text-3xl font-black text-emerald-600 break-words">Rp {formatRibuan(totalLabaKotor)}</h2>
+                <p className="text-[9px] font-bold text-emerald-700 mt-2 bg-emerald-100 inline-block px-2 py-1 rounded">Murni Omset - Modal</p>
+              </div>
             </div>
-            <div className="bg-amber-50/30 p-4 md:p-5 rounded-2xl shadow-sm border border-amber-200">
-              <p className="text-[9px] md:text-[10px] font-bold text-amber-600 uppercase tracking-widest mb-1">Laba Opr / Up</p>
-              <h2 className="text-xl md:text-2xl font-black text-amber-600 break-words">Rp {formatRibuan(totalLabaUp)}</h2>
-              <p className="text-[9px] font-bold text-amber-700 mt-2 bg-amber-100 inline-block px-2 py-1 rounded">Kas Owner Saja</p>
+          )}
+
+          {tabAktif === 'Keduanya' && (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
+              <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Omset Gabungan</p>
+                <h2 className="text-xl md:text-2xl font-black text-slate-800 break-words">Rp {formatRibuan(totalOmset)}</h2>
+              </div>
+              <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Global</p>
+                <h2 className="text-xl md:text-2xl font-black text-red-500 break-words">Rp {formatRibuan(totalModal)}</h2>
+              </div>
+              <div className="bg-blue-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-blue-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-blue-600 uppercase tracking-widest mb-1">Laba Kotor Global</p>
+                <h2 className="text-xl md:text-2xl font-black text-blue-600 break-words">Rp {formatRibuan(totalLabaKotor)}</h2>
+              </div>
+              <div className="bg-amber-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-amber-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-amber-600 uppercase tracking-widest mb-1">Laba UP (Kas)</p>
+                <h2 className="text-xl md:text-2xl font-black text-amber-600 break-words">Rp {formatRibuan(totalLabaUp)}</h2>
+                <p className="text-[9px] font-bold text-amber-700 mt-2 bg-amber-100 inline-block px-2 py-1 rounded">Dari Toko Saja</p>
+              </div>
+              <div className="bg-emerald-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-emerald-200">
+                <p className="text-[9px] md:text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Porsi Inv. (40%)</p>
+                <h2 className="text-xl md:text-2xl font-black text-emerald-600 break-words">Rp {formatRibuan(labaBersihTokoGlobal * 0.4)}</h2>
+                <p className="text-[9px] font-bold text-emerald-700 mt-2 bg-emerald-100 inline-block px-2 py-1 rounded">40% Toko Saja</p>
+              </div>
+              <div className="bg-indigo-50/80 p-4 md:p-5 rounded-2xl shadow-sm border-2 border-indigo-300">
+                <p className="text-[9px] md:text-[10px] font-bold text-indigo-700 uppercase tracking-widest mb-1">Total Hak Owner</p>
+                <h2 className="text-xl md:text-2xl font-black text-indigo-700 break-words">Rp {formatRibuan(hakOwnerGlobal)}</h2>
+                <p className="text-[9px] font-bold text-indigo-800 mt-2 bg-indigo-200/50 inline-block px-2 py-1 rounded">60% Toko + 100% Lap.</p>
+              </div>
             </div>
-            <div className="bg-emerald-50/30 p-4 md:p-5 rounded-2xl shadow-sm border border-emerald-200">
-              <p className="text-[9px] md:text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Laba Bagi Hasil</p>
-              <h2 className="text-xl md:text-2xl font-black text-emerald-600 break-words">Rp {formatRibuan(totalLabaBersih)}</h2>
-              <p className="text-[9px] font-bold text-emerald-700 mt-2 bg-emerald-100 inline-block px-2 py-1 rounded">Dasar Investor 60:40</p>
-            </div>
-          </div>
+          )}
 
           {/* ================= AREA KHUSUS LAPANGAN (Pemisahan Kategori) ================= */}
           {tabAktif === 'Lapangan' && (
@@ -180,7 +246,7 @@ function Laporan() {
                     <p className="font-black text-blue-900 text-lg">Rp {formatRibuan(omsetSpray)}</p>
                   </div>
                   <div className="bg-indigo-50 p-3 rounded-xl border border-indigo-200">
-                    <p className="text-[10px] font-bold text-indigo-500 uppercase mb-1">Laba Bersih</p>
+                    <p className="text-[10px] font-bold text-indigo-500 uppercase mb-1">Hak Owner</p>
                     <p className="font-black text-indigo-700 text-lg">Rp {formatRibuan(labaSpray)}</p>
                   </div>
                 </div>
@@ -200,7 +266,7 @@ function Laporan() {
                     <p className="font-black text-purple-900 text-lg">Rp {formatRibuan(omsetRollOn)}</p>
                   </div>
                   <div className="bg-fuchsia-50 p-3 rounded-xl border border-fuchsia-200">
-                    <p className="text-[10px] font-bold text-fuchsia-500 uppercase mb-1">Laba Bersih</p>
+                    <p className="text-[10px] font-bold text-fuchsia-500 uppercase mb-1">Hak Owner</p>
                     <p className="font-black text-fuchsia-700 text-lg">Rp {formatRibuan(labaRollOn)}</p>
                   </div>
                 </div>
@@ -225,15 +291,16 @@ function Laporan() {
                         <th className="p-3 bg-white">Kasir</th>
                         <th className="p-3 bg-white text-right">Omset</th>
                         <th className="p-3 bg-white text-right text-red-500">Modal</th>
+                        <th className="p-3 bg-white text-right text-blue-600">L. Kotor</th>
                         <th className="p-3 bg-white text-right text-amber-600">L. Up</th>
-                        <th className="p-3 bg-white text-right text-emerald-600">L. Bersih</th>
+                        <th className="p-3 bg-white text-right text-emerald-600">Dasar Bagi Hasil</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {loading ? (
-                        <tr><td colSpan="6" className="p-8 text-center text-slate-400 font-bold">Memuat...</td></tr>
+                        <tr><td colSpan="7" className="p-8 text-center text-slate-400 font-bold">Memuat...</td></tr>
                       ) : dataMetrik.length === 0 ? (
-                        <tr><td colSpan="6" className="p-8 text-center text-slate-400 font-bold">Tidak ada transaksi.</td></tr>
+                        <tr><td colSpan="7" className="p-8 text-center text-slate-400 font-bold">Tidak ada transaksi.</td></tr>
                       ) : (
                         dataMetrik.map(trx => (
                           <tr key={trx.id} className="hover:bg-slate-50 transition-colors text-xs">
@@ -242,10 +309,11 @@ function Laporan() {
                               <p className="text-[9px] text-slate-400">{new Date(trx.tanggal).toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}</p>
                             </td>
                             <td className="p-3 font-medium text-slate-600">{trx.petugas || 'Kasir'}</td>
-                            <td className="p-3 text-right font-black text-slate-800">Rp{formatRibuan(trx.omset)}</td>
-                            <td className="p-3 text-right font-medium text-red-500">Rp{formatRibuan(trx.modal)}</td>
-                            <td className="p-3 text-right font-bold text-amber-600">Rp{formatRibuan(trx.dana_operasional)}</td>
-                            <td className="p-3 text-right font-black text-emerald-600">Rp{formatRibuan(trx.laba_bersih)}</td>
+                            <td className="p-3 text-right font-black text-slate-800">Rp {formatRibuan(trx.omset)}</td>
+                            <td className="p-3 text-right font-medium text-red-500">Rp {formatRibuan(trx.modal)}</td>
+                            <td className="p-3 text-right font-bold text-blue-600">Rp {formatRibuan(trx.omset - trx.modal)}</td>
+                            <td className="p-3 text-right font-bold text-amber-600">Rp {formatRibuan(trx.dana_operasional)}</td>
+                            <td className="p-3 text-right font-black text-emerald-600">Rp {formatRibuan(trx.laba_bersih)}</td>
                           </tr>
                         ))
                       )}
@@ -310,15 +378,16 @@ function Laporan() {
                       <th className="p-4 bg-white">Pelanggan / Toko</th>
                       <th className="p-4 bg-white text-right">Omset</th>
                       <th className="p-4 bg-white text-right text-red-500">Modal</th>
-                      <th className="p-4 bg-white text-right text-amber-600">L. Up</th>
-                      <th className="p-4 bg-white text-right text-emerald-600">L. Bersih</th>
+                      <th className="p-4 bg-white text-right text-blue-600">L. Kotor</th>
+                      {tabAktif === 'Keduanya' && <th className="p-4 bg-white text-right text-amber-600">L. Up (Toko)</th>}
+                      <th className="p-4 bg-white text-right text-emerald-600">L. Bersih / Hak Owner</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {loading ? (
-                      <tr><td colSpan="6" className="p-8 text-center text-slate-400 font-bold">Memuat...</td></tr>
+                      <tr><td colSpan={tabAktif === 'Keduanya' ? "7" : "6"} className="p-8 text-center text-slate-400 font-bold">Memuat...</td></tr>
                     ) : dataMetrik.length === 0 ? (
-                      <tr><td colSpan="6" className="p-8 text-center text-slate-400 font-bold">Tidak ada transaksi.</td></tr>
+                      <tr><td colSpan={tabAktif === 'Keduanya' ? "7" : "6"} className="p-8 text-center text-slate-400 font-bold">Tidak ada transaksi.</td></tr>
                     ) : (
                       dataMetrik.map(trx => (
                         <tr key={trx.id} className="hover:bg-slate-50 transition-colors">
@@ -329,7 +398,8 @@ function Laporan() {
                           <td className="p-4 font-medium text-slate-600">{trx.pelanggan || 'Umum'}</td>
                           <td className="p-4 text-right font-black text-slate-800">Rp {formatRibuan(trx.omset)}</td>
                           <td className="p-4 text-right font-medium text-red-500">Rp {formatRibuan(trx.modal)}</td>
-                          <td className="p-4 text-right font-bold text-amber-600">Rp {formatRibuan(trx.dana_operasional)}</td>
+                          <td className="p-4 text-right font-bold text-blue-600">Rp {formatRibuan(trx.omset - trx.modal)}</td>
+                          {tabAktif === 'Keduanya' && <td className="p-4 text-right font-bold text-amber-600">Rp {formatRibuan(trx.dana_operasional)}</td>}
                           <td className="p-4 text-right font-black text-emerald-600">Rp {formatRibuan(trx.laba_bersih)}</td>
                         </tr>
                       ))
