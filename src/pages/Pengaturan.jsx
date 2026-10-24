@@ -13,13 +13,7 @@ function Pengaturan() {
     logo_url: '',
     ukuran_kertas: '58mm',
     target_bonus_outlet: 100,
-    
-    // PENGATURAN TARGET SALES
-    mode_target_sales: 'Pcs', 
-    target_sales: 50,
-    bonus_sales_pcs: 1,
 
-    // BARU: PENGATURAN KASIR
     limit_stok_kritis: 10,
     kelipatan_poin_ml: 10, 
     gaji_pokok_kasir: 500000,
@@ -27,7 +21,14 @@ function Pengaturan() {
     bonus_omset_bulanan: 100000,
     target_omset_bulanan: 15000000,
 
-    izin_pengeluaran: false
+    izin_pengeluaran: false,
+
+    gaji_pokok_sales: 2500000,
+    uang_makan_sales: 15000,
+    syarat_um_sales_harian: 1500000,
+    target_sales_t1: 50000000, bonus_sales_t1: 1500000,
+    target_sales_t2: 40000000, bonus_sales_t2: 1000000,
+    target_sales_t3: 35000000, bonus_sales_t3: 700000,
   })
 
   useEffect(() => {
@@ -37,6 +38,7 @@ function Pengaturan() {
       const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
       const docFitur = await getDoc(doc(db, 'pengaturan', 'fitur_sales'))
       const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
+      const docSalesHrd = await getDoc(doc(db, 'pengaturan', 'sales_hrd'))
 
       let dataBaru = { ...form }
       if (docToko.exists()) {
@@ -45,12 +47,8 @@ function Pengaturan() {
       }
       if (docBonus.exists()) {
         dataBaru.target_bonus_outlet = docBonus.data().target || 100
-        dataBaru.mode_target_sales = docBonus.data().mode_target_sales || 'Pcs'
-        dataBaru.target_sales = docBonus.data().target_sales || 50
-        dataBaru.bonus_sales_pcs = docBonus.data().bonus_sales_pcs || 1
       }
       if (docPoin.exists()) {
-        // Karena sistem berubah, poin tidak lagi pakai nominal uang
         dataBaru.kelipatan_poin_ml = docPoin.data().kelipatan_poin_ml || 10
       }
       if (docFitur.exists()) {
@@ -62,6 +60,15 @@ function Pengaturan() {
         dataBaru.uang_makan_harian = docKasir.data().uang_makan_harian || 15000
         dataBaru.bonus_omset_bulanan = docKasir.data().bonus_omset_bulanan || 100000
         dataBaru.target_omset_bulanan = docKasir.data().target_omset_bulanan || 15000000
+      }
+      if (docSalesHrd.exists()) {
+        const d = docSalesHrd.data()
+        dataBaru.gaji_pokok_sales = d.gaji_pokok_sales || 2500000
+        dataBaru.uang_makan_sales = d.uang_makan_sales || 15000
+        dataBaru.syarat_um_sales_harian = d.syarat_um_sales_harian || 1500000
+        dataBaru.target_sales_t1 = d.target_sales_t1 || 50000000; dataBaru.bonus_sales_t1 = d.bonus_sales_t1 || 1500000
+        dataBaru.target_sales_t2 = d.target_sales_t2 || 40000000; dataBaru.bonus_sales_t2 = d.bonus_sales_t2 || 1000000
+        dataBaru.target_sales_t3 = d.target_sales_t3 || 35000000; dataBaru.bonus_sales_t3 = d.bonus_sales_t3 || 700000
       }
       setForm(dataBaru)
     }
@@ -86,10 +93,7 @@ function Pengaturan() {
         nama_toko: form.nama_toko, no_wa: form.no_wa, logo_url: form.logo_url, ukuran_kertas: form.ukuran_kertas
       })
       await setDoc(doc(db, 'pengaturan', 'bonus'), { 
-        target: Number(form.target_bonus_outlet), 
-        mode_target_sales: form.mode_target_sales,
-        target_sales: Number(form.target_sales),
-        bonus_sales_pcs: Number(form.bonus_sales_pcs)
+        target: Number(form.target_bonus_outlet)
       })
       await setDoc(doc(db, 'pengaturan', 'poin'), { kelipatan_poin_ml: Number(form.kelipatan_poin_ml) })
       await setDoc(doc(db, 'pengaturan', 'fitur_sales'), { izin_pengeluaran: form.izin_pengeluaran }) 
@@ -100,10 +104,20 @@ function Pengaturan() {
         bonus_omset_bulanan: Number(form.bonus_omset_bulanan),
         target_omset_bulanan: Number(form.target_omset_bulanan)
       })
+      await setDoc(doc(db, 'pengaturan', 'sales_hrd'), {
+        gaji_pokok_sales: Number(form.gaji_pokok_sales),
+        uang_makan_sales: Number(form.uang_makan_sales),
+        syarat_um_sales_harian: Number(form.syarat_um_sales_harian),
+        target_sales_t1: Number(form.target_sales_t1), bonus_sales_t1: Number(form.bonus_sales_t1),
+        target_sales_t2: Number(form.target_sales_t2), bonus_sales_t2: Number(form.bonus_sales_t2),
+        target_sales_t3: Number(form.target_sales_t3), bonus_sales_t3: Number(form.bonus_sales_t3)
+      })
 
       Swal.fire('Tersimpan!', 'Semua pengaturan global telah diperbarui.', 'success')
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
   }
+
+  const fnNum = (val, key) => setForm({ ...form, [key]: Number(val.replace(/\D/g, '')) })
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -116,12 +130,11 @@ function Pengaturan() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
-        <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
           
-          {/* KOLOM KIRI */}
+          {/* KOLOM KIRI (Branding, Printer, Kasir) */}
           <div className="space-y-6">
             
-            {/* BRANDING */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
               <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🏢 Branding & Identitas</h2>
               <div className="space-y-4">
@@ -151,10 +164,8 @@ function Pengaturan() {
               </div>
             </div>
 
-            {/* PRINTER & POS */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
               <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">💻 Pengaturan POS & Printer</h2>
-              
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 mb-4">
                 <label className="block text-sm font-bold text-slate-600 mb-2">Ukuran Kertas Printer Thermal</label>
                 <div className="grid grid-cols-2 gap-3">
@@ -170,7 +181,6 @@ function Pengaturan() {
                   </label>
                 </div>
               </div>
-
               <div className="bg-red-50 p-4 rounded-xl border border-red-200">
                 <label className="block text-sm font-bold text-red-800 mb-1">Limit Peringatan Stok Kritis</label>
                 <p className="text-[10px] text-red-600 mb-2">Kasir akan melihat tanda merah jika sisa produk di bawah angka ini.</p>
@@ -181,151 +191,111 @@ function Pengaturan() {
               </div>
             </div>
 
-          </div>
-
-          {/* KOLOM KANAN */}
-          <div className="space-y-6">
-            
-            {/* PENGATURAN KASIR & MEMBER (BARU) */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
               <div className="absolute top-0 right-0 bg-emerald-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kasir Toko</div>
-              <h2 className="text-lg font-black text-emerald-600 mb-4 flex items-center gap-2">👥 Gaji Kasir & Member Poin</h2>
-              
+              <h2 className="text-lg font-black text-emerald-600 mb-4 flex items-center gap-2">👥 HRD Kasir & Poin</h2>
               <div className="space-y-4">
-                
-                {/* Aturan Poin Member */}
                 <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
                   <h3 className="text-xs font-black text-emerald-900 uppercase mb-2">Aturan Poin Member</h3>
-                  <p className="text-[10px] text-emerald-700 mb-3 font-medium">Berapa kelipatan Mililiter (ml) Bibit yang dibeli pelanggan agar mendapat 1 Poin?</p>
                   <div className="flex items-center gap-3">
                     <input type="number" value={form.kelipatan_poin_ml} onChange={e => setForm({...form, kelipatan_poin_ml: e.target.value})} className="w-24 bg-white border border-emerald-300 p-2.5 rounded-lg font-black text-emerald-800 text-center focus:outline-none focus:ring-2 focus:ring-emerald-400" />
                     <span className="text-xs font-bold text-emerald-800">Mili (ml) = 1 Poin</span>
                   </div>
                 </div>
-
-                {/* Gaji Kasir */}
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">Aturan Gaji Bulanan Kasir</h3>
-                  
+                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">Gaji Bulanan Kasir</h3>
                   <div className="grid grid-cols-2 gap-3 mb-3">
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp)</label>
-                      <input 
-                        type="text" inputMode="numeric" 
-                        value={form.gaji_pokok_kasir.toLocaleString('id-ID')} 
-                        onChange={e => {
-                          const val = e.target.value.replace(/\D/g, '')
-                          setForm({...form, gaji_pokok_kasir: Number(val)})
-                        }} 
-                        className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" 
-                      />
+                      <input type="text" inputMode="numeric" value={form.gaji_pokok_kasir.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'gaji_pokok_kasir')} className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" />
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">Uang Makan / Hari (Rp)</label>
-                      <input 
-                        type="text" inputMode="numeric" 
-                        value={form.uang_makan_harian.toLocaleString('id-ID')} 
-                        onChange={e => {
-                          const val = e.target.value.replace(/\D/g, '')
-                          setForm({...form, uang_makan_harian: Number(val)})
-                        }} 
-                        className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" 
-                      />
+                      <input type="text" inputMode="numeric" value={form.uang_makan_harian.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'uang_makan_harian')} className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" />
                     </div>
                   </div>
-
                   <div className="grid grid-cols-2 gap-3 border-t border-slate-200 pt-3">
                     <div>
-                      <label className="block text-[10px] font-bold text-indigo-600 mb-1">Syarat Target Omset (Rp)</label>
-                      <input 
-                        type="text" inputMode="numeric" 
-                        value={form.target_omset_bulanan.toLocaleString('id-ID')} 
-                        onChange={e => {
-                          const val = e.target.value.replace(/\D/g, '')
-                          setForm({...form, target_omset_bulanan: Number(val)})
-                        }} 
-                        className="w-full bg-indigo-50 border border-indigo-200 p-2.5 rounded-lg font-black text-indigo-700" 
-                      />
+                      <label className="block text-[10px] font-bold text-indigo-600 mb-1">Syarat Omset (Rp)</label>
+                      <input type="text" inputMode="numeric" value={form.target_omset_bulanan.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'target_omset_bulanan')} className="w-full bg-indigo-50 border border-indigo-200 p-2.5 rounded-lg font-black text-indigo-700" />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-emerald-600 mb-1">Bonus Jp Capai Target (Rp)</label>
-                      <input 
-                        type="text" inputMode="numeric" 
-                        value={form.bonus_omset_bulanan.toLocaleString('id-ID')} 
-                        onChange={e => {
-                          const val = e.target.value.replace(/\D/g, '')
-                          setForm({...form, bonus_omset_bulanan: Number(val)})
-                        }} 
-                        className="w-full bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg font-black text-emerald-700" 
-                      />
+                      <label className="block text-[10px] font-bold text-emerald-600 mb-1">Bonus Jp (Rp)</label>
+                      <input type="text" inputMode="numeric" value={form.bonus_omset_bulanan.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'bonus_omset_bulanan')} className="w-full bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg font-black text-emerald-700" />
                     </div>
                   </div>
-
                 </div>
               </div>
             </div>
+            
+          </div>
 
-            {/* TARGET OUTLET & SALES */}
+          {/* KOLOM KANAN (Khusus Sales & Lapangan) */}
+          <div className="space-y-6">
+            
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-amber-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kanvas Lapangan</div>
-              <h2 className="text-lg font-black text-amber-600 mb-4 flex items-center gap-2">🎯 Target Lapangan</h2>
+              <div className="absolute top-0 right-0 bg-blue-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Sales Lapangan</div>
+              <h2 className="text-lg font-black text-blue-600 mb-4 flex items-center gap-2">👔 HRD Sales Lapangan</h2>
               
               <div className="space-y-4">
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <h3 className="text-xs font-black text-slate-800 uppercase mb-2">1. Target Outlet (Toko)</h3>
-                  <p className="text-[10px] text-slate-500 mb-3 font-medium">Berapa akumulasi barang laku agar Outlet dapat bonus?</p>
-                  <div className="flex items-center gap-3">
-                    <input type="number" value={form.target_bonus_outlet} onChange={e => setForm({...form, target_bonus_outlet: e.target.value})} className="w-24 bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800 text-center" />
-                    <span className="text-xs font-bold text-slate-600">Pcs / Botol</span>
+                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">1. Gaji Pokok & Uang Makan (Bersyarat)</h3>
+                  <div className="grid grid-cols-2 gap-3 mb-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp)</label>
+                      <input type="text" inputMode="numeric" value={form.gaji_pokok_sales.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'gaji_pokok_sales')} className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Uang Makan / Hr (Rp)</label>
+                      <input type="text" inputMode="numeric" value={form.uang_makan_sales.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'uang_makan_sales')} className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" />
+                    </div>
+                  </div>
+                  <div className="border-t border-slate-200 pt-3">
+                    <label className="block text-[10px] font-bold text-red-600 mb-1">Syarat Omset Harian Untuk Uang Makan (Rp)</label>
+                    <input type="text" inputMode="numeric" value={form.syarat_um_sales_harian.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'syarat_um_sales_harian')} className="w-full bg-red-50 border border-red-200 p-2.5 rounded-lg font-black text-red-700" />
                   </div>
                 </div>
 
                 <div className="bg-indigo-50 p-4 rounded-xl border border-indigo-200">
-                  <h3 className="text-xs font-black text-indigo-900 uppercase mb-2">2. Target Insentif Sales</h3>
+                  <h3 className="text-xs font-black text-indigo-900 uppercase mb-3">2. Bonus Omset Bulanan (Berjenjang)</h3>
                   <div className="space-y-3">
-                    <div>
-                      <label className="block text-[10px] font-bold text-indigo-800 mb-1">Mode Target</label>
-                      <select 
-                        value={form.mode_target_sales} 
-                        onChange={e => setForm({...form, mode_target_sales: e.target.value})}
-                        className="w-full bg-white border border-indigo-300 p-2.5 rounded-lg font-bold text-indigo-900"
-                      >
-                        <option value="Pcs">📦 Total Produk Laku (Pcs)</option>
-                        <option value="Omset">💰 Total Omset (Rupiah)</option>
-                      </select>
+                    <div className="flex items-center gap-1 sm:gap-2">
+                      <span className="w-9 shrink-0 whitespace-nowrap text-[10px] font-bold text-indigo-800">Tier 1</span>
+                      <input type="text" inputMode="numeric" value={form.target_sales_t1.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'target_sales_t1')} className="min-w-0 flex-1 bg-white border border-indigo-300 p-2 rounded-lg font-black text-indigo-700 text-xs text-center" placeholder="Target Rp" title="Target Omset Rp" />
+                      <span className="shrink-0 text-indigo-500 font-black text-sm sm:text-base">👉</span>
+                      <input type="text" inputMode="numeric" value={form.bonus_sales_t1.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'bonus_sales_t1')} className="min-w-0 flex-1 bg-white border border-emerald-300 p-2 rounded-lg font-black text-emerald-600 text-xs text-center" placeholder="Bonus Rp" title="Bonus Rp" />
                     </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-indigo-800 mb-1">
-                          Nominal Target {form.mode_target_sales === 'Omset' ? '(Rp)' : '(Pcs)'}
-                        </label>
-                        <input 
-                          type="text" inputMode="numeric"
-                          value={form.mode_target_sales === 'Omset' ? form.target_sales.toLocaleString('id-ID') : form.target_sales} 
-                          onChange={e => {
-                            const val = e.target.value.replace(/\D/g, '')
-                            setForm({...form, target_sales: Number(val)})
-                          }} 
-                          className="w-full bg-white border border-indigo-300 p-2.5 rounded-lg font-black text-indigo-700" 
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-indigo-800 mb-1">Hadiah (Pcs)</label>
-                        <input 
-                          type="number" value={form.bonus_sales_pcs} 
-                          onChange={e => setForm({...form, bonus_sales_pcs: e.target.value})} 
-                          className="w-full bg-white border border-indigo-300 p-2.5 rounded-lg font-black text-emerald-600" 
-                        />
-                      </div>
+                    <div className="flex items-center gap-1 sm:gap-2">
+                      <span className="w-9 shrink-0 whitespace-nowrap text-[10px] font-bold text-indigo-800">Tier 2</span>
+                      <input type="text" inputMode="numeric" value={form.target_sales_t2.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'target_sales_t2')} className="min-w-0 flex-1 bg-white border border-indigo-300 p-2 rounded-lg font-black text-indigo-700 text-xs text-center" />
+                      <span className="shrink-0 text-indigo-500 font-black text-sm sm:text-base">👉</span>
+                      <input type="text" inputMode="numeric" value={form.bonus_sales_t2.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'bonus_sales_t2')} className="min-w-0 flex-1 bg-white border border-emerald-300 p-2 rounded-lg font-black text-emerald-600 text-xs text-center" />
+                    </div>
+                    <div className="flex items-center gap-1 sm:gap-2">
+                      <span className="w-9 shrink-0 whitespace-nowrap text-[10px] font-bold text-indigo-800">Tier 3</span>
+                      <input type="text" inputMode="numeric" value={form.target_sales_t3.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'target_sales_t3')} className="min-w-0 flex-1 bg-white border border-indigo-300 p-2 rounded-lg font-black text-indigo-700 text-xs text-center" />
+                      <span className="shrink-0 text-indigo-500 font-black text-sm sm:text-base">👉</span>
+                      <input type="text" inputMode="numeric" value={form.bonus_sales_t3.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'bonus_sales_t3')} className="min-w-0 flex-1 bg-white border border-emerald-300 p-2 rounded-lg font-black text-emerald-600 text-xs text-center" />
                     </div>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-amber-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kanvas Lapangan</div>
+              <h2 className="text-lg font-black text-amber-600 mb-4 flex items-center gap-2">🎯 Target Lapangan (Barang)</h2>
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+                <h3 className="text-xs font-black text-slate-800 uppercase mb-2">Target Outlet (Toko)</h3>
+                <p className="text-[10px] text-slate-500 mb-3 font-medium">Berapa akumulasi barang laku agar Outlet dapat bonus?</p>
+                <div className="flex items-center gap-3">
+                  <input type="number" value={form.target_bonus_outlet} onChange={e => setForm({...form, target_bonus_outlet: e.target.value})} className="w-24 bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800 text-center" />
+                  <span className="text-xs font-bold text-slate-600">Pcs / Botol</span>
                 </div>
               </div>
             </div>
 
           </div>
-
         </div>
       </div>
     </div>

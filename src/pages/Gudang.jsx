@@ -78,7 +78,12 @@ function Gudang() {
   
   const [inputAngka, setInputAngka] = useState('')
   const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '' })
+  
+  // STATE KHUSUS PENCARIAN RESTOCK LAMA
   const [selectedProductId, setSelectedProductId] = useState('')
+  const [pencarianRestock, setPencarianRestock] = useState('')
+  const [showDropdownRestock, setShowDropdownRestock] = useState(false)
+  
   const [namaSalesTerpilih, setNamaSalesTerpilih] = useState('')
 
   const bukaModalTransfer = (item, tipe) => {
@@ -94,6 +99,8 @@ function Gudang() {
     setModalType(jenis)
     setFormBaru({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '' })
     setSelectedProductId('')
+    setPencarianRestock('')
+    setShowDropdownRestock(false)
     setInputAngka('')
     setShowModal(true)
   }
@@ -225,7 +232,6 @@ function Gudang() {
 
       <div className="bg-white border-b border-slate-200 p-3 z-10 flex flex-col lg:flex-row gap-3 shadow-sm flex-shrink-0">
         <div className="flex bg-slate-100 rounded-xl p-1 overflow-x-auto gap-1">
-          {/* Campuran Dihapus */}
           {['Semua', 'Bibit', 'Botol', 'Produk Jadi'].map(kat => (
             <button key={kat} onClick={() => setKategoriAktif(kat)} className={`px-4 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${kategoriAktif === kat ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-200'}`}>{kat}</button>
           ))}
@@ -383,14 +389,47 @@ function Gudang() {
                 </>
               )}
 
+              {/* FITUR BARU: SEARCHABLE COMBOBOX UNTUK RESTOCK LAMA */}
               {modalType === 'restock_lama' && (
                 <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">Pilih Barang yang Masuk</label>
-                    <select value={selectedProductId} onChange={(e) => setSelectedProductId(e.target.value)} className="w-full bg-emerald-50 border border-emerald-200 p-3 rounded-xl font-bold text-emerald-800 outline-none focus:ring-2 focus:ring-emerald-500">
-                      <option value="">-- Klik Disini --</option>
-                      {produkGudang.map(p => <option key={p.id} value={p.id}>{p.nama} (Sisa: {p.stok_gudang})</option>)}
-                    </select>
+                  <div className="flex flex-col">
+                    <label className="block text-xs font-bold text-slate-600 mb-1">Cari & Pilih Barang yang Masuk</label>
+                    <input 
+                      type="text" 
+                      value={pencarianRestock}
+                      onChange={(e) => {
+                        setPencarianRestock(e.target.value)
+                        setShowDropdownRestock(true)
+                        setSelectedProductId('') 
+                      }}
+                      onFocus={() => setShowDropdownRestock(true)}
+                      placeholder="🔍 Ketik nama barang..."
+                      className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    
+                    {showDropdownRestock && (
+                      <div className="w-full mt-2 bg-white border border-slate-200 rounded-xl shadow-inner max-h-48 overflow-y-auto">
+                        {produkGudang
+                          .filter(p => p.nama.toLowerCase().includes(pencarianRestock.toLowerCase()))
+                          .map(p => (
+                            <div 
+                              key={p.id} 
+                              onClick={() => {
+                                setSelectedProductId(p.id)
+                                setPencarianRestock(p.nama) 
+                                setShowDropdownRestock(false)
+                              }}
+                              className="p-3 hover:bg-emerald-50 cursor-pointer border-b border-slate-100 last:border-0"
+                            >
+                              <div className="font-bold text-slate-800 text-sm">{p.nama}</div>
+                              <div className="text-[10px] font-bold text-slate-500 mt-1">Sisa Gudang: <span className="text-indigo-600">{p.stok_gudang}</span> • Kategori: {p.kategori}</div>
+                            </div>
+                        ))}
+                        {produkGudang.filter(p => p.nama.toLowerCase().includes(pencarianRestock.toLowerCase())).length === 0 && (
+                          <div className="p-3 text-center text-xs text-slate-400 font-bold">Barang tidak ditemukan</div>
+                        )}
+                      </div>
+                    )}
                   </div>
                   
                   {selectedProductId && (
