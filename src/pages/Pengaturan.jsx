@@ -14,12 +14,19 @@ function Pengaturan() {
     ukuran_kertas: '58mm',
     target_bonus_outlet: 100,
     
-    // BARU: PENGATURAN TARGET SALES (TERPUSAT)
-    mode_target_sales: 'Pcs', // 'Pcs' atau 'Omset'
+    // PENGATURAN TARGET SALES
+    mode_target_sales: 'Pcs', 
     target_sales: 50,
     bonus_sales_pcs: 1,
 
-    nominal_per_poin: 50000, 
+    // BARU: PENGATURAN KASIR
+    limit_stok_kritis: 10,
+    kelipatan_poin_ml: 10, 
+    gaji_pokok_kasir: 500000,
+    uang_makan_harian: 15000,
+    bonus_omset_bulanan: 100000,
+    target_omset_bulanan: 15000000,
+
     izin_pengeluaran: false
   })
 
@@ -29,6 +36,7 @@ function Pengaturan() {
       const docBonus = await getDoc(doc(db, 'pengaturan', 'bonus'))
       const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
       const docFitur = await getDoc(doc(db, 'pengaturan', 'fitur_sales'))
+      const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
 
       let dataBaru = { ...form }
       if (docToko.exists()) {
@@ -42,10 +50,18 @@ function Pengaturan() {
         dataBaru.bonus_sales_pcs = docBonus.data().bonus_sales_pcs || 1
       }
       if (docPoin.exists()) {
-        dataBaru.nominal_per_poin = docPoin.data().nominal_per_poin || 50000
+        // Karena sistem berubah, poin tidak lagi pakai nominal uang
+        dataBaru.kelipatan_poin_ml = docPoin.data().kelipatan_poin_ml || 10
       }
       if (docFitur.exists()) {
         dataBaru.izin_pengeluaran = docFitur.data().izin_pengeluaran || false
+      }
+      if (docKasir.exists()) {
+        dataBaru.limit_stok_kritis = docKasir.data().limit_stok_kritis || 10
+        dataBaru.gaji_pokok_kasir = docKasir.data().gaji_pokok_kasir || 500000
+        dataBaru.uang_makan_harian = docKasir.data().uang_makan_harian || 15000
+        dataBaru.bonus_omset_bulanan = docKasir.data().bonus_omset_bulanan || 100000
+        dataBaru.target_omset_bulanan = docKasir.data().target_omset_bulanan || 15000000
       }
       setForm(dataBaru)
     }
@@ -75,8 +91,15 @@ function Pengaturan() {
         target_sales: Number(form.target_sales),
         bonus_sales_pcs: Number(form.bonus_sales_pcs)
       })
-      await setDoc(doc(db, 'pengaturan', 'poin'), { nominal_per_poin: Number(form.nominal_per_poin) })
+      await setDoc(doc(db, 'pengaturan', 'poin'), { kelipatan_poin_ml: Number(form.kelipatan_poin_ml) })
       await setDoc(doc(db, 'pengaturan', 'fitur_sales'), { izin_pengeluaran: form.izin_pengeluaran }) 
+      await setDoc(doc(db, 'pengaturan', 'kasir'), {
+        limit_stok_kritis: Number(form.limit_stok_kritis),
+        gaji_pokok_kasir: Number(form.gaji_pokok_kasir),
+        uang_makan_harian: Number(form.uang_makan_harian),
+        bonus_omset_bulanan: Number(form.bonus_omset_bulanan),
+        target_omset_bulanan: Number(form.target_omset_bulanan)
+      })
 
       Swal.fire('Tersimpan!', 'Semua pengaturan global telah diperbarui.', 'success')
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
@@ -128,10 +151,11 @@ function Pengaturan() {
               </div>
             </div>
 
-            {/* PRINTER */}
+            {/* PRINTER & POS */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
-              <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🖨️ Pengaturan Printer & Struk</h2>
-              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">💻 Pengaturan POS & Printer</h2>
+              
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 mb-4">
                 <label className="block text-sm font-bold text-slate-600 mb-2">Ukuran Kertas Printer Thermal</label>
                 <div className="grid grid-cols-2 gap-3">
                   <label className={`cursor-pointer border-2 rounded-xl p-3 flex flex-col items-center justify-center transition-all ${form.ukuran_kertas === '58mm' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-500'}`}>
@@ -146,20 +170,13 @@ function Pengaturan() {
                   </label>
                 </div>
               </div>
-            </div>
 
-            {/* KASIR POIN */}
-            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-emerald-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kasir Toko</div>
-              <h2 className="text-lg font-black text-emerald-600 mb-3 flex items-center gap-2">💳 Sistem Poin Member</h2>
-              <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
-                <label className="block text-xs font-bold text-emerald-800 mb-2">Nilai Belanja untuk 1 Poin (Rp)</label>
-                <div className="relative">
-                  <span className="absolute left-3 top-3 font-bold text-slate-400">Rp</span>
-                  <input type="text" inputMode="numeric" value={form.nominal_per_poin.toLocaleString('id-ID')} onChange={e => {
-                    const val = e.target.value.replace(/\D/g, '')
-                    setForm({...form, nominal_per_poin: Number(val)})
-                  }} className="w-full bg-white border border-emerald-300 p-3 pl-10 rounded-xl font-black text-emerald-700 text-lg" />
+              <div className="bg-red-50 p-4 rounded-xl border border-red-200">
+                <label className="block text-sm font-bold text-red-800 mb-1">Limit Peringatan Stok Kritis</label>
+                <p className="text-[10px] text-red-600 mb-2">Kasir akan melihat tanda merah jika sisa produk di bawah angka ini.</p>
+                <div className="flex items-center gap-3">
+                  <input type="number" value={form.limit_stok_kritis} onChange={e => setForm({...form, limit_stok_kritis: e.target.value})} className="w-24 bg-white border border-red-300 p-2.5 rounded-lg font-black text-red-800 text-center focus:outline-none focus:ring-2 focus:ring-red-400" />
+                  <span className="text-xs font-bold text-red-700">Pcs / ml</span>
                 </div>
               </div>
             </div>
@@ -169,13 +186,91 @@ function Pengaturan() {
           {/* KOLOM KANAN */}
           <div className="space-y-6">
             
-            {/* TARGET OUTLET & SALES (BARU: DISATUKAN) */}
+            {/* PENGATURAN KASIR & MEMBER (BARU) */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-amber-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kanvas Lapangan</div>
-              <h2 className="text-lg font-black text-amber-600 mb-4 flex items-center gap-2">🎯 Target & Insentif Harian</h2>
+              <div className="absolute top-0 right-0 bg-emerald-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kasir Toko</div>
+              <h2 className="text-lg font-black text-emerald-600 mb-4 flex items-center gap-2">👥 Gaji Kasir & Member Poin</h2>
               
               <div className="space-y-4">
-                {/* Bagian Outlet */}
+                
+                {/* Aturan Poin Member */}
+                <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
+                  <h3 className="text-xs font-black text-emerald-900 uppercase mb-2">Aturan Poin Member</h3>
+                  <p className="text-[10px] text-emerald-700 mb-3 font-medium">Berapa kelipatan Mililiter (ml) Bibit yang dibeli pelanggan agar mendapat 1 Poin?</p>
+                  <div className="flex items-center gap-3">
+                    <input type="number" value={form.kelipatan_poin_ml} onChange={e => setForm({...form, kelipatan_poin_ml: e.target.value})} className="w-24 bg-white border border-emerald-300 p-2.5 rounded-lg font-black text-emerald-800 text-center focus:outline-none focus:ring-2 focus:ring-emerald-400" />
+                    <span className="text-xs font-bold text-emerald-800">Mili (ml) = 1 Poin</span>
+                  </div>
+                </div>
+
+                {/* Gaji Kasir */}
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">Aturan Gaji Bulanan Kasir</h3>
+                  
+                  <div className="grid grid-cols-2 gap-3 mb-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp)</label>
+                      <input 
+                        type="text" inputMode="numeric" 
+                        value={form.gaji_pokok_kasir.toLocaleString('id-ID')} 
+                        onChange={e => {
+                          const val = e.target.value.replace(/\D/g, '')
+                          setForm({...form, gaji_pokok_kasir: Number(val)})
+                        }} 
+                        className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" 
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Uang Makan / Hari (Rp)</label>
+                      <input 
+                        type="text" inputMode="numeric" 
+                        value={form.uang_makan_harian.toLocaleString('id-ID')} 
+                        onChange={e => {
+                          const val = e.target.value.replace(/\D/g, '')
+                          setForm({...form, uang_makan_harian: Number(val)})
+                        }} 
+                        className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" 
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 border-t border-slate-200 pt-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-indigo-600 mb-1">Syarat Target Omset (Rp)</label>
+                      <input 
+                        type="text" inputMode="numeric" 
+                        value={form.target_omset_bulanan.toLocaleString('id-ID')} 
+                        onChange={e => {
+                          const val = e.target.value.replace(/\D/g, '')
+                          setForm({...form, target_omset_bulanan: Number(val)})
+                        }} 
+                        className="w-full bg-indigo-50 border border-indigo-200 p-2.5 rounded-lg font-black text-indigo-700" 
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-emerald-600 mb-1">Bonus Jp Capai Target (Rp)</label>
+                      <input 
+                        type="text" inputMode="numeric" 
+                        value={form.bonus_omset_bulanan.toLocaleString('id-ID')} 
+                        onChange={e => {
+                          const val = e.target.value.replace(/\D/g, '')
+                          setForm({...form, bonus_omset_bulanan: Number(val)})
+                        }} 
+                        className="w-full bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg font-black text-emerald-700" 
+                      />
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+
+            {/* TARGET OUTLET & SALES */}
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-amber-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kanvas Lapangan</div>
+              <h2 className="text-lg font-black text-amber-600 mb-4 flex items-center gap-2">🎯 Target Lapangan</h2>
+              
+              <div className="space-y-4">
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
                   <h3 className="text-xs font-black text-slate-800 uppercase mb-2">1. Target Outlet (Toko)</h3>
                   <p className="text-[10px] text-slate-500 mb-3 font-medium">Berapa akumulasi barang laku agar Outlet dapat bonus?</p>
@@ -185,11 +280,8 @@ function Pengaturan() {
                   </div>
                 </div>
 
-                {/* Bagian Sales */}
                 <div className="bg-indigo-50 p-4 rounded-xl border border-indigo-200">
                   <h3 className="text-xs font-black text-indigo-900 uppercase mb-2">2. Target Insentif Sales</h3>
-                  <p className="text-[10px] text-indigo-600 mb-3 font-medium">Syarat minimal Harian agar Sales mendapat bonus barang.</p>
-                  
                   <div className="space-y-3">
                     <div>
                       <label className="block text-[10px] font-bold text-indigo-800 mb-1">Mode Target</label>
@@ -198,8 +290,8 @@ function Pengaturan() {
                         onChange={e => setForm({...form, mode_target_sales: e.target.value})}
                         className="w-full bg-white border border-indigo-300 p-2.5 rounded-lg font-bold text-indigo-900"
                       >
-                        <option value="Pcs">📦 Berdasarkan Total Produk Laku (Pcs)</option>
-                        <option value="Omset">💰 Berdasarkan Total Omset (Rupiah)</option>
+                        <option value="Pcs">📦 Total Produk Laku (Pcs)</option>
+                        <option value="Omset">💰 Total Omset (Rupiah)</option>
                       </select>
                     </div>
 
@@ -209,8 +301,7 @@ function Pengaturan() {
                           Nominal Target {form.mode_target_sales === 'Omset' ? '(Rp)' : '(Pcs)'}
                         </label>
                         <input 
-                          type="text" 
-                          inputMode="numeric"
+                          type="text" inputMode="numeric"
                           value={form.mode_target_sales === 'Omset' ? form.target_sales.toLocaleString('id-ID') : form.target_sales} 
                           onChange={e => {
                             const val = e.target.value.replace(/\D/g, '')
@@ -220,10 +311,9 @@ function Pengaturan() {
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-indigo-800 mb-1">Hadiah Sales (Pcs)</label>
+                        <label className="block text-[10px] font-bold text-indigo-800 mb-1">Hadiah (Pcs)</label>
                         <input 
-                          type="number" 
-                          value={form.bonus_sales_pcs} 
+                          type="number" value={form.bonus_sales_pcs} 
                           onChange={e => setForm({...form, bonus_sales_pcs: e.target.value})} 
                           className="w-full bg-white border border-indigo-300 p-2.5 rounded-lg font-black text-emerald-600" 
                         />
@@ -231,23 +321,6 @@ function Pengaturan() {
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
-
-            {/* IZIN PENGELUARAN */}
-            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-orange-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Sales Lapangan</div>
-              <div className="flex justify-between items-center mb-3">
-                <h2 className="text-lg font-black text-orange-600 flex items-center gap-2">⛽ Izin Catat Pengeluaran</h2>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input type="checkbox" className="sr-only peer" checked={form.izin_pengeluaran} onChange={(e) => setForm({...form, izin_pengeluaran: e.target.checked})} />
-                  <div className="w-14 h-7 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-orange-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-orange-500"></div>
-                </label>
-              </div>
-              <div className={`p-4 rounded-xl border transition-colors ${form.izin_pengeluaran ? 'bg-orange-50 border-orange-200' : 'bg-slate-50 border-slate-200'}`}>
-                <p className={`text-xs font-bold leading-relaxed ${form.izin_pengeluaran ? 'text-orange-800' : 'text-slate-500'}`}>
-                  Jika aktif, Sales dapat mencatat pengeluaran (Bensin, dll) yang akan memotong otomatis uang setoran mereka.
-                </p>
               </div>
             </div>
 
