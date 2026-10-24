@@ -31,13 +31,17 @@ function Dashboard() {
     target_sales_t3: 35000000, bonus_sales_t3: 700000,
   })
 
+  const [targetBonus, setTargetBonus] = useState({ mode: 'Pcs', target: 50, hadiahPcs: 1 })
+  const [transaksiSalesAllTime, setTransaksiSalesAllTime] = useState([])
+
   const [absensiBulanIni, setAbsensiBulanIni] = useState([])
   const [statusAbsenHariIni, setStatusAbsenHariIni] = useState(null)
   
   const [omsetSalesBulanIni, setOmsetSalesBulanIni] = useState(0)
-  
-  // STATE KHUSUS OWNER (TOGGLE MODE PEGAWAI)
   const [tampilModePegawai, setTampilModePegawai] = useState(false)
+  
+  // STATE KARTU PINTAR OWNER
+  const [viewLaba, setViewLaba] = useState(false)
 
   const hour = new Date().getHours()
   const sapaan = hour < 11 ? 'Selamat Pagi' : hour < 15 ? 'Selamat Siang' : hour < 18 ? 'Selamat Sore' : 'Selamat Malam'
@@ -63,6 +67,15 @@ function Dashboard() {
     const fetchPengaturan = async () => {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
       if (docToko.exists()) setLogoToko(docToko.data().logo_url || '')
+
+      const docBonus = await getDoc(doc(db, 'pengaturan', 'bonus'))
+      if (docBonus.exists()) {
+        setTargetBonus({
+          mode: docBonus.data().mode_target_sales || 'Pcs',
+          target: docBonus.data().target_sales || 50,
+          hadiahPcs: docBonus.data().bonus_sales_pcs || 1
+        })
+      }
 
       const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
       if (docKasir.exists()) {
@@ -92,6 +105,9 @@ function Dashboard() {
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr)))
+
+      const trxSalesSaya = semua.filter(t => t.sumber === 'Kanvas (Lapangan)' && (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
+      setTransaksiSalesAllTime(trxSalesSaya)
 
       const trxSayaBulanIni = semua.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase() && t.tanggal.startsWith(currentMonthStr))
       setOmsetSalesBulanIni(trxSayaBulanIni.reduce((sum, t) => sum + (t.omset || 0), 0))
@@ -187,16 +203,18 @@ function Dashboard() {
     }
   }
 
-  const omsetKotor = transaksiHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
-  const totalLabaKotor = transaksiHariIni.reduce((sum, t) => sum + (t.laba || 0), 0)
-  const totalPengeluaran = pengeluaranHariIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
-  const labaBersih = totalLabaKotor - totalPengeluaran
-  const tokoDikunjungi = [...new Set(transaksiHariIni.map(t => t.pelanggan))].length
+  // ================= KALKULASI DASHBOARD OWNER =================
+  const trxTokoHariIni = transaksiHariIni.filter(t => t.sumber && t.sumber.includes('Toko'))
+  const trxLapanganHariIni = transaksiHariIni.filter(t => t.sumber === 'Kanvas (Lapangan)')
 
-  const omsetPerSales = {}
-  transaksiHariIni.forEach(t => { const nama = (t.petugas || 'Tanpa Nama').trim(); if (!omsetPerSales[nama]) omsetPerSales[nama] = 0; omsetPerSales[nama] += (t.omset || 0) })
-  let topSalesName = '-'; let topSalesOmset = 0
-  Object.entries(omsetPerSales).forEach(([nama, omset]) => { if (omset > topSalesOmset) { topSalesOmset = omset; topSalesName = nama } })
+  const omsetTokoHariIni = trxTokoHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
+  const omsetLapanganHariIni = trxLapanganHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
+  
+  const labaTokoHariIni = trxTokoHariIni.reduce((sum, t) => sum + (t.laba_bersih || 0), 0)
+  const hakOwnerToko = labaTokoHariIni * 0.6
+  
+  const labaLapangan = trxLapanganHariIni.reduce((sum, t) => sum + ((t.omset || 0) - (t.modal || 0)), 0)
+  const totalPengeluaran = pengeluaranHariIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
 
   const kategoriMenuOwner = [
     { judul: 'Bagian Kasir', icon: '🛒', menu: [ { title: 'Stok Gudang', desc: 'Produk & Bahan', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' }, { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' }, { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' }, { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' } ] },
@@ -242,20 +260,51 @@ function Dashboard() {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 -mt-14 relative z-20 space-y-8">
         {(userRole === 'Owner' || userRole === 'Super Admin') ? (
           <>
-            <div className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-indigo-100/50 border border-slate-100 relative overflow-hidden flex flex-col items-center text-center">
-              <div className="absolute -right-10 -bottom-10 text-9xl opacity-5">💰</div>
-              <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Laba Bersih Hari Ini</p>
-              <h2 className="text-5xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-700 to-blue-500 tracking-tighter drop-shadow-sm mb-4">Rp {labaBersih.toLocaleString('id-ID')}</h2>
-              <div className="w-full h-px bg-gradient-to-r from-transparent via-slate-200 to-transparent my-2"></div>
-              <div className="grid grid-cols-2 w-full gap-4 mt-2">
-                <div className="bg-emerald-50 rounded-2xl p-3 border border-emerald-100"><p className="text-[10px] font-bold text-emerald-600 uppercase mb-0.5">Omset Kotor</p><p className="text-lg font-black text-emerald-800">Rp {omsetKotor.toLocaleString('id-ID')}</p></div>
-                <div className="bg-red-50 rounded-2xl p-3 border border-red-100"><p className="text-[10px] font-bold text-red-600 uppercase mb-0.5">Pengeluaran (Bensin)</p><p className="text-lg font-black text-red-800">-Rp {totalPengeluaran.toLocaleString('id-ID')}</p></div>
+            {/* KARTU PINTAR OWNER (KLIK UNTUK MENGUBAH MODE) */}
+            <div 
+              onClick={() => setViewLaba(!viewLaba)}
+              className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-indigo-100/50 border border-slate-100 relative overflow-hidden flex flex-col items-center text-center cursor-pointer hover:scale-[1.02] transition-transform select-none group"
+            >
+              <div className="absolute -right-10 -bottom-10 text-9xl opacity-5 transition-transform group-hover:scale-110 duration-500">💰</div>
+              
+              <div className={`text-[10px] font-black uppercase tracking-widest px-4 py-1.5 rounded-full mb-4 flex items-center gap-1.5 transition-colors ${viewLaba ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                 <span className={viewLaba ? "text-emerald-500" : "text-indigo-500"}>🔄</span> Klik untuk ubah mode
               </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-white rounded-[24px] p-5 shadow-sm border border-slate-100 flex items-center gap-4"><div className="w-12 h-12 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-xl shrink-0">🏪</div><div><p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Toko Dikunjungi</p><p className="text-2xl font-black text-slate-800 leading-none mt-1">{tokoDikunjungi}</p></div></div>
-              <div className="bg-white rounded-[24px] p-5 shadow-sm border border-slate-100 flex items-center gap-4 overflow-hidden"><div className="w-12 h-12 rounded-full bg-yellow-100 text-yellow-600 flex items-center justify-center text-xl shrink-0">🏆</div><div className="overflow-hidden"><p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Top Sales Hari Ini</p><p className="text-base font-black text-slate-800 leading-none mt-1 truncate">{topSalesName}</p></div></div>
+              <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">
+                {viewLaba ? 'Total Hak Owner Hari Ini' : 'Total Omset Keseluruhan Hari Ini'}
+              </p>
+              
+              <h2 className={`text-5xl md:text-6xl font-black text-transparent bg-clip-text tracking-tighter drop-shadow-sm mb-5 ${viewLaba ? 'bg-gradient-to-br from-emerald-500 to-teal-600' : 'bg-gradient-to-br from-indigo-700 to-blue-500'}`}>
+                Rp {viewLaba ? formatRupiah(hakOwnerToko + labaLapangan - totalPengeluaran) : formatRupiah(omsetTokoHariIni + omsetLapanganHariIni)}
+              </h2>
+              
+              <div className="w-full h-px bg-gradient-to-r from-transparent via-slate-200 to-transparent my-3"></div>
+              
+              <div className="grid grid-cols-2 w-full gap-3 mt-1 relative z-10">
+                <div className={`p-4 rounded-2xl border transition-colors ${viewLaba ? 'bg-emerald-50/50 border-emerald-200' : 'bg-blue-50/50 border-blue-200'}`}>
+                  <p className={`text-[10px] font-bold uppercase mb-1 tracking-wider ${viewLaba ? 'text-emerald-600' : 'text-blue-600'}`}>
+                    {viewLaba ? 'Laba Bersih Toko (60%)' : 'Omset Toko'}
+                  </p>
+                  <p className={`text-xl font-black ${viewLaba ? 'text-emerald-800' : 'text-blue-800'}`}>
+                    Rp {viewLaba ? formatRupiah(hakOwnerToko) : formatRupiah(omsetTokoHariIni)}
+                  </p>
+                </div>
+                <div className={`p-4 rounded-2xl border transition-colors ${viewLaba ? 'bg-teal-50/50 border-teal-200' : 'bg-indigo-50/50 border-indigo-200'}`}>
+                  <p className={`text-[10px] font-bold uppercase mb-1 tracking-wider ${viewLaba ? 'text-teal-600' : 'text-indigo-600'}`}>
+                    {viewLaba ? 'Laba Lapangan (100%)' : 'Omset Lapangan'}
+                  </p>
+                  <p className={`text-xl font-black ${viewLaba ? 'text-teal-800' : 'text-indigo-800'}`}>
+                    Rp {viewLaba ? formatRupiah(labaLapangan) : formatRupiah(omsetLapanganHariIni)}
+                  </p>
+                </div>
+              </div>
+              
+              {viewLaba && totalPengeluaran > 0 && (
+                 <p className="text-[10px] font-bold text-red-500 mt-4 bg-red-50 px-3 py-1.5 rounded-lg border border-red-100">
+                    📉 Total Hak Owner telah dipotong pengeluaran (Bensin dll): Rp {formatRupiah(totalPengeluaran)}
+                 </p>
+              )}
             </div>
 
             {/* TOGGLE PANEL GAJI OWNER */}
