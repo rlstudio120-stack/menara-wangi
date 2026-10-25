@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 
 function Laporan() {
@@ -13,23 +13,40 @@ function Laporan() {
   const [pengeluaranSalesList, setPengeluaranSalesList] = useState([])
   const [produkList, setProdukList] = useState([]) 
   
+  const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
+  
   const [filterWaktu, setFilterWaktu] = useState('Bulan Ini')
+  const [startDate, setStartDate] = useState('') // FILTER TANGGAL MULAI
+  const [endDate, setEndDate] = useState('')     // FILTER TANGGAL AKHIR
+  
   const [tabAktif, setTabAktif] = useState('Toko') 
   const [filterPromo, setFilterPromo] = useState('Semua') 
+  const [filterKasir, setFilterKasir] = useState('Semua')
   const [loading, setLoading] = useState(true)
 
-  // ================= STATE MODAL TRANSAKSI =================
   const [showModalTrx, setShowModalTrx] = useState(false)
   const [selectedTrx, setSelectedTrx] = useState(null)
 
   useEffect(() => {
+    const fetchToko = async () => {
+      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
+      if (docToko.exists()) {
+        setPengaturanToko({
+          nama_toko: docToko.data().nama_toko || 'Hisyam Parfum',
+          no_wa: docToko.data().no_wa || '',
+          ukuran_kertas: docToko.data().ukuran_kertas || '58mm'
+        })
+      }
+    }
+    fetchToko()
+
     const qTrx = query(collection(db, 'transaksi'), orderBy('tanggal', 'desc'))
     const unsubTrx = onSnapshot(qTrx, (snapshot) => {
       setTransaksiList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
       setLoading(false)
     })
 
-    const qShift = query(collection(db, 'setoran'), orderBy('waktu', 'desc'))
+    const qShift = query(collection(db, 'laporan_shift'), orderBy('waktu_tutup', 'desc'))
     const unsubShift = onSnapshot(qShift, (snapshot) => {
       setLogShift(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
@@ -62,18 +79,33 @@ function Laporan() {
     )
   }
 
-  const getFilteredData = (dataArray, dateKey = 'tanggal') => {
+  // LOGIKA PINTAR FILTER WAKTU (HARI, BULAN, RENTANG TANGGAL)
+  const getFilteredData = (dataArray, dateKey = 'tanggal', fallbackKey = 'waktu') => {
     const hariIni = new Date()
     return dataArray.filter(item => {
-      const tglItem = new Date(item[dateKey])
-      if (filterWaktu === 'Hari Ini') return tglItem.toDateString() === hariIni.toDateString()
-      if (filterWaktu === 'Bulan Ini') return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
-      return true
+      const tglString = item[dateKey] || item[fallbackKey] || item.tanggal
+      if (!tglString) return true
+      const tglItem = new Date(tglString)
+      
+      if (filterWaktu === 'Hari Ini') {
+        return tglItem.toDateString() === hariIni.toDateString()
+      }
+      if (filterWaktu === 'Bulan Ini') {
+        return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
+      }
+      if (filterWaktu === 'Pilih Tanggal') {
+        if (!startDate && !endDate) return true 
+        const tTime = tglItem.getTime()
+        const sTime = startDate ? new Date(startDate).setHours(0,0,0,0) : 0
+        const eTime = endDate ? new Date(endDate).setHours(23,59,59,999) : Infinity
+        return tTime >= sTime && tTime <= eTime
+      }
+      return true // Semua Waktu
     })
   }
 
   const semuaDataTampil = getFilteredData(transaksiList, 'tanggal')
-  const shiftTampil = getFilteredData(logShift, 'waktu')
+  const shiftTampil = getFilteredData(logShift, 'waktu_tutup', 'waktu') 
   const pengeluaranTokoTampil = getFilteredData(pengeluaranTokoList, 'tanggal')
   const pengeluaranSalesTampil = getFilteredData(pengeluaranSalesList, 'tanggal')
   
@@ -81,6 +113,8 @@ function Laporan() {
   const dataLapangan = semuaDataTampil.filter(t => t.sumber === 'Kanvas (Lapangan)')
 
   const dataMetrik = tabAktif === 'Toko' ? dataToko : tabAktif === 'Lapangan' ? dataLapangan : semuaDataTampil
+
+  const listKasirToko = [...new Set(dataToko.map(t => t.petugas || 'Umum'))]
 
   const getModalAkurat = (trx) => {
     let mod = Number(trx.modal) || 0
@@ -158,7 +192,7 @@ function Laporan() {
   }
 
   const dataTabelTampil = dataMetrik.filter(trx => {
-    if (filterPromo === 'Semua') return true;
+    let passPromo = true;
     if (filterPromo === 'Promo') {
       const adaTeksBonus = trx.bonus_diberikan && trx.bonus_diberikan !== '-';
       let adaBarangDiskon = false;
@@ -173,9 +207,23 @@ function Laporan() {
           return hJual < hModal; 
         });
       }
-      return adaTeksBonus || adaBarangDiskon;
+      passPromo = adaTeksBonus || adaBarangDiskon;
     }
-    return true;
+
+    let passKasir = true;
+    if (tabAktif === 'Toko' && filterKasir !== 'Semua') {
+      passKasir = (trx.petugas || 'Umum') === filterKasir;
+    }
+
+    return passPromo && passKasir;
+  })
+
+  const shiftTampilFiltered = shiftTampil.filter(shift => {
+    if (tabAktif === 'Toko' && filterKasir !== 'Semua') {
+      const namaKasirShift = shift.petugas || shift.kasir || 'Umum'
+      return namaKasirShift === filterKasir
+    }
+    return true
   })
 
   const formatRibuan = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
@@ -183,6 +231,66 @@ function Laporan() {
   const handleRowClick = (trx) => {
     setSelectedTrx(trx)
     setShowModalTrx(true)
+  }
+
+  const cetakStrukUlang = (trx) => {
+    const maxWidth = pengaturanToko.ukuran_kertas === '80mm' ? '76mm' : '48mm'
+    const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
+    const printWindow = window.open('', 'PRINT', 'height=600,width=400')
+    
+    const subTotal = (Number(trx.omset) || 0) + (Number(trx.diskon) || 0);
+    const tanggalFormat = new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+    const htmlContent = `
+      <html>
+        <head>
+          <title>Struk - ${pengaturanToko.nama_toko}</title>
+          <style>
+            @page { margin: 0; size: auto; }
+            body { font-family: 'Courier New', Courier, monospace; width: ${maxWidth}; margin: 0; padding: 0 5px; font-size: ${fontSize}; color: #000; line-height: 1.2; }
+            h2 { text-align: center; margin: 5px 0; font-size: ${pengaturanToko.ukuran_kertas === '80mm' ? '18px' : '14px'}; text-transform: uppercase;}
+            p { margin: 2px 0; } .center { text-align: center; } .divider { border-bottom: 1px dashed #000; margin: 5px 0; }
+            .flex { display: flex; justify-content: space-between; } .bold { font-weight: bold; } .item-name { margin-bottom: 2px; }
+          </style>
+        </head>
+        <body>
+          <h2>${pengaturanToko.nama_toko}</h2>
+          ${pengaturanToko.no_wa ? `<p class="center">WA: ${pengaturanToko.no_wa}</p>` : ''}
+          <div class="divider"></div>
+          <p>Tgl : ${tanggalFormat}</p>
+          <p>Kasir: ${trx.petugas || 'Kasir'}</p>
+          <p>Plg  : ${trx.pelanggan || 'Umum'}</p>
+          <div class="divider"></div>
+          
+          ${trx.items.map(item => `
+            <div>
+              <p class="item-name">${item.nama}</p>
+              <div class="flex">
+                <span>${item.qty} x${(item.jual || 0).toLocaleString('id-ID')}</span>
+                <span>${((item.qty || 0) * (item.jual || 0)).toLocaleString('id-ID')}</span>
+              </div>
+            </div>
+          `).join('')}
+          
+          <div class="divider"></div>
+          <div class="flex"><span>Subtotal:</span><span>${subTotal.toLocaleString('id-ID')}</span></div>
+          ${trx.diskon > 0 ? `<div class="flex"><span>Diskon (${trx.diskon_persen || 0}%):</span><span>-${trx.diskon.toLocaleString('id-ID')}</span></div>` : ''}
+          
+          <div class="divider"></div>
+          <div class="flex bold"><span>TOTAL:</span><span>${(trx.omset || 0).toLocaleString('id-ID')}</span></div>
+          <div class="flex"><span>Metode:</span><span>${trx.metode || 'Tunai'}</span></div>
+          <p class="center mt-2" style="font-size: 9px; font-style: italic;">*Cetak Ulang Arsip Laporan</p>
+          
+          <div class="divider"></div>
+          <p class="center mt-2">Terima Kasih</p>
+          <p class="center">Barang yang sudah dibeli tidak dapat ditukar.</p>
+          <br/><br/><br/><br/><br/>
+        </body>
+      </html>
+    `
+    printWindow.document.write(htmlContent)
+    printWindow.document.close(); printWindow.focus()
+    setTimeout(() => { printWindow.print(); printWindow.close() }, 250)
   }
 
   return (
@@ -196,7 +304,7 @@ function Laporan() {
           <h1 className="text-xl font-bold">Laporan Keuangan</h1>
         </div>
         <div className="flex bg-white/10 rounded-xl p-1 shadow-inner overflow-x-auto w-full sm:w-auto">
-          {['Hari Ini', 'Bulan Ini', 'Semua Waktu'].map(w => (
+          {['Hari Ini', 'Bulan Ini', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
             <button 
               key={w} onClick={() => setFilterWaktu(w)}
               className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all whitespace-nowrap ${filterWaktu === w ? 'bg-indigo-500 text-white shadow-md' : 'text-slate-300 hover:bg-white/20'}`}
@@ -206,6 +314,20 @@ function Laporan() {
           ))}
         </div>
       </div>
+
+      {filterWaktu === 'Pilih Tanggal' && (
+        <div className="bg-white border-b border-slate-200 px-4 py-2 flex flex-wrap justify-center items-center gap-2 md:gap-4 shrink-0 z-10 animate-in slide-in-from-top-2">
+          <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+            <span className="text-xs font-bold text-slate-500">Dari:</span>
+            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="text-xs font-bold bg-white border border-slate-200 rounded px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
+          </div>
+          <span className="text-slate-400 font-bold hidden md:block">Sampai</span>
+          <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+            <span className="text-xs font-bold text-slate-500 md:hidden">Sampai:</span>
+            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="text-xs font-bold bg-white border border-slate-200 rounded px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
+          </div>
+        </div>
+      )}
 
       <div className="bg-white border-b border-slate-200 px-4 py-2 shrink-0 z-10 flex justify-center gap-2">
         {['Toko', 'Lapangan', 'Keduanya'].map(tab => (
@@ -355,17 +477,32 @@ function Laporan() {
           {tabAktif === 'Toko' ? (
             <div className="flex flex-col xl:flex-row gap-6 animate-in slide-in-from-bottom-4">
               <div className="flex-[2] bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[500px]">
-                <div className="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center shrink-0">
+                
+                <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-col md:flex-row md:justify-between md:items-center gap-3 shrink-0">
                   <h3 className="font-bold text-slate-800 flex items-center gap-2"><span>🧾</span> Rincian Transaksi Toko ({dataTabelTampil.length})</h3>
-                  <select 
-                    value={filterPromo}
-                    onChange={(e) => setFilterPromo(e.target.value)}
-                    className="text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-3 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
-                  >
-                    <option value="Semua">Semua Transaksi</option>
-                    <option value="Promo">🎁 Hanya Bonus/Diskon</option>
-                  </select>
+                  <div className="flex items-center gap-2">
+                    <select 
+                      value={filterPromo}
+                      onChange={(e) => setFilterPromo(e.target.value)}
+                      className="text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-3 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
+                    >
+                      <option value="Semua">Semua Transaksi</option>
+                      <option value="Promo">🎁 Hanya Bonus/Diskon</option>
+                    </select>
+                    
+                    <select 
+                      value={filterKasir}
+                      onChange={(e) => setFilterKasir(e.target.value)}
+                      className="text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-3 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
+                    >
+                      <option value="Semua">Semua Kasir</option>
+                      {listKasirToko.map(kasir => (
+                        <option key={kasir} value={kasir}>👤 {kasir}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
+
                 <div className="overflow-x-auto overflow-y-auto flex-1">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="bg-white border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold tracking-wider sticky top-0 z-10">
@@ -411,37 +548,29 @@ function Laporan() {
 
               <div className="flex-1 bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[500px]">
                 <div className="p-4 border-b border-slate-100 bg-emerald-50 shrink-0">
-                  <h3 className="font-black text-emerald-800 flex items-center gap-2"><span>💵</span> Arsip Tutup Shift Kasir</h3>
+                  <h3 className="font-black text-emerald-800 flex items-center gap-2"><span>💵</span> Arsip Tutup Shift Kasir ({shiftTampilFiltered.length})</h3>
                 </div>
                 <div className="p-3 overflow-y-auto flex-1 space-y-3 bg-slate-50/50">
-                  {shiftTampil.length === 0 ? (
-                    <div className="text-center p-6 text-slate-400 font-bold border-2 border-dashed rounded-xl">Belum ada arsip shift.</div>
+                  {shiftTampilFiltered.length === 0 ? (
+                    <div className="text-center p-6 text-slate-400 font-bold border-2 border-dashed rounded-xl">Tidak ada arsip untuk kasir ini.</div>
                   ) : (
-                    shiftTampil.map(shift => (
+                    shiftTampilFiltered.map(shift => (
                       <div key={shift.id} className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                         <div className="flex justify-between items-start mb-2 border-b border-slate-100 pb-2">
                           <div>
-                            <p className="font-bold text-slate-800 text-sm">{shift.kasir}</p>
-                            <p className="text-[10px] font-bold text-slate-400">{new Date(shift.waktu).toLocaleString('id-ID')}</p>
+                            <p className="font-bold text-slate-800 text-sm">{shift.petugas || shift.kasir || 'Kasir'}</p>
+                            <p className="text-[10px] font-bold text-slate-400">{new Date(shift.waktu_tutup || shift.waktu || shift.tanggal).toLocaleString('id-ID')}</p>
                           </div>
-                          <span className={`text-[9px] font-black px-2 py-1 rounded ${shift.selisih < 0 ? 'bg-red-100 text-red-700' : shift.selisih > 0 ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                            {shift.selisih < 0 ? 'MINUS' : shift.selisih > 0 ? 'LEBIH' : 'BALANCE'}
-                          </span>
+                          <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-2 py-1 rounded-md">{shift.total_struk} Transaksi</span>
                         </div>
                         <div className="flex justify-between text-xs mb-1">
-                          <span className="text-slate-500">Setoran Tunai:</span>
+                          <span className="text-slate-500">Setoran Tunai (Fisik):</span>
                           <span className="font-black text-slate-700">Rp {formatRibuan(shift.setoran_tunai)}</span>
                         </div>
                         <div className="flex justify-between text-xs">
-                          <span className="text-slate-500">Saldo QRIS/TF:</span>
-                          <span className="font-black text-indigo-600">Rp {formatRibuan(shift.setoran_non_tunai)}</span>
+                          <span className="text-slate-500">Saldo QRIS & TF:</span>
+                          <span className="font-black text-indigo-600">Rp {formatRibuan((shift.total_qris || 0) + (shift.total_transfer || 0))}</span>
                         </div>
-                        {shift.selisih !== 0 && (
-                          <div className="mt-2 bg-slate-50 p-2 rounded border border-slate-100 text-[10px]">
-                            <span className="font-bold text-slate-500 block mb-0.5">Catatan Kasir:</span>
-                            <span className="text-slate-700 italic">"{shift.keterangan || 'Tidak ada keterangan'}"</span>
-                          </div>
-                        )}
                       </div>
                     ))
                   )}
@@ -510,7 +639,6 @@ function Laporan() {
         </div>
       </div>
 
-      {/* ================= MODAL RINCIAN TRANSAKSI ================= */}
       {showModalTrx && selectedTrx && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[90vh]">
@@ -572,9 +700,22 @@ function Laporan() {
                  )}
               </div>
             </div>
-            <div className="p-4 bg-white border-t border-slate-200 shrink-0">
-              <button onClick={() => setShowModalTrx(false)} className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl transition-colors text-sm">Tutup Rincian</button>
+            
+            <div className="p-4 bg-white border-t border-slate-200 shrink-0 flex gap-3">
+              <button 
+                onClick={() => cetakStrukUlang(selectedTrx)} 
+                className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl transition-colors text-sm shadow-md flex justify-center items-center gap-2"
+              >
+                🖨️ Cetak Struk
+              </button>
+              <button 
+                onClick={() => setShowModalTrx(false)} 
+                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl transition-colors text-sm"
+              >
+                Tutup Rincian
+              </button>
             </div>
+
           </div>
         </div>
       )}

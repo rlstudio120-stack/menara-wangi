@@ -9,14 +9,12 @@ function Setoran() {
   
   const userNama = localStorage.getItem('userNama') || 'Kasir'
   
-  // State Hari Ini
   const [totalTunai, setTotalTunai] = useState(0)
   const [totalQRIS, setTotalQRIS] = useState(0)
   const [totalTransfer, setTotalTransfer] = useState(0)
   const [pengeluaranKasir, setPengeluaranKasir] = useState(0)
   const [trxCount, setTrxCount] = useState(0)
 
-  // Menyimpan data pengeluaran agar bisa ditampilkan sebagai rincian
   const [daftarPengeluaran, setDaftarPengeluaran] = useState([])
 
   const [activeTrxIds, setActiveTrxIds] = useState([])
@@ -24,7 +22,6 @@ function Setoran() {
 
   const [riwayatShift, setRiwayatShift] = useState([])
 
-  // State Modal Pengeluaran
   const [showModalPengeluaran, setShowModalPengeluaran] = useState(false)
   const [formPengeluaran, setFormPengeluaran] = useState({ keterangan: '', nominal: '' })
 
@@ -67,7 +64,6 @@ function Setoran() {
         }
       })
       
-      // Urutkan pengeluaran dari yang terbaru
       listKeluar.sort((a, b) => new Date(b.tanggal) - new Date(a.tanggal))
 
       setPengeluaranKasir(keluarLaci)
@@ -174,9 +170,10 @@ function Setoran() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans relative">
+    // Penambahan h-screen dan overflow-hidden agar halaman terkunci ukurannya
+    <div className="h-screen bg-slate-50 flex flex-col font-sans relative overflow-hidden">
       
-      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 sticky top-0">
+      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 shrink-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
@@ -188,9 +185,10 @@ function Setoran() {
         </div>
       </div>
 
-      <div className="flex-1 p-4 md:p-6 max-w-6xl mx-auto w-full grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="flex-1 p-4 md:p-6 max-w-6xl mx-auto w-full grid grid-cols-1 lg:grid-cols-2 gap-6 overflow-hidden">
         
-        <div className="space-y-4">
+        {/* Kolom Kiri disetel agar scrollable sendiri jika panjang */}
+        <div className="space-y-4 overflow-y-auto pr-2 pb-4">
           <h2 className="text-lg font-bold text-slate-800">Status Transaksi Berjalan</h2>
           
           <div className="grid grid-cols-3 gap-3">
@@ -220,7 +218,6 @@ function Setoran() {
               </button>
             </div>
 
-            {/* DAFTAR RINCIAN PENGELUARAN YANG DILAKUKAN HARI INI */}
             {daftarPengeluaran.length > 0 && (
               <div className="mb-4 space-y-2 max-h-32 overflow-y-auto pr-1">
                 {daftarPengeluaran.map(p => (
@@ -260,7 +257,8 @@ function Setoran() {
           </div>
         </div>
 
-        <div className="space-y-4 flex flex-col h-full">
+        {/* Kolom Kanan dibatasi h-full & overflow-hidden, kotak arsip flex-1 & overflow-y-auto */}
+        <div className="space-y-4 flex flex-col h-full overflow-hidden">
           <h2 className="text-lg font-bold text-slate-800">Arsip Tutup Shift / Setoran</h2>
           
           <div className="bg-white flex-1 rounded-2xl shadow-sm border border-slate-200 p-4 overflow-y-auto">
@@ -296,8 +294,6 @@ function Setoran() {
 
       </div>
 
-      {/* ================= MODAL INPUT PENGELUARAN TOKO ================= */}
-      {/* PENGGUNAAN CLASS FIXED AGAR TIDAK TENGGELAM SAAT DI-SCROLL */}
       {showModalPengeluaran && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">

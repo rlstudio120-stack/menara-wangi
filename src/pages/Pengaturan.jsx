@@ -12,23 +12,30 @@ function Pengaturan() {
     no_wa: '08123456789',
     logo_url: '',
     ukuran_kertas: '58mm',
-    target_bonus_outlet: 100,
 
-    limit_stok_kritis: 10,
+    // --- PENGATURAN KASIR ---
+    limit_stok_kritis_bibit: 10,
+    limit_stok_kritis_botol: 10,
     kelipatan_poin_ml: 10, 
     gaji_pokok_kasir: 500000,
     uang_makan_harian: 15000,
     bonus_omset_bulanan: 100000,
     target_omset_bulanan: 15000000,
-
     izin_pengeluaran: false,
 
+    // --- HRD SALES ---
     gaji_pokok_sales: 2500000,
     uang_makan_sales: 15000,
     syarat_um_sales_harian: 1500000,
     target_sales_t1: 50000000, bonus_sales_t1: 1500000,
     target_sales_t2: 40000000, bonus_sales_t2: 1000000,
     target_sales_t3: 35000000, bonus_sales_t3: 700000,
+
+    // --- TARGET BONUS OUTLET (LAPANGAN) ---
+    mode_bonus_outlet: 'Global', // 'Global' (Bebas) atau 'Spesifik'
+    target_bonus_global: 100,
+    target_bonus_roll: 10,
+    target_bonus_spray: 10
   })
 
   useEffect(() => {
@@ -45,9 +52,16 @@ function Pengaturan() {
         dataBaru = { ...dataBaru, ...docToko.data() }
         if (!docToko.data().ukuran_kertas) dataBaru.ukuran_kertas = '58mm'
       }
+      
       if (docBonus.exists()) {
-        dataBaru.target_bonus_outlet = docBonus.data().target || 100
+        const bd = docBonus.data()
+        dataBaru.mode_bonus_outlet = bd.mode_bonus_outlet || 'Global'
+        // Migrasi data lama (target_bonus_outlet menjadi target_bonus_global)
+        dataBaru.target_bonus_global = bd.target_bonus_global || bd.target || 100
+        dataBaru.target_bonus_roll = bd.target_bonus_roll || 10
+        dataBaru.target_bonus_spray = bd.target_bonus_spray || 10
       }
+      
       if (docPoin.exists()) {
         dataBaru.kelipatan_poin_ml = docPoin.data().kelipatan_poin_ml || 10
       }
@@ -55,11 +69,15 @@ function Pengaturan() {
         dataBaru.izin_pengeluaran = docFitur.data().izin_pengeluaran || false
       }
       if (docKasir.exists()) {
-        dataBaru.limit_stok_kritis = docKasir.data().limit_stok_kritis || 10
-        dataBaru.gaji_pokok_kasir = docKasir.data().gaji_pokok_kasir || 500000
-        dataBaru.uang_makan_harian = docKasir.data().uang_makan_harian || 15000
-        dataBaru.bonus_omset_bulanan = docKasir.data().bonus_omset_bulanan || 100000
-        dataBaru.target_omset_bulanan = docKasir.data().target_omset_bulanan || 15000000
+        const kd = docKasir.data()
+        // Backward compatibility dengan limit stok lama
+        dataBaru.limit_stok_kritis_bibit = kd.limit_stok_kritis_bibit || kd.limit_stok_kritis || 10
+        dataBaru.limit_stok_kritis_botol = kd.limit_stok_kritis_botol || kd.limit_stok_kritis || 10
+        
+        dataBaru.gaji_pokok_kasir = kd.gaji_pokok_kasir || 500000
+        dataBaru.uang_makan_harian = kd.uang_makan_harian || 15000
+        dataBaru.bonus_omset_bulanan = kd.bonus_omset_bulanan || 100000
+        dataBaru.target_omset_bulanan = kd.target_omset_bulanan || 15000000
       }
       if (docSalesHrd.exists()) {
         const d = docSalesHrd.data()
@@ -93,12 +111,16 @@ function Pengaturan() {
         nama_toko: form.nama_toko, no_wa: form.no_wa, logo_url: form.logo_url, ukuran_kertas: form.ukuran_kertas
       })
       await setDoc(doc(db, 'pengaturan', 'bonus'), { 
-        target: Number(form.target_bonus_outlet)
+        mode_bonus_outlet: form.mode_bonus_outlet,
+        target_bonus_global: Number(form.target_bonus_global),
+        target_bonus_roll: Number(form.target_bonus_roll),
+        target_bonus_spray: Number(form.target_bonus_spray)
       })
       await setDoc(doc(db, 'pengaturan', 'poin'), { kelipatan_poin_ml: Number(form.kelipatan_poin_ml) })
       await setDoc(doc(db, 'pengaturan', 'fitur_sales'), { izin_pengeluaran: form.izin_pengeluaran }) 
       await setDoc(doc(db, 'pengaturan', 'kasir'), {
-        limit_stok_kritis: Number(form.limit_stok_kritis),
+        limit_stok_kritis_bibit: Number(form.limit_stok_kritis_bibit),
+        limit_stok_kritis_botol: Number(form.limit_stok_kritis_botol),
         gaji_pokok_kasir: Number(form.gaji_pokok_kasir),
         uang_makan_harian: Number(form.uang_makan_harian),
         bonus_omset_bulanan: Number(form.bonus_omset_bulanan),
@@ -181,12 +203,25 @@ function Pengaturan() {
                   </label>
                 </div>
               </div>
+              
               <div className="bg-red-50 p-4 rounded-xl border border-red-200">
                 <label className="block text-sm font-bold text-red-800 mb-1">Limit Peringatan Stok Kritis</label>
-                <p className="text-[10px] text-red-600 mb-2">Kasir akan melihat tanda merah jika sisa produk di bawah angka ini.</p>
-                <div className="flex items-center gap-3">
-                  <input type="number" value={form.limit_stok_kritis} onChange={e => setForm({...form, limit_stok_kritis: e.target.value})} className="w-24 bg-white border border-red-300 p-2.5 rounded-lg font-black text-red-800 text-center focus:outline-none focus:ring-2 focus:ring-red-400" />
-                  <span className="text-xs font-bold text-red-700">Pcs / ml</span>
+                <p className="text-[10px] text-red-600 mb-3">Kasir akan melihat peringatan merah jika sisa produk menyentuh angka ini.</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-white p-3 rounded-lg border border-red-200 flex flex-col items-center">
+                    <span className="text-[10px] font-bold text-slate-500 mb-1">BIBIT PARFUM</span>
+                    <div className="flex items-center gap-1">
+                      <input type="number" value={form.limit_stok_kritis_bibit} onChange={e => setForm({...form, limit_stok_kritis_bibit: e.target.value})} className="w-16 bg-red-50 border border-red-300 p-1.5 rounded font-black text-red-800 text-center outline-none" />
+                      <span className="text-[10px] font-bold text-red-700">ml</span>
+                    </div>
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-red-200 flex flex-col items-center">
+                    <span className="text-[10px] font-bold text-slate-500 mb-1">BOTOL KOSONG</span>
+                    <div className="flex items-center gap-1">
+                      <input type="number" value={form.limit_stok_kritis_botol} onChange={e => setForm({...form, limit_stok_kritis_botol: e.target.value})} className="w-16 bg-red-50 border border-red-300 p-1.5 rounded font-black text-red-800 text-center outline-none" />
+                      <span className="text-[10px] font-bold text-red-700">Pcs</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -285,13 +320,59 @@ function Pengaturan() {
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
               <div className="absolute top-0 right-0 bg-amber-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kanvas Lapangan</div>
               <h2 className="text-lg font-black text-amber-600 mb-4 flex items-center gap-2">🎯 Target Lapangan (Barang)</h2>
+              
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <h3 className="text-xs font-black text-slate-800 uppercase mb-2">Target Outlet (Toko)</h3>
-                <p className="text-[10px] text-slate-500 mb-3 font-medium">Berapa akumulasi barang laku agar Outlet dapat bonus?</p>
-                <div className="flex items-center gap-3">
-                  <input type="number" value={form.target_bonus_outlet} onChange={e => setForm({...form, target_bonus_outlet: e.target.value})} className="w-24 bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800 text-center" />
-                  <span className="text-xs font-bold text-slate-600">Pcs / Botol</span>
+                <div className="flex justify-between items-center mb-3">
+                  <h3 className="text-xs font-black text-slate-800 uppercase">Pilih Mode Bonus Outlet</h3>
                 </div>
+                
+                <div className="grid grid-cols-2 gap-2 mb-4">
+                  <div 
+                    onClick={() => setForm({...form, mode_bonus_outlet: 'Global'})}
+                    className={`cursor-pointer border-2 p-3 rounded-xl text-center transition-all ${form.mode_bonus_outlet === 'Global' ? 'bg-amber-100 border-amber-500 text-amber-800 shadow-sm' : 'bg-white border-slate-200 text-slate-500 hover:border-amber-300'}`}
+                  >
+                    <h4 className="font-black text-sm mb-1">Mode Bebas</h4>
+                    <p className="text-[9px] leading-tight">1 Target gabungan untuk dapat bonus bebas.</p>
+                  </div>
+                  <div 
+                    onClick={() => setForm({...form, mode_bonus_outlet: 'Spesifik'})}
+                    className={`cursor-pointer border-2 p-3 rounded-xl text-center transition-all ${form.mode_bonus_outlet === 'Spesifik' ? 'bg-amber-100 border-amber-500 text-amber-800 shadow-sm' : 'bg-white border-slate-200 text-slate-500 hover:border-amber-300'}`}
+                  >
+                    <h4 className="font-black text-sm mb-1">Mode Spesifik</h4>
+                    <p className="text-[9px] leading-tight">Pisah target antara Roll On & Spray.</p>
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-slate-200">
+                  {form.mode_bonus_outlet === 'Global' ? (
+                    <div className="animate-in fade-in zoom-in duration-300">
+                      <p className="text-[10px] text-slate-500 mb-2 font-medium">Berapa total produk terjual (campur) agar outlet berhak memilih 1 Bonus (Bebas Roll/Spray)?</p>
+                      <div className="flex items-center gap-3">
+                        <input type="number" value={form.target_bonus_global} onChange={e => setForm({...form, target_bonus_global: e.target.value})} className="w-24 bg-amber-50 border border-amber-300 p-2.5 rounded-lg font-black text-amber-800 text-center focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                        <span className="text-xs font-bold text-slate-600">Pcs (Total Akumulasi)</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="animate-in fade-in zoom-in duration-300 space-y-3">
+                      <p className="text-[10px] text-slate-500 mb-2 font-medium">Target laku spesifik untuk memicu bonus produk yang sama.</p>
+                      <div className="flex justify-between items-center bg-purple-50 p-2 rounded-lg border border-purple-100">
+                        <span className="text-[10px] font-bold text-purple-800">Target ROLL ON</span>
+                        <div className="flex items-center gap-2">
+                          <input type="number" value={form.target_bonus_roll} onChange={e => setForm({...form, target_bonus_roll: e.target.value})} className="w-16 bg-white border border-purple-300 p-1.5 rounded font-black text-purple-800 text-center outline-none" />
+                          <span className="text-[10px] font-bold text-purple-600 w-10">Pcs</span>
+                        </div>
+                      </div>
+                      <div className="flex justify-between items-center bg-blue-50 p-2 rounded-lg border border-blue-100">
+                        <span className="text-[10px] font-bold text-blue-800">Target SPRAY</span>
+                        <div className="flex items-center gap-2">
+                          <input type="number" value={form.target_bonus_spray} onChange={e => setForm({...form, target_bonus_spray: e.target.value})} className="w-16 bg-white border border-blue-300 p-1.5 rounded font-black text-blue-800 text-center outline-none" />
+                          <span className="text-[10px] font-bold text-blue-600 w-10">Pcs</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
               </div>
             </div>
 

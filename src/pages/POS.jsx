@@ -8,7 +8,6 @@ function POS() {
   const navigate = useNavigate()
   const userNama = localStorage.getItem('userNama') || 'Kasir'
   
-  // ================= 1. STATE DATA UTAMA =================
   const [produkList, setProdukList] = useState([])
   const [pelangganList, setPelangganList] = useState([])
   
@@ -18,7 +17,6 @@ function POS() {
     ukuran_kertas: '58mm'
   })
   
-  // State Pengaturan dari Tahap 1
   const [pengaturanKasir, setPengaturanKasir] = useState({
     limit_stok_kritis: 10,
     kelipatan_poin_ml: 10
@@ -31,23 +29,21 @@ function POS() {
   const [keranjang, setKeranjang] = useState([])
   const [pelangganTerpilih, setPelangganTerpilih] = useState(null)
   
-  // Diskon dalam bentuk Persentase (%)
   const [diskonPersen, setDiskonPersen] = useState('')
-  const [poinDigunakan, setPoinDigunakan] = useState(0) // Mencatat poin yang ditukar
+  const [poinDigunakan, setPoinDigunakan] = useState(0) 
   
   const [holdBills, setHoldBills] = useState([])
 
   const [showModalBayar, setShowModalBayar] = useState(false)
   const [showModalPelanggan, setShowModalPelanggan] = useState(false)
   const [showModalHold, setShowModalHold] = useState(false)
-  const [showModalBonus, setShowModalBonus] = useState(false) // Modal Pilih Bonus
+  const [showModalBonus, setShowModalBonus] = useState(false) 
   
   const [metodeBayar, setMetodeBayar] = useState('Tunai')
   const [uangDiterima, setUangDiterima] = useState('')
 
   const [mobileView, setMobileView] = useState('produk')
 
-  // ================= 2. BACA DATA FIREBASE =================
   useEffect(() => {
     const fetchPengaturan = async () => {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
@@ -81,7 +77,6 @@ function POS() {
     return () => { unsubProduk(); unsubPelanggan() }
   }, [])
 
-  // ================= 3. RUMUS & KALKULASI =================
   const formatRibuan = (angka) => {
     if (!angka) return ''
     const raw = angka.toString().replace(/\D/g, '')
@@ -97,7 +92,6 @@ function POS() {
   const totalModal = keranjang.reduce((total, item) => total + ((item.modal || 0) * (Number(item.qty) || 0)), 0)
   const totalUp = keranjang.reduce((total, item) => total + ((item.up || 0) * (Number(item.qty) || 0)), 0)
 
-  // Perhitungan Diskon Persentase
   const persenAktif = Number(diskonPersen) || 0
   const nominalDiskon = Math.round((subTotal * persenAktif) / 100)
   const grandTotal = subTotal - nominalDiskon
@@ -105,7 +99,6 @@ function POS() {
   const labaKotor = grandTotal - totalModal
   const labaBersihFinal = labaKotor - totalUp 
 
-  // Perhitungan Poin Didapat (Hanya berdasarkan Bibit per X ml)
   const totalCairanBibit = keranjang
     .filter(i => i.kategori === 'Bibit' && !i.isBonus)
     .reduce((sum, i) => sum + (Number(i.qty) || 0), 0)
@@ -113,7 +106,6 @@ function POS() {
   const poinDidapat = Math.floor(totalCairanBibit / pengaturanKasir.kelipatan_poin_ml)
   const poinTersedia = (pelangganTerpilih?.poin || 0) - poinDigunakan
 
-  // ================= 4. LOGIKA KERANJANG & BONUS =================
   const tambahKeKeranjang = (produk) => {
     if (!produk.stok_toko || produk.stok_toko <= 0) {
       return Swal.fire({ icon: 'error', title: 'Stok Habis!', text: 'Stok di etalase toko kosong.' })
@@ -124,7 +116,6 @@ function POS() {
       if (ada.qty + 1 > produk.stok_toko) return Swal.fire({ icon: 'warning', title: 'Limit Stok', text: 'Melebihi sisa stok Toko.' })
       setKeranjang(keranjang.map(item => item.id === produk.id && !item.isBonus ? { ...item, qty: Number(item.qty) + 1 } : item))
     } else {
-      // Default qty = 1 untuk bibit maupun botol sesuai permintaan Owner
       setKeranjang([...keranjang, { ...produk, qty: 1 }])
     }
   }
@@ -132,14 +123,14 @@ function POS() {
   const klaimBonus = (bibit) => {
     setKeranjang([...keranjang, {
       id: 'bonus-' + Date.now(),
-      real_id: bibit.id, // Menyimpan ID asli untuk memotong stok saat bayar
+      real_id: bibit.id,
       nama: `🎁 BONUS: ${bibit.nama} 10ml + Botol 15ml`,
       kategori: 'Bonus',
       jual: 0,
-      modal: (bibit.modal || 0) * 10, // Modal dihitung 10x agar memotong laba
+      modal: (bibit.modal || 0) * 10,
       up: 0,
-      qty: 1, // 1 paket bonus
-      qty_bibit: 10, // Memotong 10ml stok bibit
+      qty: 1, 
+      qty_bibit: 10, 
       isBonus: true
     }])
     setPoinDigunakan(prev => prev + 10)
@@ -148,7 +139,7 @@ function POS() {
   }
 
   const hapusItem = (item) => {
-    if (item.isBonus) setPoinDigunakan(prev => prev - 10) // Kembalikan poin jika bonus dihapus
+    if (item.isBonus) setPoinDigunakan(prev => prev - 10) 
     setKeranjang(keranjang.filter(i => i.id !== item.id))
   }
   
@@ -194,7 +185,6 @@ function POS() {
     setShowModalBayar(true)
   }
 
-  // PECAHAN UANG PINTAR
   const handleTambahUang = (nominal) => {
     const current = parseRibuan(uangDiterima)
     setUangDiterima(formatRibuan(current + nominal))
@@ -223,7 +213,6 @@ function POS() {
     setMobileView('keranjang') 
   }
 
-  // ================= 5. FUNGSI CETAK STRUK THERMAL =================
   const cetakStruk = (dataTrx) => {
     const maxWidth = pengaturanToko.ukuran_kertas === '80mm' ? '76mm' : '48mm'
     const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
@@ -281,14 +270,14 @@ function POS() {
     setTimeout(() => { printWindow.print(); printWindow.close() }, 250)
   }
 
-  const handleProsesBayar = async () => {
-    if (isUangKurang) return
+  // PARAMETER BARU: shouldPrint untuk menentukan print atau hanya simpan
+  const handleProsesBayar = async (shouldPrint = true) => {
+    if (grandTotal > 0 && (isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima))) return
     Swal.showLoading()
 
     try {
       const waktuTrx = new Date()
       
-      // 1. Simpan Transaksi
       await addDoc(collection(db, 'transaksi'), {
         tanggal: waktuTrx.toISOString(),
         sumber: 'Toko (Kasir)', petugas: userNama, metode: metodeBayar,
@@ -299,7 +288,6 @@ function POS() {
         items: keranjang, is_rekapan_shift: false
       })
 
-      // 2. Pemotongan Stok Menggunakan Batch
       const batch = writeBatch(db)
       const stokUpdates = {}
       
@@ -314,8 +302,9 @@ function POS() {
         batch.update(produkRef, { stok_toko: increment(-qtyDeduct) })
       }
 
-      // 3. Update Poin Pelanggan
+      let poinAkhirKalkulasi = 0
       if (pelangganTerpilih) {
+        poinAkhirKalkulasi = pelangganTerpilih.poin + poinDidapat - poinDigunakan
         const pelangganRef = doc(db, 'pelanggan', pelangganTerpilih.id)
         batch.update(pelangganRef, { 
           poin: increment(poinDidapat - poinDigunakan),
@@ -335,8 +324,23 @@ function POS() {
         kembalian: nominalDiterima ? nominalDiterima - grandTotal : 0
       }
       
-      cetakStruk(dataTrxStruk)
-      Swal.fire({ icon: 'success', title: 'Transaksi Berhasil!', text: 'Struk sedang dicetak...' })
+      if (shouldPrint) {
+        cetakStruk(dataTrxStruk)
+      }
+
+      if (pelangganTerpilih && poinAkhirKalkulasi >= 10) {
+        Swal.fire({
+          icon: 'success',
+          title: 'Tersimpan!',
+          html: `${shouldPrint ? 'Struk sedang dicetak...' : 'Data berhasil disimpan.'}<br/><br/>
+                 <div style="background:#dcfce7; padding:15px; border-radius:12px; color:#166534; border: 1px solid #bbf7d0;">
+                   🎉 <b>SELAMAT!</b><br/>Poin <b>${pelangganTerpilih.nama}</b> telah mencapai <b>${poinAkhirKalkulasi} Poin</b>.<br/>
+                   <span style="font-size:12px; font-weight:bold;">Beritahu pelanggan bahwa mereka bisa menukarkan Poin dengan Parfum Gratis sekarang atau di kunjungan berikutnya!</span>
+                 </div>`
+        })
+      } else {
+        Swal.fire({ icon: 'success', title: 'Tersimpan!', text: shouldPrint ? 'Struk sedang dicetak...' : 'Data berhasil disimpan tanpa cetak struk.', timer: 2000, showConfirmButton: false })
+      }
       
       setKeranjang([]); setPelangganTerpilih(null); setDiskonPersen(''); setPoinDigunakan(0)
       setShowModalBayar(false); setUangDiterima(''); setMobileView('produk') 
@@ -344,7 +348,6 @@ function POS() {
     } catch (error) { Swal.fire({ icon: 'error', title: 'Gagal', text: error.message }) }
   }
 
-  // URUTAN PINTAR: Barang kritis/habis otomatis naik ke atas
   const produkTampil = produkList
     .filter(p => {
       const cocokKategori = kategoriAktif === 'Semua' ? true : p.kategori === kategoriAktif
@@ -352,10 +355,8 @@ function POS() {
       return cocokKategori && cocokCari
     })
     .sort((a, b) => {
-      // Habis selalu ditaruh paling bawah
       if (a.stok_toko <= 0 && b.stok_toko > 0) return 1
       if (b.stok_toko <= 0 && a.stok_toko > 0) return -1
-      // Selain itu, urutkan dari stok terkecil (agar yang mau habis tampil duluan)
       return a.stok_toko - b.stok_toko
     })
   
@@ -365,7 +366,6 @@ function POS() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
       <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
@@ -389,7 +389,6 @@ function POS() {
 
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row p-2 gap-2">
         
-        {/* KOLOM KIRI: PRODUK */}
         <div className={`w-full md:w-8/12 h-full flex-col bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${mobileView === 'produk' ? 'flex' : 'hidden md:flex'}`}>
           <div className="p-2 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row gap-2 flex-shrink-0">
             <div className="flex bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
@@ -442,7 +441,6 @@ function POS() {
           </div>
         </div>
 
-        {/* KOLOM KANAN: KERANJANG */}
         <div className={`w-full md:w-4/12 h-full flex-col bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${mobileView === 'keranjang' ? 'flex' : 'hidden md:flex'}`}>
           
           <div className="bg-indigo-50 p-3 border-b border-indigo-100 flex flex-col gap-2 flex-shrink-0">
@@ -455,7 +453,6 @@ function POS() {
               {pelangganTerpilih && <span className="bg-emerald-600 text-white text-[9px] px-2 py-0.5 rounded-full">{pelangganTerpilih.poin} Poin</span>}
             </button>
             
-            {/* AREA POIN AKTIF JIKA ADA PELANGGAN */}
             {pelangganTerpilih && (
               <div className="bg-emerald-50 border border-emerald-200 p-2 rounded-lg mt-1 animate-in fade-in slide-in-from-top-2">
                 <div className="flex justify-between items-center">
@@ -511,12 +508,11 @@ function POS() {
               <span className="text-xs font-bold text-slate-800">Rp {subTotal.toLocaleString('id-ID')}</span>
             </div>
             
-            {/* DISKON PERSENTASE */}
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-bold text-red-500">Diskon (%)</span>
               <div className="flex items-center gap-2">
                 <input type="number" value={diskonPersen} onChange={e => setDiskonPersen(e.target.value)} placeholder="0" max="100" min="0" className="w-16 bg-red-50 text-red-600 border border-red-200 px-2 py-1 rounded-md text-xs font-bold text-center outline-none focus:border-red-400" />
-                <span className="text-xs font-bold text-red-500 bg-red-50 px-2 py-1 rounded-md">- Rp {nominalDiskon.toLocaleString('id-ID')}</span>
+                <span className="text-xs font-bold text-red-500 bg-red-50 px-2 py-1 rounded-md">Rp {nominalDiskon.toLocaleString('id-ID')}</span>
               </div>
             </div>
             
@@ -532,7 +528,6 @@ function POS() {
         </div>
       </div>
 
-      {/* MODAL PEMBAYARAN PINTAR */}
       {showModalBayar && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200">
@@ -546,54 +541,74 @@ function POS() {
                 <span className="font-black text-4xl text-indigo-700">Rp {grandTotal > 0 ? grandTotal.toLocaleString('id-ID') : 0}</span>
               </div>
               
-              <div className="mb-4">
-                <label className="block text-sm font-bold text-slate-600 mb-2">Metode Pembayaran</label>
-                <div className="grid grid-cols-3 gap-2">
-                  <button onClick={() => {setMetodeBayar('Tunai'); setUangDiterima('')}} className={`py-2 rounded-xl font-bold text-sm transition-all border-2 ${metodeBayar === 'Tunai' ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}>💵 Tunai</button>
-                  <button onClick={() => {setMetodeBayar('QRIS'); setUangDiterima(formatRibuan(grandTotal))}} className={`py-2 rounded-xl font-bold text-sm transition-all border-2 ${metodeBayar === 'QRIS' ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}>📱 QRIS</button>
-                  <button onClick={() => {setMetodeBayar('Transfer'); setUangDiterima(formatRibuan(grandTotal))}} className={`py-2 rounded-xl font-bold text-sm transition-all border-2 ${metodeBayar === 'Transfer' ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}>💳 Transfer</button>
+              {grandTotal === 0 ? (
+                <div className="mb-5 bg-emerald-100 text-emerald-800 p-4 rounded-xl font-bold text-center border border-emerald-300 shadow-sm animate-pulse">
+                  🎁 Transaksi Klaim Bonus (Rp 0).<br/>
+                  <span className="text-xs font-medium">Silakan langsung simpan.</span>
                 </div>
-              </div>
-
-              {/* INPUT TUNAI & PECAHAN UANG RUPIAH */}
-              {metodeBayar === 'Tunai' && (
-                <div className="mb-5 animate-in fade-in duration-300">
-                  <label className="block text-sm font-bold text-slate-600 mb-2">Uang Diterima (Rp)</label>
-                  <input type="text" inputMode="numeric" value={uangDiterima} onChange={(e) => setUangDiterima(formatRibuan(e.target.value))} placeholder="Ketik atau tekan tombol uang..." className="w-full bg-slate-50 border border-slate-200 p-4 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-black text-3xl text-slate-800 text-center shadow-inner" />
-                  
-                  {/* Tombol Uang Pintar */}
-                  <div className="grid grid-cols-4 gap-2 mt-3">
-                    {[2000, 5000, 10000, 20000, 50000, 100000].map(nom => (
-                      <button 
-                        key={nom} 
-                        onClick={() => handleTambahUang(nom)} 
-                        className="bg-slate-100 hover:bg-indigo-50 font-bold py-2.5 rounded-lg text-slate-700 hover:text-indigo-700 transition-colors border border-slate-200 text-sm shadow-sm active:scale-95"
-                      >
-                        +{formatRibuan(nom)}
-                      </button>
-                    ))}
-                    <button onClick={() => handleTambahUang(1000)} className="bg-slate-100 font-bold py-2.5 rounded-lg text-slate-700 border border-slate-200 text-sm active:scale-95">+1.000</button>
-                    <button onClick={() => setUangDiterima('')} className="bg-red-50 text-red-500 font-bold py-2.5 rounded-lg border border-red-100 text-sm active:scale-95">Reset</button>
+              ) : (
+                <>
+                  <div className="mb-4">
+                    <label className="block text-sm font-bold text-slate-600 mb-2">Metode Pembayaran</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button onClick={() => {setMetodeBayar('Tunai'); setUangDiterima('')}} className={`py-2 rounded-xl font-bold text-sm transition-all border-2 ${metodeBayar === 'Tunai' ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}>💵 Tunai</button>
+                      <button onClick={() => {setMetodeBayar('QRIS'); setUangDiterima(formatRibuan(grandTotal))}} className={`py-2 rounded-xl font-bold text-sm transition-all border-2 ${metodeBayar === 'QRIS' ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}>📱 QRIS</button>
+                      <button onClick={() => {setMetodeBayar('Transfer'); setUangDiterima(formatRibuan(grandTotal))}} className={`py-2 rounded-xl font-bold text-sm transition-all border-2 ${metodeBayar === 'Transfer' ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'bg-white border-slate-200 text-slate-500'}`}>💳 Transfer</button>
+                    </div>
                   </div>
 
-                  {uangDiterima && (
-                    <div className={`mt-4 p-3 rounded-xl flex justify-between items-center ${isUangKurang ? 'bg-red-50 text-red-700 border-red-200 border' : 'bg-emerald-50 text-emerald-700 border-emerald-200 border'}`}>
-                      <span className="font-bold text-sm">Kembalian</span>
-                      <span className="font-black text-xl">{isUangKurang ? 'Uang Kurang!' : `Rp ${(nominalDiterima - grandTotal).toLocaleString('id-ID')}`}</span>
+                  {metodeBayar === 'Tunai' && (
+                    <div className="mb-5 animate-in fade-in duration-300">
+                      <label className="block text-sm font-bold text-slate-600 mb-2">Uang Diterima (Rp)</label>
+                      <input type="text" inputMode="numeric" value={uangDiterima} onChange={(e) => setUangDiterima(formatRibuan(e.target.value))} placeholder="Ketik atau tekan tombol uang..." className="w-full bg-slate-50 border border-slate-200 p-4 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-black text-3xl text-slate-800 text-center shadow-inner" />
+                      
+                      <div className="grid grid-cols-4 gap-2 mt-3">
+                        {[2000, 5000, 10000, 20000, 50000, 100000].map(nom => (
+                          <button 
+                            key={nom} 
+                            onClick={() => handleTambahUang(nom)} 
+                            className="bg-slate-100 hover:bg-indigo-50 font-bold py-2.5 rounded-lg text-slate-700 hover:text-indigo-700 transition-colors border border-slate-200 text-sm shadow-sm active:scale-95"
+                          >
+                            +{formatRibuan(nom)}
+                          </button>
+                        ))}
+                        <button onClick={() => handleTambahUang(1000)} className="bg-slate-100 font-bold py-2.5 rounded-lg text-slate-700 border border-slate-200 text-sm active:scale-95">+1.000</button>
+                        <button onClick={() => setUangDiterima('')} className="bg-red-50 text-red-500 font-bold py-2.5 rounded-lg border border-red-100 text-sm active:scale-95">Reset</button>
+                      </div>
+
+                      {uangDiterima && (
+                        <div className={`mt-4 p-3 rounded-xl flex justify-between items-center ${isUangKurang ? 'bg-red-50 text-red-700 border-red-200 border' : 'bg-emerald-50 text-emerald-700 border-emerald-200 border'}`}>
+                          <span className="font-bold text-sm">Kembalian</span>
+                          <span className="font-black text-xl">{isUangKurang ? 'Uang Kurang!' : `Rp ${(nominalDiterima - grandTotal).toLocaleString('id-ID')}`}</span>
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+                </>
               )}
 
-              <button onClick={handleProsesBayar} disabled={isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)} className={`w-full py-4 rounded-xl font-bold text-lg shadow-md transition-all mt-2 ${(isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}>
-                🖨️ CETAK STRUK & SIMPAN
-              </button>
+              {/* PEMBAGIAN 2 TOMBOL CETAK & SIMPAN */}
+              <div className="flex gap-2 mt-2">
+                <button 
+                  onClick={() => handleProsesBayar(false)} 
+                  disabled={grandTotal > 0 && (isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima))} 
+                  className={`w-1/3 py-3 rounded-xl font-bold text-sm shadow-md transition-all ${grandTotal > 0 && (isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)) ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-slate-800 hover:bg-slate-900 text-white'}`}
+                >
+                  Simpan Saja
+                </button>
+                <button 
+                  onClick={() => handleProsesBayar(true)} 
+                  disabled={grandTotal > 0 && (isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima))} 
+                  className={`w-2/3 py-3 rounded-xl font-bold text-sm shadow-md transition-all ${grandTotal > 0 && (isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima)) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}
+                >
+                  🖨️ Cetak & Simpan
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* MODAL KLAIM BONUS (TUKAR POIN) */}
       {showModalBonus && (
         <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[80vh]">
@@ -623,7 +638,6 @@ function POS() {
         </div>
       )}
 
-      {/* MODAL HOLD BILL */}
       {showModalHold && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[80vh]">
@@ -650,7 +664,6 @@ function POS() {
         </div>
       )}
 
-      {/* MODAL PELANGGAN MEMBER */}
       {showModalPelanggan && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col h-[80vh]">
