@@ -11,6 +11,11 @@ function Dashboard() {
   const userRole = localStorage.getItem('userRole') || 'Sales'
   const userNama = localStorage.getItem('userNama') || 'Pegawai'
 
+  // VARIABEL IDENTIFIKASI ROLE
+  const isInvestor = userRole === 'Investor'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
+  const isKasir = userRole === 'Kasir'
+
   const [transaksiHariIni, setTransaksiHariIni] = useState([])
   const [pengeluaranHariIni, setPengeluaranHariIni] = useState([])
   const [logoToko, setLogoToko] = useState('')
@@ -40,7 +45,6 @@ function Dashboard() {
   const [omsetSalesBulanIni, setOmsetSalesBulanIni] = useState(0)
   const [tampilModePegawai, setTampilModePegawai] = useState(false)
   
-  // STATE KARTU PINTAR OWNER
   const [viewLaba, setViewLaba] = useState(false)
 
   const hour = new Date().getHours()
@@ -67,6 +71,8 @@ function Dashboard() {
     const fetchPengaturan = async () => {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
       if (docToko.exists()) setLogoToko(docToko.data().logo_url || '')
+
+      if (isInvestor) return // Investor tidak butuh ambil data HRD / Bonus lapangan
 
       const docBonus = await getDoc(doc(db, 'pengaturan', 'bonus'))
       if (docBonus.exists()) {
@@ -104,30 +110,39 @@ function Dashboard() {
 
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr)))
+      
+      // Jika investor, hanya butuh transaksi dari toko
+      if (isInvestor) {
+        setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr) && t.sumber && t.sumber.includes('Toko')))
+      } else {
+        setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr)))
+        const trxSalesSaya = semua.filter(t => t.sumber === 'Kanvas (Lapangan)' && (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
+        setTransaksiSalesAllTime(trxSalesSaya)
 
-      const trxSalesSaya = semua.filter(t => t.sumber === 'Kanvas (Lapangan)' && (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
-      setTransaksiSalesAllTime(trxSalesSaya)
-
-      const trxSayaBulanIni = semua.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase() && t.tanggal.startsWith(currentMonthStr))
-      setOmsetSalesBulanIni(trxSayaBulanIni.reduce((sum, t) => sum + (t.omset || 0), 0))
+        const trxSayaBulanIni = semua.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase() && t.tanggal.startsWith(currentMonthStr))
+        setOmsetSalesBulanIni(trxSayaBulanIni.reduce((sum, t) => sum + (t.omset || 0), 0))
+      }
     })
 
-    const unsubPeng = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
-      const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      setPengeluaranHariIni(semua.filter(p => p.tanggal.startsWith(todayStr)))
-    })
+    let unsubPeng = () => {}; let unsubAbsen = () => {};
 
-    const unsubAbsen = onSnapshot(collection(db, 'absensi'), (snapshot) => {
-      const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      const absenSayaBulanIni = semua.filter(a => a.user === userNama && a.tanggal.startsWith(currentMonthStr))
-      setAbsensiBulanIni(absenSayaBulanIni)
-      const absenHariIni = absenSayaBulanIni.find(a => a.tanggal === todayStr)
-      setStatusAbsenHariIni(absenHariIni || null)
-    })
+    if (!isInvestor) {
+      unsubPeng = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
+        const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+        setPengeluaranHariIni(semua.filter(p => p.tanggal.startsWith(todayStr)))
+      })
+
+      unsubAbsen = onSnapshot(collection(db, 'absensi'), (snapshot) => {
+        const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+        const absenSayaBulanIni = semua.filter(a => a.user === userNama && a.tanggal.startsWith(currentMonthStr))
+        setAbsensiBulanIni(absenSayaBulanIni)
+        const absenHariIni = absenSayaBulanIni.find(a => a.tanggal === todayStr)
+        setStatusAbsenHariIni(absenHariIni || null)
+      })
+    }
 
     return () => { unsubTrx(); unsubPeng(); unsubAbsen() }
-  }, [userNama, todayStr, currentMonthStr])
+  }, [userNama, todayStr, currentMonthStr, isInvestor])
 
   const trxSaleskuHariIni = transaksiHariIni.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
   const omsetSaleskuHariIni = trxSaleskuHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
@@ -135,7 +150,6 @@ function Dashboard() {
   const isUangMakanCairHariIni = omsetSaleskuHariIni >= pengaturanSalesHRD.syarat_um_sales_harian
   const hariMasuk = absensiBulanIni.length
   
-  // PERHITUNGAN PEGAWAI LAPANGAN (Termasuk Owner jika mengaktifkan mode)
   const uangMakanTerkumpulSales = hariMasuk * pengaturanSalesHRD.uang_makan_sales
   const porsiGajiPokokSales = (hariMasuk / totalHariKerja) * pengaturanSalesHRD.gaji_pokok_sales
 
@@ -150,7 +164,6 @@ function Dashboard() {
   }
   const estimasiTotalGajiSales = porsiGajiPokokSales + uangMakanTerkumpulSales + bonusSalesNominal
 
-  // PERHITUNGAN KASIR
   const porsiGajiPokokKasir = (hariMasuk / totalHariKerja) * pengaturanKasir.gaji_pokok_kasir
   const uangMakanTerkumpulKasir = hariMasuk * pengaturanKasir.uang_makan_harian
   const dptBonusOmsetKasir = omsetSalesBulanIni >= pengaturanKasir.target_omset_bulanan
@@ -169,7 +182,7 @@ function Dashboard() {
         }, () => Swal.fire('GPS Ditolak!', 'Izinkan akses lokasi (Location/GPS) di perangkat untuk Absen Masuk!', 'error'))
       } else { Swal.fire('Tidak Mendukung', 'Browser Anda tidak memiliki fitur GPS.', 'error') }
     } else if (!statusAbsenHariIni.waktu_pulang) {
-      const isPegawaiLapangan = userRole === 'Sales' || userRole === 'Owner' || userRole === 'Super Admin';
+      const isPegawaiLapangan = userRole === 'Sales' || isOwner;
       const dapatUangMakan = isPegawaiLapangan ? isUangMakanCairHariIni : true;
       let pesan = 'Jam kerja hari ini telah selesai.'
       
@@ -216,6 +229,11 @@ function Dashboard() {
   const labaLapangan = trxLapanganHariIni.reduce((sum, t) => sum + ((t.omset || 0) - (t.modal || 0)), 0)
   const totalPengeluaran = pengeluaranHariIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
 
+  // ================= KALKULASI INVESTOR HARI INI =================
+  const trxItemsTerjualInvestor = trxTokoHariIni.reduce((sum, trx) => {
+    return sum + (trx.items ? trx.items.reduce((s, i) => s + (Number(i.qty) || 0), 0) : 0)
+  }, 0)
+
   const kategoriMenuOwner = [
     { judul: 'Bagian Kasir', icon: '🛒', menu: [ { title: 'Stok Gudang', desc: 'Produk & Bahan', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' }, { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' }, { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' }, { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' } ] },
     { judul: 'Bagian Lapangan', icon: '🛵', menu: [ { title: 'Kanvas Lapangan', desc: 'Tagih & Titip', icon: '🚗', path: '/kanvas', color: 'from-indigo-400 to-purple-500' }, { title: 'Data Outlet', desc: 'Radar Outlet', icon: '🏪', path: '/outlet', color: 'from-blue-400 to-blue-600' }, { title: 'Rekap Setoran', desc: 'Cek Tagihan', icon: '📝', path: '/rekap-sales', color: 'from-emerald-400 to-teal-500' } ] },
@@ -258,9 +276,8 @@ function Dashboard() {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 -mt-14 relative z-20 space-y-8">
-        {(userRole === 'Owner' || userRole === 'Super Admin') ? (
+        {isOwner ? (
           <>
-            {/* KARTU PINTAR OWNER (KLIK UNTUK MENGUBAH MODE) */}
             <div 
               onClick={() => setViewLaba(!viewLaba)}
               className="bg-white rounded-[32px] p-6 md:p-8 shadow-xl shadow-indigo-100/50 border border-slate-100 relative overflow-hidden flex flex-col items-center text-center cursor-pointer hover:scale-[1.02] transition-transform select-none group"
@@ -307,7 +324,6 @@ function Dashboard() {
               )}
             </div>
 
-            {/* TOGGLE PANEL GAJI OWNER */}
             <div className="flex justify-center mt-2">
               <button 
                 onClick={() => setTampilModePegawai(!tampilModePegawai)}
@@ -419,7 +435,7 @@ function Dashboard() {
             </div>
           </>
 
-        ) : userRole === 'Kasir' ? (
+        ) : isKasir ? (
           <>
             <div className="bg-white rounded-[32px] shadow-xl shadow-teal-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
@@ -471,39 +487,72 @@ function Dashboard() {
             </div>
           </>
 
+        ) : isInvestor ? (
+          
+          /* ================= KARTU PINTAR INVESTOR (HANYA OMSET TOKO FISIK) ================= */
+          <>
+            <div className="bg-white rounded-[32px] p-6 md:p-10 shadow-xl shadow-yellow-100/50 border border-slate-100 relative overflow-hidden flex flex-col items-center text-center">
+              <div className="absolute -right-10 -bottom-10 text-9xl opacity-5">📈</div>
+              <div className="bg-yellow-100 text-yellow-700 text-[10px] font-black uppercase tracking-widest px-4 py-1.5 rounded-full mb-4 border border-yellow-200">
+                 Data Operasional Hari Ini
+              </div>
+              <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Total Omset Toko Fisik</p>
+              <h2 className="text-5xl md:text-6xl font-black text-transparent bg-clip-text tracking-tighter drop-shadow-sm mb-6 bg-gradient-to-br from-yellow-500 to-amber-600">
+                Rp {formatRupiah(omsetTokoHariIni)}
+              </h2>
+              
+              <div className="grid grid-cols-2 w-full gap-4 relative z-10 border-t border-slate-100 pt-6">
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100">
+                  <p className="text-[10px] font-bold uppercase mb-1 text-slate-500">Jumlah Transaksi</p>
+                  <p className="text-2xl font-black text-slate-800">{trxTokoHariIni.length} <span className="text-sm font-bold text-slate-500">Struk</span></p>
+                </div>
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100">
+                  <p className="text-[10px] font-bold uppercase mb-1 text-slate-500">Barang Terjual</p>
+                  <p className="text-2xl font-black text-slate-800">{trxItemsTerjualInvestor} <span className="text-sm font-bold text-slate-500">Pcs</span></p>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-6 rounded-[32px] shadow-sm border border-slate-100 mt-6">
+              <h3 className="font-black text-slate-800 text-lg mb-4 flex items-center gap-2"><span>📂</span> Jalan Pintas Audit</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <button onClick={() => navigate('/laporan')} className="bg-slate-50 hover:bg-white rounded-[24px] p-4 shadow-sm border border-slate-100 hover:shadow-lg hover:border-yellow-200 transition-all hover:-translate-y-1 flex flex-col items-start group relative overflow-hidden text-left">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-yellow-400 to-amber-500 shadow-md flex items-center justify-center text-lg mb-3 text-white transform group-hover:rotate-6 transition-transform">📊</div>
+                  <h4 className="font-extrabold text-slate-800 text-sm leading-tight mb-1">Buka Laporan Keuangan</h4>
+                  <p className="text-[10px] font-bold text-slate-400">Pantau Rincian Laba & Hak Bagi Hasil Anda.</p>
+                </button>
+                <button onClick={() => navigate('/gudang')} className="bg-slate-50 hover:bg-white rounded-[24px] p-4 shadow-sm border border-slate-100 hover:shadow-lg hover:border-blue-200 transition-all hover:-translate-y-1 flex flex-col items-start group relative overflow-hidden text-left">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-500 shadow-md flex items-center justify-center text-lg mb-3 text-white transform group-hover:rotate-6 transition-transform">📦</div>
+                  <h4 className="font-extrabold text-slate-800 text-sm leading-tight mb-1">Cek Stok Barang</h4>
+                  <p className="text-[10px] font-bold text-slate-400">Pantau ketersediaan barang di Toko Fisik.</p>
+                </button>
+              </div>
+            </div>
+          </>
+
         ) : (
+          /* ================= MODE SALES / KANVAS ================= */
           <>
             <div className="bg-white rounded-[32px] shadow-xl shadow-blue-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
-              
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-blue-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
                 <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Absensi GPS & Uang Makan</h2>
-                
                 <div className="flex gap-4 items-center justify-center mb-6 w-full">
-                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1">
-                    <p className="text-[10px] font-bold text-slate-400">Jam Masuk</p>
-                    <p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_masuk || '--:--'}</p>
-                  </div>
-                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1">
-                    <p className="text-[10px] font-bold text-slate-400">Jam Pulang</p>
-                    <p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_pulang || '--:--'}</p>
-                  </div>
+                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1"><p className="text-[10px] font-bold text-slate-400">Jam Masuk</p><p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_masuk || '--:--'}</p></div>
+                  <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1"><p className="text-[10px] font-bold text-slate-400">Jam Pulang</p><p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_pulang || '--:--'}</p></div>
                 </div>
-
                 <div className="w-full text-left mb-6 bg-slate-50 p-3 rounded-xl border border-slate-200">
                   <p className="text-[10px] font-bold text-slate-500 uppercase">Omzet Lapangan Hari Ini</p>
                   <p className="text-xl font-black text-blue-600">Rp {formatRupiah(omsetSaleskuHariIni)} <span className="text-[10px] font-medium text-slate-400">/ Rp {formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian)}</span></p>
-                  
                   {isUangMakanCairHariIni ? (
-                    <p className="text-[10px] font-bold text-emerald-600 mt-1 flex items-center gap-1"><span>✅</span> Syarat Uang Makan Rp {formatRupiah(pengaturanSalesHRD.uang_makan_sales)} Terpenuhi!</p>
+                    <p className="text-[10px] font-bold text-emerald-600 mt-1 flex items-center gap-1"><span>✅</span> Syarat Uang Makan Terpenuhi!</p>
                   ) : (
                     <div className="mt-1">
                       <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden"><div className="bg-blue-500 h-full" style={{ width: `${Math.min((omsetSaleskuHariIni / pengaturanSalesHRD.syarat_um_sales_harian) * 100, 100)}%` }}></div></div>
-                      <p className="text-[10px] font-bold text-red-500 mt-1 flex items-center gap-1"><span>❌</span> Kurang Rp {formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian - omsetSaleskuHariIni)} lagi untuk Uang Makan</p>
+                      <p className="text-[10px] font-bold text-red-500 mt-1 flex items-center gap-1"><span>❌</span> Kurang Rp {formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian - omsetSaleskuHariIni)} lagi</p>
                     </div>
                   )}
                 </div>
-
                 <button onClick={handleAbsen} disabled={statusAbsenHariIni?.waktu_pulang} className={`w-full py-4 rounded-2xl font-black shadow-lg transition-transform hover:scale-105 active:scale-95 disabled:scale-100 disabled:opacity-50 disabled:cursor-not-allowed ${!statusAbsenHariIni ? 'bg-blue-600 text-white' : statusAbsenHariIni && !statusAbsenHariIni.waktu_pulang ? 'bg-amber-500 text-white' : 'bg-slate-300 text-slate-500'}`}>
                   {!statusAbsenHariIni ? '📸 ABSEN MASUK SEKARANG' : statusAbsenHariIni && !statusAbsenHariIni.waktu_pulang ? '👋 ABSEN PULANG' : 'SELESAI BEKERJA HARI INI'}
                 </button>
@@ -511,45 +560,25 @@ function Dashboard() {
 
               <div className="p-6 md:p-8 flex-[1.5] bg-slate-50 relative overflow-hidden flex flex-col justify-center">
                 <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Lapangan Bulan Ini</h2>
-                
                 <div className="space-y-3 mb-4 relative z-10">
-                  <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-2">
-                    <span className="font-bold text-slate-600">Gaji Pokok Lapangan ({hariMasuk}/{totalHariKerja} hr)</span>
-                    <span className="font-black text-slate-800">Rp {formatRupiah(porsiGajiPokokSales)}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-2">
-                    <span className="font-bold text-slate-600 flex flex-col">Uang Makan <span className="text-[9px] text-slate-400 font-medium">Berdasarkan syarat omset harian</span></span>
-                    <span className="font-black text-amber-600">Rp {formatRupiah(uangMakanTerkumpulSales)}</span>
-                  </div>
-                  
+                  <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-2"><span className="font-bold text-slate-600">Gaji Pokok Lapangan ({hariMasuk}/{totalHariKerja} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(porsiGajiPokokSales)}</span></div>
+                  <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-2"><span className="font-bold text-slate-600 flex flex-col">Uang Makan <span className="text-[9px] text-slate-400 font-medium">Sesuai absen harian</span></span><span className="font-black text-amber-600">Rp {formatRupiah(uangMakanTerkumpulSales)}</span></div>
                   <div className="pt-2">
                     <div className="flex justify-between items-end mb-2">
                       <span className="font-bold text-slate-600 text-xs">Pencapaian Omset: <span className="text-blue-700 font-black">Rp {formatRupiah(omsetSalesBulanIni)}</span></span>
                       {tierDicapai > 0 && <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-[10px] font-black border border-emerald-300">✅ TIER {tierDicapai} TERCAPAI</span>}
                     </div>
-                    
                     <div className="space-y-2">
-                      <div className={`p-2 rounded-lg border text-xs flex justify-between items-center ${tierDicapai >= 3 ? 'bg-indigo-50 border-indigo-200' : 'bg-white border-slate-200 opacity-50'}`}>
-                        <span className="font-bold text-slate-500">Tier 3 (Rp {formatRupiah(pengaturanSalesHRD.target_sales_t3)})</span>
-                        <span className={`font-black ${tierDicapai >= 3 ? 'text-indigo-600' : 'text-slate-400'}`}>+ Rp {formatRupiah(pengaturanSalesHRD.bonus_sales_t3)}</span>
-                      </div>
-                      <div className={`p-2 rounded-lg border text-xs flex justify-between items-center ${tierDicapai >= 2 ? 'bg-indigo-50 border-indigo-200' : 'bg-white border-slate-200 opacity-50'}`}>
-                        <span className="font-bold text-slate-500">Tier 2 (Rp {formatRupiah(pengaturanSalesHRD.target_sales_t2)})</span>
-                        <span className={`font-black ${tierDicapai >= 2 ? 'text-indigo-600' : 'text-slate-400'}`}>+ Rp {formatRupiah(pengaturanSalesHRD.bonus_sales_t2)}</span>
-                      </div>
-                      <div className={`p-2 rounded-lg border text-xs flex justify-between items-center ${tierDicapai >= 1 ? 'bg-indigo-100 border-indigo-300 shadow-sm' : 'bg-white border-slate-200 opacity-50'}`}>
-                        <span className="font-bold text-indigo-800">Tier 1 (Rp {formatRupiah(pengaturanSalesHRD.target_sales_t1)})</span>
-                        <span className={`font-black ${tierDicapai >= 1 ? 'text-indigo-700' : 'text-slate-400'}`}>+ Rp {formatRupiah(pengaturanSalesHRD.bonus_sales_t1)}</span>
-                      </div>
+                      <div className={`p-2 rounded-lg border text-xs flex justify-between items-center ${tierDicapai >= 3 ? 'bg-indigo-50 border-indigo-200' : 'bg-white border-slate-200 opacity-50'}`}><span className="font-bold text-slate-500">Tier 3 (Rp {formatRupiah(pengaturanSalesHRD.target_sales_t3)})</span><span className={`font-black ${tierDicapai >= 3 ? 'text-indigo-600' : 'text-slate-400'}`}>+ Rp {formatRupiah(pengaturanSalesHRD.bonus_sales_t3)}</span></div>
+                      <div className={`p-2 rounded-lg border text-xs flex justify-between items-center ${tierDicapai >= 2 ? 'bg-indigo-50 border-indigo-200' : 'bg-white border-slate-200 opacity-50'}`}><span className="font-bold text-slate-500">Tier 2 (Rp {formatRupiah(pengaturanSalesHRD.target_sales_t2)})</span><span className={`font-black ${tierDicapai >= 2 ? 'text-indigo-600' : 'text-slate-400'}`}>+ Rp {formatRupiah(pengaturanSalesHRD.bonus_sales_t2)}</span></div>
+                      <div className={`p-2 rounded-lg border text-xs flex justify-between items-center ${tierDicapai >= 1 ? 'bg-indigo-100 border-indigo-300 shadow-sm' : 'bg-white border-slate-200 opacity-50'}`}><span className="font-bold text-indigo-800">Tier 1 (Rp {formatRupiah(pengaturanSalesHRD.target_sales_t1)})</span><span className={`font-black ${tierDicapai >= 1 ? 'text-indigo-700' : 'text-slate-400'}`}>+ Rp {formatRupiah(pengaturanSalesHRD.bonus_sales_t1)}</span></div>
                     </div>
                   </div>
                 </div>
-
                 <div className="flex justify-between items-end relative z-10 pt-3 border-t border-slate-300 mt-2">
                   <span className="font-black text-slate-800">TOTAL DITERIMA</span>
                   <span className="font-black text-3xl text-indigo-700">Rp {formatRupiah(estimasiTotalGajiSales)}</span>
                 </div>
-                
               </div>
             </div>
 
@@ -567,7 +596,6 @@ function Dashboard() {
             </div>
           </>
         )}
-
       </div>
     </div>
   )

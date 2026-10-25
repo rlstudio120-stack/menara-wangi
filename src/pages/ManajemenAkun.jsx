@@ -21,7 +21,7 @@ function ManajemenAkun() {
     username: '',
     password: '',
     nama_lengkap: '',
-    no_hp: '', // TAMBAHAN BARU
+    no_hp: '', 
     role: 'Kasir',
     status: 'Aktif'
   })
@@ -46,7 +46,7 @@ function ManajemenAkun() {
       username: user.username,
       password: '', 
       nama_lengkap: user.nama_lengkap,
-      no_hp: user.no_hp || '', // Ambil No HP jika ada
+      no_hp: user.no_hp || '', 
       role: user.role,
       status: user.status
     })
@@ -70,7 +70,6 @@ function ManajemenAkun() {
         const userCred = await createUserWithEmailAndPassword(secondaryAuth, formatEmail, form.password)
         const uid = userCred.user.uid
         
-        // 1. Simpan ke database Akun Login
         await setDoc(doc(db, 'users', uid), {
           uid: uid,
           username: usernameBersih,
@@ -81,7 +80,6 @@ function ManajemenAkun() {
           dibuat_pada: new Date().toISOString()
         })
 
-        // 2. SINKRONISASI OTOMATIS: Jika dia Sales, langsung buatkan profilnya di database Sales!
         if (form.role === 'Sales') {
           await setDoc(doc(db, 'sales', uid), {
             nama: form.nama_lengkap,
@@ -96,7 +94,6 @@ function ManajemenAkun() {
         Swal.fire('Akun Tercipta!', `Akun <b>${form.nama_lengkap}</b> berhasil ditambahkan. Anda tetap berada di halaman ini.`, 'success')
 
       } else {
-        // Mode Edit
         await updateDoc(doc(db, 'users', activeId), {
           nama_lengkap: form.nama_lengkap,
           no_hp: form.no_hp,
@@ -104,7 +101,6 @@ function ManajemenAkun() {
           status: form.status
         })
 
-        // SINKRONISASI OTOMATIS: Update juga data di database Sales (gunakan merge agar histori kinerjanya tidak hilang)
         if (form.role === 'Sales') {
           await setDoc(doc(db, 'sales', activeId), {
             nama: form.nama_lengkap,
@@ -146,12 +142,20 @@ function ManajemenAkun() {
     return cocokPencarian && cocokHakAkses
   })
 
+  // FUNGSI UNTUK MENDAPATKAN WARNA BADGE SESUAI ROLE
+  const getRoleBadge = (role) => {
+    if (role === 'Owner') return 'bg-amber-100 text-amber-700'
+    if (role === 'Investor') return 'bg-yellow-100 text-yellow-700 border border-yellow-300'
+    if (role === 'Kasir') return 'bg-emerald-100 text-emerald-700'
+    return 'bg-purple-100 text-purple-700' // Sales
+  }
+
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
       <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Manajemen Akun Pegawai</h1>
+          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Manajemen Akun</h1>
         </div>
         <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-5 py-2 rounded-xl font-bold shadow-md hover:scale-105 transition-all">+ Akun Baru</button>
       </div>
@@ -185,7 +189,7 @@ function ManajemenAkun() {
                 </div>
                 <span className="text-4xl drop-shadow-lg transform -rotate-12">👑</span>
               </div>
-              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Anda bebas menambah, mengedit, atau memblokir akun Pegawai Anda.</p>
+              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Anda bebas menambah, mengedit, atau memblokir akun Pegawai dan Investor.</p>
             </div>
           )}
 
@@ -193,7 +197,7 @@ function ManajemenAkun() {
             <div key={user.id} className={`bg-white rounded-2xl shadow-sm border p-5 flex flex-col justify-between transition-all ${user.status === 'Nonaktif' ? 'border-red-300 bg-red-50/30 grayscale-[50%]' : 'border-slate-200'}`}>
               <div>
                 <div className="flex justify-between items-start mb-3">
-                  <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${user.role === 'Owner' ? 'bg-amber-100 text-amber-700' : user.role === 'Kasir' ? 'bg-emerald-100 text-emerald-700' : 'bg-purple-100 text-purple-700'}`}>
+                  <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider ${getRoleBadge(user.role)}`}>
                     {user.role}
                   </span>
                   <span className={`text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer ${user.status === 'Aktif' ? 'bg-blue-100 text-blue-700 hover:bg-blue-200' : 'bg-red-100 text-red-700 hover:bg-red-200'}`} onClick={() => toggleStatus(user)} title="Klik untuk mengubah status">
@@ -203,7 +207,6 @@ function ManajemenAkun() {
                 </div>
                 <h3 className="font-black text-slate-800 text-lg">{user.nama_lengkap}</h3>
                 <p className="text-sm font-bold text-slate-500 mb-1">🔑 @{user.username}</p>
-                {/* Menampilkan No HP di Kartu Profil jika ada */}
                 {user.no_hp && <p className="text-xs font-bold text-slate-400">📱 {user.no_hp}</p>}
               </div>
               
@@ -215,7 +218,6 @@ function ManajemenAkun() {
         </div>
       </div>
 
-      {/* MODAL INPUT */}
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200">
@@ -232,6 +234,8 @@ function ManajemenAkun() {
                     {isSuperAdmin && <option value="Owner">Owner (Klien Anda)</option>}
                     <option value="Kasir">Kasir Toko</option>
                     <option value="Sales">Sales Kanvas</option>
+                    {/* TAMBAHAN ROLE INVESTOR */}
+                    <option value="Investor">Investor</option>
                   </select>
                 </div>
                 <div>
@@ -248,7 +252,6 @@ function ManajemenAkun() {
                 <input type="text" value={form.nama_lengkap} onChange={e => setForm({...form, nama_lengkap: e.target.value})} placeholder="Contoh: Budi Jatmiko" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
               </div>
               
-              {/* INPUT BARU: NOMOR HP */}
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Nomor WhatsApp / HP</label>
                 <input type="tel" value={form.no_hp} onChange={e => setForm({...form, no_hp: e.target.value})} placeholder="0812xxxx" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />

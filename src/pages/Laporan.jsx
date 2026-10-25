@@ -7,6 +7,9 @@ function Laporan() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Sales'
   
+  const isInvestor = userRole === 'Investor'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
+  
   const [transaksiList, setTransaksiList] = useState([])
   const [logShift, setLogShift] = useState([])
   const [pengeluaranTokoList, setPengeluaranTokoList] = useState([])
@@ -16,8 +19,8 @@ function Laporan() {
   const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
   
   const [filterWaktu, setFilterWaktu] = useState('Bulan Ini')
-  const [startDate, setStartDate] = useState('') // FILTER TANGGAL MULAI
-  const [endDate, setEndDate] = useState('')     // FILTER TANGGAL AKHIR
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
   
   const [tabAktif, setTabAktif] = useState('Toko') 
   const [filterPromo, setFilterPromo] = useState('Semua') 
@@ -26,6 +29,11 @@ function Laporan() {
 
   const [showModalTrx, setShowModalTrx] = useState(false)
   const [selectedTrx, setSelectedTrx] = useState(null)
+
+  // Kunci Tab Toko untuk Investor
+  useEffect(() => {
+    if (isInvestor) setTabAktif('Toko')
+  }, [isInvestor])
 
   useEffect(() => {
     const fetchToko = async () => {
@@ -66,20 +74,19 @@ function Laporan() {
     return () => { unsubTrx(); unsubShift(); unsubPengToko(); unsubPengSales(); unsubProduk() }
   }, [])
 
-  if (userRole !== 'Owner' && userRole !== 'Super Admin') {
+  if (!isOwner && !isInvestor) {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
         <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-sm w-full border border-red-100">
           <div className="text-5xl mb-4">⛔</div>
           <h1 className="text-xl font-bold mb-2">Akses Terlarang</h1>
-          <p className="text-sm text-slate-500 mb-6">Hanya Owner yang dapat melihat rincian Laba dan Laporan Keuangan.</p>
+          <p className="text-sm text-slate-500 mb-6">Hanya Owner dan Investor yang dapat melihat rincian Laporan Keuangan.</p>
           <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold">Kembali</button>
         </div>
       </div>
     )
   }
 
-  // LOGIKA PINTAR FILTER WAKTU (HARI, BULAN, RENTANG TANGGAL)
   const getFilteredData = (dataArray, dateKey = 'tanggal', fallbackKey = 'waktu') => {
     const hariIni = new Date()
     return dataArray.filter(item => {
@@ -87,12 +94,8 @@ function Laporan() {
       if (!tglString) return true
       const tglItem = new Date(tglString)
       
-      if (filterWaktu === 'Hari Ini') {
-        return tglItem.toDateString() === hariIni.toDateString()
-      }
-      if (filterWaktu === 'Bulan Ini') {
-        return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
-      }
+      if (filterWaktu === 'Hari Ini') return tglItem.toDateString() === hariIni.toDateString()
+      if (filterWaktu === 'Bulan Ini') return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
       if (filterWaktu === 'Pilih Tanggal') {
         if (!startDate && !endDate) return true 
         const tTime = tglItem.getTime()
@@ -100,7 +103,7 @@ function Laporan() {
         const eTime = endDate ? new Date(endDate).setHours(23,59,59,999) : Infinity
         return tTime >= sTime && tTime <= eTime
       }
-      return true // Semua Waktu
+      return true 
     })
   }
 
@@ -132,14 +135,17 @@ function Laporan() {
   }
 
   const totalOmset = dataMetrik.reduce((sum, item) => sum + (Number(item.omset) || 0), 0)
-  const totalModal = dataMetrik.reduce((sum, item) => sum + getModalAkurat(item), 0)
-  const totalLabaKotor = totalOmset - totalModal 
-  
+  const totalModalAsli = dataMetrik.reduce((sum, item) => sum + getModalAkurat(item), 0)
   const totalLabaUp = dataMetrik.reduce((sum, item) => sum + (Number(item.dana_operasional) || 0), 0)
+  
+  // === KALKULASI KHUSUS INVESTOR ===
+  const totalModalInvestor = totalModalAsli + totalLabaUp
+  const totalLabaBersihInvestor = totalOmset - totalModalInvestor
+  const totalHakInvestor = totalLabaBersihInvestor * 0.4
+
+  const totalLabaKotor = totalOmset - totalModalAsli 
   const totalLabaBersih = dataMetrik.reduce((sum, item) => {
-    if (item.sumber === 'Kanvas (Lapangan)') {
-      return sum + ((Number(item.omset) || 0) - getModalAkurat(item))
-    }
+    if (item.sumber === 'Kanvas (Lapangan)') return sum + ((Number(item.omset) || 0) - getModalAkurat(item))
     return sum + (Number(item.laba_bersih) || 0)
   }, 0)
   
@@ -162,19 +168,15 @@ function Laporan() {
       if (trx.items && Array.isArray(trx.items)) {
         trx.items.forEach(item => {
           const qty = Number(item.qty) || 0
-          
           if (qty > 0) {
             const hargaJual = Number(item.jual) || 0
             let hargaModal = Number(item.modal) || 0
-            
             if (hargaModal === 0) {
               const prodMatched = produkList.find(p => p.nama === item.nama)
               if (prodMatched) hargaModal = Number(prodMatched.modal) || 0
             }
-
             const itemOmset = hargaJual * qty
             const itemLaba = (hargaJual - hargaModal) * qty 
-            
             const isPromoBonus = hargaJual < hargaModal
 
             const namaItem = (item.nama || '').toLowerCase()
@@ -301,7 +303,7 @@ function Laporan() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors shrink-0">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold">Laporan Keuangan</h1>
+          <h1 className="text-xl font-bold">Laporan Keuangan {isInvestor && '(Investor)'}</h1>
         </div>
         <div className="flex bg-white/10 rounded-xl p-1 shadow-inner overflow-x-auto w-full sm:w-auto">
           {['Hari Ini', 'Bulan Ini', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
@@ -329,30 +331,56 @@ function Laporan() {
         </div>
       )}
 
-      <div className="bg-white border-b border-slate-200 px-4 py-2 shrink-0 z-10 flex justify-center gap-2">
-        {['Toko', 'Lapangan', 'Keduanya'].map(tab => (
-          <button 
-            key={tab} onClick={() => setTabAktif(tab)}
-            className={`px-6 py-2 rounded-full text-sm font-black transition-all ${tabAktif === tab ? 'bg-slate-800 text-white shadow-md' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}
-          >
-            {tab === 'Keduanya' ? '🌍 ' : tab === 'Toko' ? '🏪 ' : '🛵 '}
-            {tab}
-          </button>
-        ))}
-      </div>
+      {/* SEMBUNYIKAN TAB JIKA INVESTOR */}
+      {!isInvestor && (
+        <div className="bg-white border-b border-slate-200 px-4 py-2 shrink-0 z-10 flex justify-center gap-2">
+          {['Toko', 'Lapangan', 'Keduanya'].map(tab => (
+            <button 
+              key={tab} onClick={() => setTabAktif(tab)}
+              className={`px-6 py-2 rounded-full text-sm font-black transition-all ${tabAktif === tab ? 'bg-slate-800 text-white shadow-md' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}
+            >
+              {tab === 'Keduanya' ? '🌍 ' : tab === 'Toko' ? '🏪 ' : '🛵 '}
+              {tab}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
         <div className="max-w-7xl mx-auto space-y-6">
           
-          {tabAktif === 'Toko' && (
+          {/* ================= METRIK TOKO UNTUK INVESTOR ================= */}
+          {tabAktif === 'Toko' && isInvestor && (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Omset Toko</p>
+                <h2 className="text-xl font-black text-slate-800">Rp {formatRibuan(totalOmset)}</h2>
+              </div>
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Penjualan</p>
+                <h2 className="text-xl font-black text-red-500">Rp {formatRibuan(totalModalInvestor)}</h2>
+              </div>
+              <div className="bg-blue-50/50 p-4 rounded-2xl shadow-sm border border-blue-200">
+                <p className="text-[10px] font-bold text-blue-600 uppercase tracking-widest mb-1">Laba Bersih</p>
+                <h2 className="text-xl font-black text-blue-700">Rp {formatRibuan(totalLabaBersihInvestor)}</h2>
+              </div>
+              <div className="bg-emerald-50/80 p-4 rounded-2xl shadow-sm border-2 border-emerald-300 transform scale-105">
+                <p className="text-[10px] font-bold text-emerald-700 uppercase tracking-widest mb-1">Hak Investor (40%)</p>
+                <h2 className="text-xl font-black text-emerald-700">Rp {formatRibuan(totalHakInvestor)}</h2>
+              </div>
+            </div>
+          )}
+
+          {/* ================= METRIK TOKO UNTUK OWNER ================= */}
+          {tabAktif === 'Toko' && !isInvestor && (
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
               <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200">
                 <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-1">Omset</p>
                 <h2 className="text-lg font-black text-slate-800">Rp {formatRibuan(totalOmset)}</h2>
               </div>
               <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200">
-                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal</p>
-                <h2 className="text-lg font-black text-red-500">Rp {formatRibuan(totalModal)}</h2>
+                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Asli</p>
+                <h2 className="text-lg font-black text-red-500">Rp {formatRibuan(totalModalAsli)}</h2>
               </div>
               <div className="bg-amber-50/50 p-3 rounded-2xl shadow-sm border border-amber-200">
                 <p className="text-[9px] font-bold text-amber-600 uppercase tracking-widest mb-1">Laba Up</p>
@@ -378,7 +406,7 @@ function Laporan() {
             </div>
           )}
 
-          {tabAktif === 'Lapangan' && (
+          {tabAktif === 'Lapangan' && !isInvestor && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
               <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
                 <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-1">Omset Lapangan</p>
@@ -386,7 +414,7 @@ function Laporan() {
               </div>
               <div className="bg-white p-4 md:p-5 rounded-2xl shadow-sm border border-slate-200">
                 <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Lapangan</p>
-                <h2 className="text-xl font-black text-red-500">Rp {formatRibuan(totalModal)}</h2>
+                <h2 className="text-xl font-black text-red-500">Rp {formatRibuan(totalModalAsli)}</h2>
               </div>
               <div className="bg-red-50 p-4 md:p-5 rounded-2xl shadow-sm border border-red-200">
                 <p className="text-[9px] font-bold text-red-600 uppercase tracking-widest mb-1">Pengeluaran Lapangan</p>
@@ -400,7 +428,7 @@ function Laporan() {
             </div>
           )}
 
-          {tabAktif === 'Keduanya' && (
+          {tabAktif === 'Keduanya' && !isInvestor && (
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-4 gap-4 animate-in fade-in slide-in-from-bottom-2">
               <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Omset Gabungan</p>
@@ -420,56 +448,6 @@ function Laporan() {
                 <p className="text-[10px] font-bold text-indigo-200 uppercase tracking-widest mb-1">Laba Super Bersih</p>
                 <h2 className="text-2xl font-black text-white">Rp {formatRibuan(hakOwnerGlobalBruto - totalPengeluaranGlobal)}</h2>
                 <p className="text-[10px] text-indigo-300 mt-1">Hak Bruto - Pengeluaran Global</p>
-              </div>
-            </div>
-          )}
-
-          {tabAktif === 'Lapangan' && (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 animate-in zoom-in duration-300">
-              <div className="bg-white rounded-2xl shadow-sm border border-blue-200 p-4 relative overflow-hidden">
-                <div className="absolute -right-4 -bottom-4 text-7xl opacity-5">💦</div>
-                <h3 className="font-black text-blue-800 text-sm uppercase tracking-widest mb-4 flex items-center gap-2 relative z-10"><span>💦</span> Kategori SPRAY</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 relative z-10">
-                  <div className="bg-blue-50 p-3 rounded-xl border border-blue-100 flex flex-col justify-center">
-                    <p className="text-[9px] font-bold text-blue-500 uppercase mb-0.5">Total Keluar</p>
-                    <p className="font-black text-blue-900 text-lg">{pcsSpray} <span className="text-[9px]">Pcs</span></p>
-                  </div>
-                  <div className="bg-rose-50 p-3 rounded-xl border border-rose-100 flex flex-col justify-center">
-                    <p className="text-[9px] font-bold text-rose-500 uppercase mb-0.5" title="Terjual di bawah modal (Gratis/Diskon)">Bonus/Diskon</p>
-                    <p className="font-black text-rose-700 text-lg">{bonusSpray} <span className="text-[9px]">Pcs</span></p>
-                  </div>
-                  <div className="bg-blue-50 p-3 rounded-xl border border-blue-100 flex flex-col justify-center">
-                    <p className="text-[9px] font-bold text-blue-500 uppercase mb-0.5">Omset</p>
-                    <p className="font-black text-blue-900 text-sm md:text-lg truncate">Rp {formatRibuan(omsetSpray)}</p>
-                  </div>
-                  <div className={`p-3 rounded-xl border flex flex-col justify-center ${labaSpray < 0 ? 'bg-red-50 border-red-200' : 'bg-indigo-50 border-indigo-200'}`}>
-                    <p className={`text-[9px] font-bold uppercase mb-0.5 ${labaSpray < 0 ? 'text-red-500' : 'text-indigo-500'}`}>Hak Laba</p>
-                    <p className={`font-black text-sm md:text-lg truncate ${labaSpray < 0 ? 'text-red-700' : 'text-indigo-700'}`}>Rp {formatRibuan(labaSpray)}</p>
-                  </div>
-                </div>
-              </div>
-              
-              <div className="bg-white rounded-2xl shadow-sm border border-purple-200 p-4 relative overflow-hidden">
-                <div className="absolute -right-4 -bottom-4 text-7xl opacity-5">🧪</div>
-                <h3 className="font-black text-purple-800 text-sm uppercase tracking-widest mb-4 flex items-center gap-2 relative z-10"><span>🧪</span> Kategori ROLL ON</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 relative z-10">
-                  <div className="bg-purple-50 p-3 rounded-xl border border-purple-100 flex flex-col justify-center">
-                    <p className="text-[9px] font-bold text-purple-500 uppercase mb-0.5">Total Keluar</p>
-                    <p className="font-black text-purple-900 text-lg">{pcsRollOn} <span className="text-[9px]">Pcs</span></p>
-                  </div>
-                  <div className="bg-rose-50 p-3 rounded-xl border border-rose-100 flex flex-col justify-center">
-                    <p className="text-[9px] font-bold text-rose-500 uppercase mb-0.5" title="Terjual di bawah modal (Gratis/Diskon)">Bonus/Diskon</p>
-                    <p className="font-black text-rose-700 text-lg">{bonusRollOn} <span className="text-[9px]">Pcs</span></p>
-                  </div>
-                  <div className="bg-purple-50 p-3 rounded-xl border border-purple-100 flex flex-col justify-center">
-                    <p className="text-[9px] font-bold text-purple-500 uppercase mb-0.5">Omset</p>
-                    <p className="font-black text-purple-900 text-sm md:text-lg truncate">Rp {formatRibuan(omsetRollOn)}</p>
-                  </div>
-                  <div className={`p-3 rounded-xl border flex flex-col justify-center ${labaRollOn < 0 ? 'bg-red-50 border-red-200' : 'bg-fuchsia-50 border-fuchsia-200'}`}>
-                    <p className={`text-[9px] font-bold uppercase mb-0.5 ${labaRollOn < 0 ? 'text-red-500' : 'text-fuchsia-500'}`}>Hak Laba</p>
-                    <p className={`font-black text-sm md:text-lg truncate ${labaRollOn < 0 ? 'text-red-700' : 'text-fuchsia-700'}`}>Rp {formatRibuan(labaRollOn)}</p>
-                  </div>
-                </div>
               </div>
             </div>
           )}
@@ -506,15 +484,26 @@ function Laporan() {
                 <div className="overflow-x-auto overflow-y-auto flex-1">
                   <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="bg-white border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold tracking-wider sticky top-0 z-10">
-                      <tr>
-                        <th className="p-3 bg-white">Waktu</th>
-                        <th className="p-3 bg-white">Kasir</th>
-                        <th className="p-3 bg-white text-right">Omset</th>
-                        <th className="p-3 bg-white text-right text-red-500">Modal</th>
-                        <th className="p-3 bg-white text-right text-blue-600">L. Kotor</th>
-                        <th className="p-3 bg-white text-right text-amber-600">L. Up</th>
-                        <th className="p-3 bg-white text-right text-emerald-600">Dsr Bagi Hasil</th>
-                      </tr>
+                      {isInvestor ? (
+                        <tr>
+                          <th className="p-3 bg-white">Waktu & Petugas</th>
+                          <th className="p-3 bg-white">Pelanggan</th>
+                          <th className="p-3 bg-white text-right">Omset</th>
+                          <th className="p-3 bg-white text-right text-red-500">Modal</th>
+                          <th className="p-3 bg-white text-right text-blue-600">Laba Bersih</th>
+                          <th className="p-3 bg-white text-right text-emerald-600">Hak Anda (40%)</th>
+                        </tr>
+                      ) : (
+                        <tr>
+                          <th className="p-3 bg-white">Waktu</th>
+                          <th className="p-3 bg-white">Kasir</th>
+                          <th className="p-3 bg-white text-right">Omset</th>
+                          <th className="p-3 bg-white text-right text-red-500">Modal</th>
+                          <th className="p-3 bg-white text-right text-blue-600">L. Kotor</th>
+                          <th className="p-3 bg-white text-right text-amber-600">L. Up</th>
+                          <th className="p-3 bg-white text-right text-emerald-600">Dsr Bagi Hasil</th>
+                        </tr>
+                      )}
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {loading ? (
@@ -523,20 +512,42 @@ function Laporan() {
                         <tr><td colSpan="7" className="p-8 text-center text-slate-400 font-bold">Tidak ada transaksi.</td></tr>
                       ) : (
                         dataTabelTampil.map(trx => {
-                          const trxModal = getModalAkurat(trx)
-                          const trxLabaKotor = (Number(trx.omset) || 0) - trxModal
+                          const trxModalAsli = getModalAkurat(trx)
+                          const trxUp = Number(trx.dana_operasional) || 0
+                          const trxModalInvestor = trxModalAsli + trxUp
+                          const trxLabaBersihInvestor = (Number(trx.omset) || 0) - trxModalInvestor
+                          const trxHakInvestor = trxLabaBersihInvestor * 0.4
+                          
+                          const trxLabaKotor = (Number(trx.omset) || 0) - trxModalAsli
+
                           return (
                             <tr key={trx.id} onClick={() => handleRowClick(trx)} className="hover:bg-indigo-50 transition-colors text-xs cursor-pointer group">
-                              <td className="p-3">
-                                <p className="font-bold text-slate-700 group-hover:text-indigo-700">{new Date(trx.tanggal).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}</p>
-                                <p className="text-[9px] text-slate-400">{new Date(trx.tanggal).toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}</p>
-                              </td>
-                              <td className="p-3 font-medium text-slate-600">{trx.petugas || 'Kasir'}</td>
-                              <td className="p-3 text-right font-black text-slate-800">Rp {formatRibuan(trx.omset)}</td>
-                              <td className="p-3 text-right font-medium text-red-500">Rp {formatRibuan(trxModal)}</td>
-                              <td className="p-3 text-right font-bold text-blue-600">Rp {formatRibuan(trxLabaKotor)}</td>
-                              <td className="p-3 text-right font-bold text-amber-600">Rp {formatRibuan(trx.dana_operasional)}</td>
-                              <td className="p-3 text-right font-black text-emerald-600">Rp {formatRibuan(trx.laba_bersih)}</td>
+                              {isInvestor ? (
+                                <>
+                                  <td className="p-3">
+                                    <p className="font-bold text-slate-700">{new Date(trx.tanggal).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} <span className="font-normal text-slate-400">| {new Date(trx.tanggal).toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}</span></p>
+                                    <p className="text-[9px] text-indigo-500 mt-0.5">{trx.petugas || 'Kasir'}</p>
+                                  </td>
+                                  <td className="p-3 font-medium text-slate-600">{trx.pelanggan || 'Umum'}</td>
+                                  <td className="p-3 text-right font-black text-slate-800">Rp {formatRibuan(trx.omset)}</td>
+                                  <td className="p-3 text-right font-medium text-red-500">Rp {formatRibuan(trxModalInvestor)}</td>
+                                  <td className="p-3 text-right font-bold text-blue-600">Rp {formatRibuan(trxLabaBersihInvestor)}</td>
+                                  <td className="p-3 text-right font-black text-emerald-600">Rp {formatRibuan(trxHakInvestor)}</td>
+                                </>
+                              ) : (
+                                <>
+                                  <td className="p-3">
+                                    <p className="font-bold text-slate-700 group-hover:text-indigo-700">{new Date(trx.tanggal).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}</p>
+                                    <p className="text-[9px] text-slate-400">{new Date(trx.tanggal).toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}</p>
+                                  </td>
+                                  <td className="p-3 font-medium text-slate-600">{trx.petugas || 'Kasir'}</td>
+                                  <td className="p-3 text-right font-black text-slate-800">Rp {formatRibuan(trx.omset)}</td>
+                                  <td className="p-3 text-right font-medium text-red-500">Rp {formatRibuan(trxModalAsli)}</td>
+                                  <td className="p-3 text-right font-bold text-blue-600">Rp {formatRibuan(trxLabaKotor)}</td>
+                                  <td className="p-3 text-right font-bold text-amber-600">Rp {formatRibuan(trx.dana_operasional)}</td>
+                                  <td className="p-3 text-right font-black text-emerald-600">Rp {formatRibuan(trx.laba_bersih)}</td>
+                                </>
+                              )}
                             </tr>
                           )
                         })
@@ -661,12 +672,16 @@ function Laporan() {
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">📦 Rincian Produk:</p>
                 {selectedTrx.items?.map((item, idx) => {
                    const hJual = Number(item.jual) || 0;
-                   let hModal = Number(item.modal) || 0;
-                   if (hModal === 0) {
+                   let hModalAsli = Number(item.modal) || 0;
+                   if (hModalAsli === 0) {
                      const prodMatched = produkList.find(p => p.nama === item.nama);
-                     if (prodMatched) hModal = Number(prodMatched.modal) || 0;
+                     if (prodMatched) hModalAsli = Number(prodMatched.modal) || 0;
                    }
-                   const isPromoBonus = hJual < hModal;
+                   const isPromoBonus = hJual < hModalAsli;
+                   
+                   // Logika Modal Investor
+                   const itemUp = Number(item.up) || 0;
+                   const hModalTampil = isInvestor ? (hModalAsli + itemUp) : hModalAsli;
 
                    return (
                      <div key={idx} className={`p-3 rounded-xl border ${isPromoBonus ? 'bg-rose-50 border-rose-200' : 'bg-white border-slate-200'} shadow-sm`}>
@@ -676,7 +691,7 @@ function Laporan() {
                        </div>
                        <div className="grid grid-cols-3 gap-2 text-[10px] font-bold">
                          <div className="text-slate-600 bg-slate-100 px-2 py-1.5 rounded text-center">Qty: {item.qty}</div>
-                         <div className="text-red-600 bg-red-50 px-2 py-1.5 rounded text-center truncate">Modal: Rp {formatRibuan(hModal)}</div>
+                         <div className="text-red-600 bg-red-50 px-2 py-1.5 rounded text-center truncate">Modal: Rp {formatRibuan(hModalTampil)}</div>
                          <div className="text-emerald-600 bg-emerald-50 px-2 py-1.5 rounded text-center truncate">Jual: Rp {formatRibuan(hJual)}</div>
                        </div>
                      </div>
@@ -692,7 +707,8 @@ function Laporan() {
                    <span className="text-slate-500">Total Omset</span>
                    <span className="text-slate-800 text-sm">Rp {formatRibuan(selectedTrx.omset)}</span>
                  </div>
-                 {selectedTrx.bonus_diberikan && selectedTrx.bonus_diberikan !== '-' && (
+                 {/* Sembunyikan Detail Bonus dari Investor agar hitungan UP tidak bocor */}
+                 {!isInvestor && selectedTrx.bonus_diberikan && selectedTrx.bonus_diberikan !== '-' && (
                    <div className="flex justify-between text-xs font-bold bg-purple-100 p-2 rounded-lg text-purple-800 border border-purple-200">
                      <span>Bonus Tercatat</span>
                      <span>{selectedTrx.bonus_diberikan}</span>

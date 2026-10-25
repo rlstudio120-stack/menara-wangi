@@ -16,6 +16,10 @@ function Gudang() {
   const [pencarian, setPencarian] = useState('')
   const [viewMode, setViewMode] = useState('list') 
 
+  // IDENTIFIKASI ROLE
+  const isInvestor = userRole === 'Investor'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
+
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       if (user) setUserAktif(user.displayName || user.email.split('@')[0])
@@ -43,7 +47,8 @@ function Gudang() {
     return () => { unsubAuth(); unsubProduk(); unsubSales() }
   }, [])
 
-  if (userRole !== 'Owner' && userRole !== 'Super Admin') {
+  // IZINKAN INVESTOR MASUK (Mode Terbatas)
+  if (!isOwner && !isInvestor) {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 font-sans p-4">
         <div className="bg-white p-8 rounded-[32px] shadow-2xl text-center max-w-sm w-full border border-red-100 relative overflow-hidden">
@@ -51,7 +56,7 @@ function Gudang() {
           <div className="w-20 h-20 bg-red-50 text-red-500 rounded-full flex items-center justify-center text-4xl mx-auto mb-5 shadow-sm border border-red-100">⛔</div>
           <h1 className="text-xl font-black text-slate-800 mb-2">Akses Terlarang!</h1>
           <p className="text-xs font-bold text-slate-500 mb-8 leading-relaxed">
-            Maaf, halaman <b>Stok Gudang Master</b> berisi Harga Modal dan wewenang Hapus Produk yang hanya boleh diakses oleh Owner / Super Admin.
+            Maaf, halaman <b>Stok Gudang Master</b> berisi Harga Modal dan wewenang Hapus Produk yang hanya boleh diakses oleh Owner & Investor.
           </p>
           <button onClick={() => navigate('/dashboard')} className="bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 px-6 rounded-xl w-full shadow-md transition-all transform hover:-translate-y-0.5">
             Kembali ke Dashboard
@@ -207,11 +212,16 @@ function Gudang() {
     })
   }
 
+  // MENYEMBUNYIKAN PRODUK JADI JIKA INVESTOR
   const produkTampil = produkGudang.filter(p => {
+    if (isInvestor && p.kategori === 'Produk Jadi') return false; 
     const cocokKategori = kategoriAktif === 'Semua' ? true : p.kategori === kategoriAktif
     const cocokPencarian = p.nama.toLowerCase().includes(pencarian.toLowerCase())
     return cocokKategori && cocokPencarian
   })
+
+  // TAB KATEGORI MENYESUAIKAN ROLE
+  const listKategori = isInvestor ? ['Semua', 'Bibit', 'Botol'] : ['Semua', 'Bibit', 'Botol', 'Produk Jadi'];
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -221,21 +231,28 @@ function Gudang() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold tracking-wide hidden sm:block">Stok Gudang Master</h1>
+          <h1 className="text-xl font-bold tracking-wide hidden sm:block">
+            {isInvestor ? 'Transparansi Stok' : 'Stok Gudang Master'}
+          </h1>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
-            + Tambah Stok
-          </button>
-          <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-md transition-all hover:scale-[1.02]">
-            + Barang Baru
-          </button>
+          {/* SEMBUNYIKAN TOMBOL DARI INVESTOR */}
+          {!isInvestor && (
+            <>
+              <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
+                + Tambah Stok
+              </button>
+              <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-md transition-all hover:scale-[1.02]">
+                + Barang Baru
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       <div className="bg-white border-b border-slate-200 p-3 z-10 flex flex-col lg:flex-row gap-3 shadow-sm flex-shrink-0">
         <div className="flex bg-slate-100 rounded-xl p-1 overflow-x-auto gap-1">
-          {['Semua', 'Bibit', 'Botol', 'Produk Jadi'].map(kat => (
+          {listKategori.map(kat => (
             <button key={kat} onClick={() => setKategoriAktif(kat)} className={`px-4 py-2 text-xs font-bold rounded-lg whitespace-nowrap transition-all ${kategoriAktif === kat ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-200'}`}>{kat}</button>
           ))}
         </div>
@@ -268,27 +285,44 @@ function Gudang() {
                           <h3 className="font-bold text-slate-800 text-lg leading-tight line-clamp-2">{item.nama}</h3>
                           <span className={`text-[9px] px-2 py-1 rounded-md font-bold uppercase shrink-0 ${item.kategori === 'Produk Jadi' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>{item.kategori}</span>
                         </div>
+                        
                         <div className="flex gap-2 mb-4 mt-3 border-b border-slate-100 pb-3">
-                          <div className="flex-1"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
-                          <div className="flex-1 border-l border-slate-100 pl-2"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Up</p><p className="text-xs font-extrabold text-amber-500">Rp {item.up?.toLocaleString('id-ID') || 0}</p></div>
-                          <div className="flex-1 border-l border-slate-100 pl-2"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Jual</p><p className="text-xs font-extrabold text-emerald-600">Rp {item.jual?.toLocaleString('id-ID')}</p></div>
+                          {/* SENSOR HAK AKSES INVESTOR */}
+                          {!isInvestor && (
+                            <>
+                              <div className="flex-1"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
+                              <div className="flex-1 border-l border-slate-100 pl-2"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Up</p><p className="text-xs font-extrabold text-amber-500">Rp {item.up?.toLocaleString('id-ID') || 0}</p></div>
+                            </>
+                          )}
+                          <div className={`flex-1 ${!isInvestor ? 'border-l border-slate-100 pl-2' : ''}`}>
+                            <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Harga Jual</p>
+                            <p className="text-xs font-extrabold text-emerald-600">Rp {item.jual?.toLocaleString('id-ID')}</p>
+                          </div>
                         </div>
                       </div>
                       <div className="mt-auto">
-                        <div className="grid grid-cols-3 gap-2 mb-4 bg-slate-50 p-2 rounded-xl border border-slate-100">
+                        <div className={`grid ${!isInvestor ? 'grid-cols-3' : 'grid-cols-2'} gap-2 mb-4 bg-slate-50 p-2 rounded-xl border border-slate-100`}>
                           <div className="text-center border-r border-slate-200"><p className="text-[9px] font-bold text-slate-500 mb-0.5">GUDANG</p><p className="font-black text-sm text-slate-800">{item.stok_gudang?.toLocaleString('id-ID')}</p></div>
-                          <div className="text-center border-r border-slate-200"><p className="text-[9px] font-bold text-slate-500 mb-0.5">TOKO</p><p className="font-black text-sm text-indigo-700">{item.stok_toko?.toLocaleString('id-ID')}</p></div>
-                          <div className="text-center"><p className="text-[9px] font-bold text-slate-500 mb-0.5">TAS LAPANGAN</p><p className="font-black text-sm text-purple-700">{item.stok_sales?.toLocaleString('id-ID')}</p></div>
-                        </div>
-                        <div className="flex gap-1.5 flex-wrap">
-                          <button onClick={() => bukaModalEdit(item)} className="flex-1 bg-slate-100 font-bold py-2 rounded-lg text-xs hover:bg-slate-200 transition-colors">Edit</button>
-                          {item.kategori !== 'Produk Jadi' && (
-                            <button onClick={() => bukaModalTransfer(item, 'transfer')} className="flex-[1.5] bg-indigo-50 text-indigo-700 font-bold py-2 rounded-lg text-xs border border-indigo-200 hover:bg-indigo-100 transition-colors">Kirim Toko</button>
-                          )}
-                          {item.kategori === 'Produk Jadi' && (
-                            <button onClick={() => bukaModalTransfer(item, 'transfer_sales')} className="flex-[2] bg-purple-50 text-purple-700 font-bold py-2 rounded-lg text-xs border border-purple-200 hover:bg-purple-100 transition-colors">Kirim Ke Tas/Box</button>
+                          <div className={`text-center ${!isInvestor ? 'border-r border-slate-200' : ''}`}><p className="text-[9px] font-bold text-slate-500 mb-0.5">TOKO</p><p className="font-black text-sm text-indigo-700">{item.stok_toko?.toLocaleString('id-ID')}</p></div>
+                          
+                          {/* SEMBUNYIKAN STOK LAPANGAN DARI INVESTOR */}
+                          {!isInvestor && (
+                            <div className="text-center"><p className="text-[9px] font-bold text-slate-500 mb-0.5">TAS LAPANGAN</p><p className="font-black text-sm text-purple-700">{item.stok_sales?.toLocaleString('id-ID')}</p></div>
                           )}
                         </div>
+                        
+                        {/* HILANGKAN TOMBOL JIKA INVESTOR */}
+                        {!isInvestor && (
+                          <div className="flex gap-1.5 flex-wrap">
+                            <button onClick={() => bukaModalEdit(item)} className="flex-1 bg-slate-100 font-bold py-2 rounded-lg text-xs hover:bg-slate-200 transition-colors">Edit</button>
+                            {item.kategori !== 'Produk Jadi' && (
+                              <button onClick={() => bukaModalTransfer(item, 'transfer')} className="flex-[1.5] bg-indigo-50 text-indigo-700 font-bold py-2 rounded-lg text-xs border border-indigo-200 hover:bg-indigo-100 transition-colors">Kirim Toko</button>
+                            )}
+                            {item.kategori === 'Produk Jadi' && (
+                              <button onClick={() => bukaModalTransfer(item, 'transfer_sales')} className="flex-[2] bg-purple-50 text-purple-700 font-bold py-2 rounded-lg text-xs border border-purple-200 hover:bg-purple-100 transition-colors">Kirim Ke Tas/Box</button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -308,36 +342,52 @@ function Gudang() {
                           <h3 className="font-bold text-slate-800 text-xs md:text-sm truncate">{item.nama}</h3>
                         </div>
                         <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate">
-                          <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
-                          <span>U: <b className="text-amber-500">{item.up?.toLocaleString('id-ID') || 0}</b></span>
+                          {/* SENSOR HAK AKSES INVESTOR (LIST MODE) */}
+                          {!isInvestor && (
+                            <>
+                              <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
+                              <span>U: <b className="text-amber-500">{item.up?.toLocaleString('id-ID') || 0}</b></span>
+                            </>
+                          )}
                           <span>J: <b className="text-emerald-600">{item.jual?.toLocaleString('id-ID')}</b></span>
                         </div>
                       </div>
+                      
                       <div className="flex gap-1 md:gap-3 bg-slate-50 p-1 md:px-3 md:py-1.5 rounded-lg border border-slate-100 shrink-0">
                         <div className="text-center w-5 md:w-auto" title="Stok Gudang"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">G</p><p className="font-black text-[10px] md:text-sm text-slate-700">{item.stok_gudang}</p></div>
                         <div className="w-px bg-slate-200"></div>
                         <div className="text-center w-5 md:w-auto" title="Stok Toko"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">T</p><p className="font-black text-[10px] md:text-sm text-indigo-600">{item.stok_toko}</p></div>
-                        <div className="w-px bg-slate-200"></div>
-                        <div className="text-center w-5 md:w-auto" title="Stok Lapangan (Total)"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">L</p><p className="font-black text-[10px] md:text-sm text-purple-600">{item.stok_sales}</p></div>
-                      </div>
-                      <div className="flex gap-1 shrink-0">
-                        <button onClick={() => bukaModalEdit(item)} className="p-1.5 md:px-3 md:py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg transition-colors flex items-center justify-center" title="Edit Data">
-                          <svg className="w-3.5 h-3.5 md:w-4 md:h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
-                          <span className="hidden sm:inline text-xs">Edit</span>
-                        </button>
-                        {item.kategori !== 'Produk Jadi' && (
-                          <button onClick={() => bukaModalTransfer(item, 'transfer')} className="p-1.5 md:px-3 md:py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Toko">
-                            <svg className="w-3.5 h-3.5 md:w-4 md:h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
-                            <span className="hidden sm:inline text-xs">Toko</span>
-                          </button>
-                        )}
-                        {item.kategori === 'Produk Jadi' && (
-                          <button onClick={() => bukaModalTransfer(item, 'transfer_sales')} className="p-1.5 md:px-3 md:py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Tas/Box Lapangan">
-                            <svg className="w-3.5 h-3.5 md:w-4 md:h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path></svg>
-                            <span className="hidden sm:inline text-xs">Tas</span>
-                          </button>
+                        
+                        {/* SEMBUNYIKAN STOK LAPANGAN DARI INVESTOR */}
+                        {!isInvestor && (
+                          <>
+                            <div className="w-px bg-slate-200"></div>
+                            <div className="text-center w-5 md:w-auto" title="Stok Lapangan (Total)"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">L</p><p className="font-black text-[10px] md:text-sm text-purple-600">{item.stok_sales}</p></div>
+                          </>
                         )}
                       </div>
+                      
+                      {/* HILANGKAN TOMBOL JIKA INVESTOR */}
+                      {!isInvestor && (
+                        <div className="flex gap-1 shrink-0">
+                          <button onClick={() => bukaModalEdit(item)} className="p-1.5 md:px-3 md:py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg transition-colors flex items-center justify-center" title="Edit Data">
+                            <svg className="w-3.5 h-3.5 md:w-4 md:h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                            <span className="hidden sm:inline text-xs">Edit</span>
+                          </button>
+                          {item.kategori !== 'Produk Jadi' && (
+                            <button onClick={() => bukaModalTransfer(item, 'transfer')} className="p-1.5 md:px-3 md:py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Toko">
+                              <svg className="w-3.5 h-3.5 md:w-4 md:h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
+                              <span className="hidden sm:inline text-xs">Toko</span>
+                            </button>
+                          )}
+                          {item.kategori === 'Produk Jadi' && (
+                            <button onClick={() => bukaModalTransfer(item, 'transfer_sales')} className="p-1.5 md:px-3 md:py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Tas/Box Lapangan">
+                              <svg className="w-3.5 h-3.5 md:w-4 md:h-4 sm:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path></svg>
+                              <span className="hidden sm:inline text-xs">Tas</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -347,7 +397,7 @@ function Gudang() {
         </div>
       </div>
 
-      {showModal && (
+      {showModal && !isInvestor && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4 overflow-y-auto">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md my-auto overflow-hidden animate-in zoom-in duration-200">
             <div className={`p-4 flex justify-between items-center text-white ${modalType === 'transfer' ? 'bg-indigo-600' : modalType === 'transfer_sales' ? 'bg-purple-600' : modalType === 'edit' ? 'bg-slate-800' : 'bg-emerald-600'}`}>
