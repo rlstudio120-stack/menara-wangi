@@ -20,6 +20,7 @@ import Pengaturan from './pages/Pengaturan'
 import ManajemenAkun from './pages/ManajemenAkun'
 import RekapSales from './pages/RekapSales'
 import BagiHasil from './pages/BagiHasil'
+import ImportData from './pages/ImportData'
 
 function App() {
   const [user, setUser] = useState(null)
@@ -95,6 +96,7 @@ function App() {
         <Route path="/akun" element={<ProtectedRoute><ManajemenAkun /></ProtectedRoute>} />
         <Route path="/rekap-sales" element={<ProtectedRoute><RekapSales /></ProtectedRoute>} />
         <Route path="/bagihasil" element={<ProtectedRoute><BagiHasil /></ProtectedRoute>} />
+        <Route path="/import" element={<ImportData />} />
       </Routes>
     </Router>
   )
