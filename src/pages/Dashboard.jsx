@@ -20,11 +20,13 @@ function Dashboard() {
   const [pengeluaranHariIni, setPengeluaranHariIni] = useState([])
   const [logoToko, setLogoToko] = useState('')
 
+  // TAMBAHAN: min_jam_kerja_kasir DI STATE PENGATURAN KASIR
   const [pengaturanKasir, setPengaturanKasir] = useState({
     gaji_pokok_kasir: 500000,
     uang_makan_harian: 15000,
     bonus_omset_bulanan: 100000,
-    target_omset_bulanan: 15000000
+    target_omset_bulanan: 15000000,
+    min_jam_kerja_kasir: 8 // Default 8 Jam
   })
   
   const [pengaturanSalesHRD, setPengaturanSalesHRD] = useState({
@@ -83,13 +85,15 @@ function Dashboard() {
         })
       }
 
+      // AMBIL DATA MINIMAL JAM KERJA DARI FIREBASE
       const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
       if (docKasir.exists()) {
         setPengaturanKasir({
           gaji_pokok_kasir: docKasir.data().gaji_pokok_kasir || 500000,
           uang_makan_harian: docKasir.data().uang_makan_harian || 15000,
           bonus_omset_bulanan: docKasir.data().bonus_omset_bulanan || 100000,
-          target_omset_bulanan: docKasir.data().target_omset_bulanan || 15000000
+          target_omset_bulanan: docKasir.data().target_omset_bulanan || 15000000,
+          min_jam_kerja_kasir: docKasir.data().min_jam_kerja_kasir || 8
         })
       }
 
@@ -171,26 +175,66 @@ function Dashboard() {
 
   const handleAbsen = () => {
     if (!statusAbsenHariIni) {
-      Swal.fire({ title: 'Mencari Sinyal GPS...', text: 'Mohon izinkan akses lokasi.', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(async (position) => {
-          try {
-            await addDoc(collection(db, 'absensi'), { user: userNama, tanggal: todayStr, waktu_masuk: new Date().toLocaleTimeString('id-ID'), lokasi_masuk: `${position.coords.latitude}, ${position.coords.longitude}`, waktu_pulang: null, uang_makan_cair: false })
-            Swal.fire('Hadir!', 'Absen masuk berhasil dikunci dengan koordinat GPS Anda.', 'success')
-          } catch (error) { Swal.fire('Error', error.message, 'error') }
-        }, () => Swal.fire('GPS Ditolak!', 'Izinkan akses lokasi (Location/GPS) di perangkat untuk Absen Masuk!', 'error'))
-      } else { Swal.fire('Tidak Mendukung', 'Browser Anda tidak memiliki fitur GPS.', 'error') }
+      Swal.fire({
+        title: 'Konfirmasi Absen Masuk',
+        text: 'Apakah Anda yakin ingin melakukan Absen Masuk (Clock In) sekarang?',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#10b981',
+        cancelButtonColor: '#94a3b8',
+        confirmButtonText: 'Ya, Absen Sekarang',
+        cancelButtonText: 'Batal'
+      }).then((res) => {
+        if (res.isConfirmed) {
+          Swal.fire({ title: 'Mencari Sinyal GPS...', text: 'Mohon izinkan akses lokasi.', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+          if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(async (position) => {
+              try {
+                await addDoc(collection(db, 'absensi'), { user: userNama, tanggal: todayStr, waktu_masuk: new Date().toLocaleTimeString('id-ID'), lokasi_masuk: `${position.coords.latitude}, ${position.coords.longitude}`, waktu_pulang: null, uang_makan_cair: false })
+                Swal.fire('Hadir!', 'Absen masuk berhasil dikunci dengan koordinat GPS Anda.', 'success')
+              } catch (error) { Swal.fire('Error', error.message, 'error') }
+            }, () => Swal.fire('GPS Ditolak!', 'Izinkan akses lokasi (Location/GPS) di perangkat untuk Absen Masuk!', 'error'))
+          } else { Swal.fire('Tidak Mendukung', 'Browser Anda tidak memiliki fitur GPS.', 'error') }
+        }
+      })
     } else if (!statusAbsenHariIni.waktu_pulang) {
       const isPegawaiLapangan = userRole === 'Sales' || isOwner;
-      const dapatUangMakan = isPegawaiLapangan ? isUangMakanCairHariIni : true;
-      let pesan = 'Jam kerja hari ini telah selesai.'
+      let dapatUangMakan = false;
+      let pesan = 'Jam kerja hari ini telah selesai.';
       
       if (isPegawaiLapangan) {
-        pesan += dapatUangMakan ? `\n\nSelamat! Target harian tercapai, Uang Makan cair.` : `\n\nMaaf, target harian (Rp ${formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian)}) tidak tercapai, Uang Makan tidak cair.`
+        dapatUangMakan = isUangMakanCairHariIni;
+        pesan += dapatUangMakan ? `\n\nSelamat! Target harian tercapai, Uang Makan cair.` : `\n\nMaaf, target harian (Rp ${formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian)}) tidak tercapai, Uang Makan tidak cair.`;
+      } else {
+        // ================= LOGIKA DURASI MINIMAL KHUSUS KASIR =================
+        // Membersihkan format jam ('14.30.00' atau '14:30:00' menjadi format aman untuk dihitung)
+        const rawMasuk = statusAbsenHariIni.waktu_masuk.replace(/\./g, ':').split(':');
+        const timeMasuk = new Date();
+        timeMasuk.setHours(parseInt(rawMasuk[0], 10), parseInt(rawMasuk[1], 10), parseInt(rawMasuk[2] || 0, 10), 0);
+        
+        const timeSekarang = new Date();
+        const durasiKerja = (timeSekarang - timeMasuk) / (1000 * 60 * 60); // Durasi dalam satuan Jam
+        const batasMinimal = Number(pengaturanKasir.min_jam_kerja_kasir) || 8;
+
+        if (durasiKerja >= batasMinimal) {
+          dapatUangMakan = true;
+          pesan += `\n\nDurasi kerja terpenuhi (${durasiKerja.toFixed(1)} jam). Uang Makan cair.`;
+        } else {
+          dapatUangMakan = false;
+          pesan += `\n\nPerhatian: Durasi kerja Anda baru ${durasiKerja.toFixed(1)} jam. (Syarat minimal ${batasMinimal} jam).\nJika Anda pulang sekarang, Uang Makan TIDAK akan cair.`;
+        }
       }
 
-      Swal.fire({ title: 'Akhiri Jam Kerja?', text: pesan, icon: 'question', showCancelButton: true, confirmButtonText: 'Ya, Absen Pulang' })
-      .then(async (result) => {
+      Swal.fire({ 
+        title: 'Akhiri Jam Kerja?', 
+        text: pesan, 
+        icon: 'question', 
+        showCancelButton: true, 
+        confirmButtonColor: '#f59e0b', 
+        cancelButtonColor: '#94a3b8', 
+        confirmButtonText: 'Ya, Absen Pulang', 
+        cancelButtonText: 'Batal' 
+      }).then(async (result) => {
         if (result.isConfirmed) {
           await updateDoc(doc(db, 'absensi', statusAbsenHariIni.id), { waktu_pulang: new Date().toLocaleTimeString('id-ID'), uang_makan_cair: dapatUangMakan })
           Swal.fire('Selamat Istirahat!', 'Tugas selesai direkam.', 'success')
@@ -231,7 +275,6 @@ function Dashboard() {
     return sum + (trx.items ? trx.items.reduce((s, i) => s + (Number(i.qty) || 0), 0) : 0)
   }, 0)
 
-  // ================= PERUBAHAN STRUKTUR MENU OWNER =================
   const kategoriMenuOwner = [
     { judul: 'Manajemen Stok & Gudang', icon: '📦', menu: [ { title: 'Stok Gudang', desc: 'Produk & Bahan', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' } ] },
     { judul: 'Bagian Kasir', icon: '🛒', menu: [ { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' }, { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' }, { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' }, { title: 'Absensi Kasir', desc: 'Pantau Kehadiran', icon: '⏰', path: '/absensi', color: 'from-amber-400 to-orange-500' } ] },

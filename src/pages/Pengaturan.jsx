@@ -21,6 +21,7 @@ function Pengaturan() {
     uang_makan_harian: 15000,
     bonus_omset_bulanan: 100000,
     target_omset_bulanan: 15000000,
+    min_jam_kerja_kasir: 8, // TAMBAHAN VARIABEL BARU
     izin_pengeluaran: false,
 
     // --- HRD SALES ---
@@ -32,7 +33,7 @@ function Pengaturan() {
     target_sales_t3: 35000000, bonus_sales_t3: 700000,
 
     // --- TARGET BONUS OUTLET (LAPANGAN) ---
-    mode_bonus_outlet: 'Global', // 'Global' (Bebas) atau 'Spesifik'
+    mode_bonus_outlet: 'Global', 
     target_bonus_global: 100,
     target_bonus_roll: 10,
     target_bonus_spray: 10
@@ -56,7 +57,6 @@ function Pengaturan() {
       if (docBonus.exists()) {
         const bd = docBonus.data()
         dataBaru.mode_bonus_outlet = bd.mode_bonus_outlet || 'Global'
-        // Migrasi data lama (target_bonus_outlet menjadi target_bonus_global)
         dataBaru.target_bonus_global = bd.target_bonus_global || bd.target || 100
         dataBaru.target_bonus_roll = bd.target_bonus_roll || 10
         dataBaru.target_bonus_spray = bd.target_bonus_spray || 10
@@ -70,14 +70,13 @@ function Pengaturan() {
       }
       if (docKasir.exists()) {
         const kd = docKasir.data()
-        // Backward compatibility dengan limit stok lama
         dataBaru.limit_stok_kritis_bibit = kd.limit_stok_kritis_bibit || kd.limit_stok_kritis || 10
         dataBaru.limit_stok_kritis_botol = kd.limit_stok_kritis_botol || kd.limit_stok_kritis || 10
-        
         dataBaru.gaji_pokok_kasir = kd.gaji_pokok_kasir || 500000
         dataBaru.uang_makan_harian = kd.uang_makan_harian || 15000
         dataBaru.bonus_omset_bulanan = kd.bonus_omset_bulanan || 100000
         dataBaru.target_omset_bulanan = kd.target_omset_bulanan || 15000000
+        dataBaru.min_jam_kerja_kasir = kd.min_jam_kerja_kasir || 8 // TARIK DATA DURASI
       }
       if (docSalesHrd.exists()) {
         const d = docSalesHrd.data()
@@ -124,7 +123,8 @@ function Pengaturan() {
         gaji_pokok_kasir: Number(form.gaji_pokok_kasir),
         uang_makan_harian: Number(form.uang_makan_harian),
         bonus_omset_bulanan: Number(form.bonus_omset_bulanan),
-        target_omset_bulanan: Number(form.target_omset_bulanan)
+        target_omset_bulanan: Number(form.target_omset_bulanan),
+        min_jam_kerja_kasir: Number(form.min_jam_kerja_kasir) // SIMPAN DATA DURASI
       })
       await setDoc(doc(db, 'pengaturan', 'sales_hrd'), {
         gaji_pokok_sales: Number(form.gaji_pokok_sales),
@@ -237,8 +237,22 @@ function Pengaturan() {
                     <span className="text-xs font-bold text-emerald-800">Mili (ml) = 1 Poin</span>
                   </div>
                 </div>
+
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
                   <h3 className="text-xs font-black text-slate-800 uppercase mb-3">Gaji Bulanan Kasir</h3>
+                  
+                  {/* TAMBAHAN KOTAK MINIMAL JAM KERJA */}
+                  <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 mb-3 flex justify-between items-center">
+                    <div>
+                      <label className="block text-[10px] font-bold text-amber-800 mb-0.5 uppercase">Syarat Uang Makan</label>
+                      <span className="text-[9px] text-amber-600">Durasi absensi minimal per shift</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <input type="number" value={form.min_jam_kerja_kasir} onChange={e => setForm({...form, min_jam_kerja_kasir: e.target.value})} className="w-14 bg-white border border-amber-300 p-1.5 rounded font-black text-amber-800 text-center outline-none" min="1" max="24" />
+                      <span className="text-[10px] font-bold text-amber-700">Jam</span>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-3 mb-3">
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp)</label>

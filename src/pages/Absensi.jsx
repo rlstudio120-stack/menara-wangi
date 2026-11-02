@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, deleteDoc } from 'firebase/firestore'
 import { db } from '../firebase'
+import Swal from 'sweetalert2'
 
 function Absensi() {
   const navigate = useNavigate()
@@ -44,7 +45,6 @@ function Absensi() {
     )
   }
 
-  // PENCARIAN GANDA AGAR TIDAK MISMATCH
   const absensiPegawai = absensiList.map(a => {
     const namaAbsen = (a.user || '').toLowerCase().trim()
     const userData = usersList.find(u => 
@@ -52,7 +52,6 @@ function Absensi() {
       (u.username || '').toLowerCase().trim() === namaAbsen
     )
     
-    // Jika tidak ditemukan di database users, defaultkan ke Kasir agar tidak hilang dari layar
     return {
       ...a,
       rolePegawai: userData ? userData.role : 'Kasir'
@@ -95,6 +94,28 @@ function Absensi() {
   const getMapLink = (lokasi) => {
     if (!lokasi) return null
     return `https://www.google.com/maps?q=${lokasi.replace(/\s+/g, '')}`
+  }
+
+  // FUNGSI BARU: HAPUS ABSENSI
+  const handleHapusAbsen = (id, nama) => {
+    Swal.fire({
+      title: 'Hapus Data Absen?',
+      html: `Yakin ingin menghapus kehadiran <b>${nama}</b> secara permanen?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#ef4444',
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: 'Ya, Hapus!'
+    }).then(async (result) => {
+      if (result.isConfirmed) {
+        try {
+          await deleteDoc(doc(db, 'absensi', id))
+          Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Data kehadiran dihapus.', showConfirmButton: false, timer: 2000 })
+        } catch (error) {
+          Swal.fire('Gagal', error.message, 'error')
+        }
+      }
+    })
   }
 
   return (
@@ -168,13 +189,14 @@ function Absensi() {
                     <th className="p-4 bg-white text-center">Lokasi GPS Masuk</th>
                     <th className="p-4 bg-white text-center text-orange-600">Jam Pulang</th>
                     <th className="p-4 bg-white text-center text-emerald-600">Status Uang Makan</th>
+                    <th className="p-4 bg-white text-center text-red-500">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
-                    <tr><td colSpan="6" className="p-10 text-center text-slate-400 font-bold">Memuat koordinat GPS...</td></tr>
+                    <tr><td colSpan="7" className="p-10 text-center text-slate-400 font-bold">Memuat koordinat GPS...</td></tr>
                   ) : dataTampil.length === 0 ? (
-                    <tr><td colSpan="6" className="p-10 text-center text-slate-400 font-bold border-2 border-dashed border-slate-200 rounded-xl m-4">Tidak ada data absensi untuk periode ini.</td></tr>
+                    <tr><td colSpan="7" className="p-10 text-center text-slate-400 font-bold border-2 border-dashed border-slate-200 rounded-xl m-4">Tidak ada data absensi untuk periode ini.</td></tr>
                   ) : (
                     dataTampil.map((absen, idx) => (
                       <tr key={absen.id || idx} className="hover:bg-slate-50 transition-colors">
@@ -215,6 +237,14 @@ function Absensi() {
                               <span>❌</span> TIDAK
                             </span>
                           )}
+                        </td>
+                        <td className="p-4 text-center">
+                          <button 
+                            onClick={() => handleHapusAbsen(absen.id, absen.user)} 
+                            className="bg-red-50 text-red-600 hover:bg-red-100 hover:text-red-700 p-2 rounded-lg text-xs font-bold transition-colors border border-red-100 shadow-sm active:scale-95"
+                          >
+                            🗑️ Hapus
+                          </button>
                         </td>
                       </tr>
                     ))
