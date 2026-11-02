@@ -72,7 +72,7 @@ function Dashboard() {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
       if (docToko.exists()) setLogoToko(docToko.data().logo_url || '')
 
-      if (isInvestor) return // Investor tidak butuh ambil data HRD / Bonus lapangan
+      if (isInvestor) return 
 
       const docBonus = await getDoc(doc(db, 'pengaturan', 'bonus'))
       if (docBonus.exists()) {
@@ -111,7 +111,6 @@ function Dashboard() {
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       
-      // Jika investor, hanya butuh transaksi dari toko
       if (isInvestor) {
         setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr) && t.sumber && t.sumber.includes('Toko')))
       } else {
@@ -216,7 +215,6 @@ function Dashboard() {
     }
   }
 
-  // ================= KALKULASI DASHBOARD OWNER =================
   const trxTokoHariIni = transaksiHariIni.filter(t => t.sumber && t.sumber.includes('Toko'))
   const trxLapanganHariIni = transaksiHariIni.filter(t => t.sumber === 'Kanvas (Lapangan)')
 
@@ -229,14 +227,15 @@ function Dashboard() {
   const labaLapangan = trxLapanganHariIni.reduce((sum, t) => sum + ((t.omset || 0) - (t.modal || 0)), 0)
   const totalPengeluaran = pengeluaranHariIni.reduce((sum, p) => sum + (p.nominal || 0), 0)
 
-  // ================= KALKULASI INVESTOR HARI INI =================
   const trxItemsTerjualInvestor = trxTokoHariIni.reduce((sum, trx) => {
     return sum + (trx.items ? trx.items.reduce((s, i) => s + (Number(i.qty) || 0), 0) : 0)
   }, 0)
 
+  // ================= PERUBAHAN STRUKTUR MENU OWNER =================
   const kategoriMenuOwner = [
-    { judul: 'Bagian Kasir', icon: '🛒', menu: [ { title: 'Stok Gudang', desc: 'Produk & Bahan', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' }, { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' }, { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' }, { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' } ] },
-    { judul: 'Bagian Lapangan', icon: '🛵', menu: [ { title: 'Kanvas Lapangan', desc: 'Tagih & Titip', icon: '🚗', path: '/kanvas', color: 'from-indigo-400 to-purple-500' }, { title: 'Data Outlet', desc: 'Radar Outlet', icon: '🏪', path: '/outlet', color: 'from-blue-400 to-blue-600' }, { title: 'Rekap Setoran', desc: 'Cek Tagihan', icon: '📝', path: '/rekap-sales', color: 'from-emerald-400 to-teal-500' } ] },
+    { judul: 'Manajemen Stok & Gudang', icon: '📦', menu: [ { title: 'Stok Gudang', desc: 'Produk & Bahan', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' } ] },
+    { judul: 'Bagian Kasir', icon: '🛒', menu: [ { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' }, { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' }, { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' }, { title: 'Absensi Kasir', desc: 'Pantau Kehadiran', icon: '⏰', path: '/absensi', color: 'from-amber-400 to-orange-500' } ] },
+    { judul: 'Bagian Lapangan', icon: '🛵', menu: [ { title: 'Kanvas Lapangan', desc: 'Tagih & Titip', icon: '🚗', path: '/kanvas', color: 'from-indigo-400 to-purple-500' }, { title: 'Data Outlet', desc: 'Radar Outlet', icon: '🏪', path: '/outlet', color: 'from-blue-400 to-blue-600' }, { title: 'Rekap Setoran', desc: 'Cek Tagihan', icon: '📝', path: '/rekap-sales', color: 'from-emerald-400 to-teal-500' }, { title: 'Absensi Lapangan', desc: 'GPS & Kehadiran', icon: '📍', path: '/absensi', color: 'from-rose-400 to-red-500' } ] },
     { judul: 'Bagian Sales', icon: '👔', menu: [ { title: 'Kinerja Sales', desc: 'Leaderboard', icon: '🏆', path: '/sales', color: 'from-yellow-400 to-orange-500' }, { title: 'Pantau Tas Sales', desc: 'Tarik Sisa & Uang', icon: '🎒', path: '/setoran-sales', color: 'from-orange-400 to-red-500' } ] },
     { judul: 'Bagian Laporan', icon: '📈', menu: [ { title: 'Laporan Umum', desc: 'Omset & Laba', icon: '📊', path: '/laporan', color: 'from-rose-400 to-red-500' } ] },
     { judul: 'Akun Owner', icon: '👑', menu: [ { title: 'Bagi Hasil', desc: 'Sistem Investor', icon: '💸', path: '/bagihasil', color: 'from-amber-400 to-amber-600' }, { title: 'Akun Pegawai', desc: 'Manajemen Tim', icon: '👨‍💼', path: '/akun', color: 'from-slate-500 to-slate-700' }, { title: 'Pengaturan', desc: 'Sistem & Toko', icon: '⚙️', path: '/pengaturan', color: 'from-slate-600 to-slate-800' }, { title: 'Log CCTV', desc: 'Riwayat Aktivitas', icon: '📹', path: '/log', color: 'from-gray-500 to-gray-800' } ] }
@@ -435,7 +434,7 @@ function Dashboard() {
             </div>
           </>
 
-        ) : isKasir ? (
+        ) : userRole === 'Kasir' ? (
           <>
             <div className="bg-white rounded-[32px] shadow-xl shadow-teal-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
@@ -488,8 +487,6 @@ function Dashboard() {
           </>
 
         ) : isInvestor ? (
-          
-          /* ================= KARTU PINTAR INVESTOR (HANYA OMSET TOKO FISIK) ================= */
           <>
             <div className="bg-white rounded-[32px] p-6 md:p-10 shadow-xl shadow-yellow-100/50 border border-slate-100 relative overflow-hidden flex flex-col items-center text-center">
               <div className="absolute -right-10 -bottom-10 text-9xl opacity-5">📈</div>
@@ -515,23 +512,27 @@ function Dashboard() {
 
             <div className="bg-white p-6 rounded-[32px] shadow-sm border border-slate-100 mt-6">
               <h3 className="font-black text-slate-800 text-lg mb-4 flex items-center gap-2"><span>📂</span> Jalan Pintas Audit</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <button onClick={() => navigate('/laporan')} className="bg-slate-50 hover:bg-white rounded-[24px] p-4 shadow-sm border border-slate-100 hover:shadow-lg hover:border-yellow-200 transition-all hover:-translate-y-1 flex flex-col items-start group relative overflow-hidden text-left">
                   <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-yellow-400 to-amber-500 shadow-md flex items-center justify-center text-lg mb-3 text-white transform group-hover:rotate-6 transition-transform">📊</div>
-                  <h4 className="font-extrabold text-slate-800 text-sm leading-tight mb-1">Buka Laporan Keuangan</h4>
-                  <p className="text-[10px] font-bold text-slate-400">Pantau Rincian Laba & Hak Bagi Hasil Anda.</p>
+                  <h4 className="font-extrabold text-slate-800 text-sm leading-tight mb-1">Buka Laporan</h4>
+                  <p className="text-[10px] font-bold text-slate-400">Rincian Transaksi Toko.</p>
+                </button>
+                <button onClick={() => navigate('/bagihasil')} className="bg-slate-50 hover:bg-white rounded-[24px] p-4 shadow-sm border border-slate-100 hover:shadow-lg hover:border-emerald-200 transition-all hover:-translate-y-1 flex flex-col items-start group relative overflow-hidden text-left">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 shadow-md flex items-center justify-center text-lg mb-3 text-white transform group-hover:rotate-6 transition-transform">💸</div>
+                  <h4 className="font-extrabold text-slate-800 text-sm leading-tight mb-1">Bagi Hasil</h4>
+                  <p className="text-[10px] font-bold text-slate-400">Pantau Hak & Distribusi.</p>
                 </button>
                 <button onClick={() => navigate('/gudang')} className="bg-slate-50 hover:bg-white rounded-[24px] p-4 shadow-sm border border-slate-100 hover:shadow-lg hover:border-blue-200 transition-all hover:-translate-y-1 flex flex-col items-start group relative overflow-hidden text-left">
                   <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-500 shadow-md flex items-center justify-center text-lg mb-3 text-white transform group-hover:rotate-6 transition-transform">📦</div>
-                  <h4 className="font-extrabold text-slate-800 text-sm leading-tight mb-1">Cek Stok Barang</h4>
-                  <p className="text-[10px] font-bold text-slate-400">Pantau ketersediaan barang di Toko Fisik.</p>
+                  <h4 className="font-extrabold text-slate-800 text-sm leading-tight mb-1">Cek Stok</h4>
+                  <p className="text-[10px] font-bold text-slate-400">Stok Barang Toko Fisik.</p>
                 </button>
               </div>
             </div>
           </>
 
         ) : (
-          /* ================= MODE SALES / KANVAS ================= */
           <>
             <div className="bg-white rounded-[32px] shadow-xl shadow-blue-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">

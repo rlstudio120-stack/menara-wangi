@@ -25,6 +25,9 @@ function POS() {
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarianProduk, setPencarianProduk] = useState('')
   const [pencarianPelanggan, setPencarianPelanggan] = useState('')
+  
+  // STATE BARU UNTUK FITUR PENCARIAN DI POP-UP BONUS
+  const [pencarianBonus, setPencarianBonus] = useState('')
 
   const [keranjang, setKeranjang] = useState([])
   const [pelangganTerpilih, setPelangganTerpilih] = useState(null)
@@ -121,20 +124,24 @@ function POS() {
   }
 
   const klaimBonus = (bibit) => {
+    // RUMUS MODAL BARU: Modal Asli + UP agar impas memotong laba Investor
+    const modalBonus = ((bibit.modal || 0) * 10) + ((bibit.up || 0) * 10)
+    
     setKeranjang([...keranjang, {
       id: 'bonus-' + Date.now(),
       real_id: bibit.id,
       nama: `🎁 BONUS: ${bibit.nama} 10ml + Botol 15ml`,
       kategori: 'Bonus',
       jual: 0,
-      modal: (bibit.modal || 0) * 10,
-      up: 0,
+      modal: modalBonus, // <-- MEMOTONG MODAL + UP
+      up: 0, // Dikosongkan karena UP sudah digabung di Modal agar laporan rapi
       qty: 1, 
       qty_bibit: 10, 
       isBonus: true
     }])
     setPoinDigunakan(prev => prev + 10)
     setShowModalBonus(false)
+    setPencarianBonus('') // Reset pencarian bonus
     Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Bonus Ditambahkan!', showConfirmButton: false, timer: 1500 })
   }
 
@@ -270,7 +277,6 @@ function POS() {
     setTimeout(() => { printWindow.print(); printWindow.close() }, 250)
   }
 
-  // PARAMETER BARU: shouldPrint untuk menentukan print atau hanya simpan
   const handleProsesBayar = async (shouldPrint = true) => {
     if (grandTotal > 0 && (isUangKurang || (metodeBayar === 'Tunai' && !uangDiterima))) return
     Swal.showLoading()
@@ -361,7 +367,9 @@ function POS() {
     })
   
   const pelangganTampil = pelangganList.filter(p => p.nama.toLowerCase().includes(pencarianPelanggan.toLowerCase()) || p.no_hp.includes(pencarianPelanggan))
-  const bibitUntukBonus = produkList.filter(p => p.kategori === 'Bibit' && p.stok_toko >= 10)
+  
+  // LOGIKA PENCARIAN BIBIT DI POP-UP BONUS
+  const bibitUntukBonus = produkList.filter(p => p.kategori === 'Bibit' && p.stok_toko >= 10 && p.nama.toLowerCase().includes(pencarianBonus.toLowerCase()))
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
@@ -587,7 +595,6 @@ function POS() {
                 </>
               )}
 
-              {/* PEMBAGIAN 2 TOMBOL CETAK & SIMPAN */}
               <div className="flex gap-2 mt-2">
                 <button 
                   onClick={() => handleProsesBayar(false)} 
@@ -611,17 +618,32 @@ function POS() {
 
       {showModalBonus && (
         <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-sm flex justify-center items-center z-50 p-4">
-          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[80vh]">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col h-[80vh] md:h-auto md:max-h-[85vh]">
+            
             <div className="bg-amber-500 p-4 flex justify-between items-center text-white shrink-0">
               <h3 className="font-bold text-lg flex items-center gap-2">🎁 Pilih Parfum Bonus</h3>
-              <button onClick={() => setShowModalBonus(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
+              <button onClick={() => {setShowModalBonus(false); setPencarianBonus('')}} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
-            <div className="p-4 bg-amber-50 border-b border-amber-100 shrink-0">
-              <p className="text-xs font-bold text-amber-800 text-center">Silakan pilih bibit parfum di bawah ini. Stok akan otomatis berkurang 10ml dan poin pelanggan dipotong 10.</p>
+            
+            {/* INPUT PENCARIAN BONUS */}
+            <div className="p-4 border-b border-slate-100 bg-white shrink-0">
+              <input 
+                type="text" 
+                placeholder="🔍 Ketik nama parfum..." 
+                value={pencarianBonus} 
+                onChange={(e) => setPencarianBonus(e.target.value)} 
+                className="w-full bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-amber-500 font-medium text-sm outline-none" 
+              />
+              <p className="text-[10px] font-bold text-amber-600 text-center mt-2 bg-amber-50 rounded-md py-1">
+                Poin akan dipotong 10 dan stok bibit otomatis berkurang 10ml.
+              </p>
             </div>
+
             <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50">
               {bibitUntukBonus.length === 0 ? (
-                <div className="text-center py-10 text-slate-400 font-bold">Tidak ada bibit dengan stok memadai (Minimal sisa 10ml)</div>
+                <div className="text-center py-10 text-slate-400 font-bold border-2 border-dashed border-slate-200 rounded-xl">
+                  {pencarianBonus ? 'Nama parfum tidak ditemukan.' : 'Tidak ada bibit dengan stok memadai (Minimal sisa 10ml)'}
+                </div>
               ) : (
                 bibitUntukBonus.map(bibit => (
                   <div key={bibit.id} onClick={() => klaimBonus(bibit)} className="bg-white p-4 rounded-xl border border-slate-200 flex justify-between items-center cursor-pointer hover:border-amber-400 hover:shadow-md transition-all group">
@@ -672,7 +694,7 @@ function POS() {
               <button onClick={() => setShowModalPelanggan(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
             <div className="p-4 border-b">
-              <input type="text" value={pencarianPelanggan} onChange={e => setPencarianPelanggan(e.target.value)} placeholder="Cari nama / no HP..." className="w-full bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium" />
+              <input type="text" value={pencarianPelanggan} onChange={e => setPencarianPelanggan(e.target.value)} placeholder="Cari nama / no HP..." className="w-full bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium outline-none" />
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               <div onClick={() => { setPelangganTerpilih(null); setShowModalPelanggan(false); }} className="bg-slate-50 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-400 text-center font-bold text-slate-500">

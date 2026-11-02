@@ -47,7 +47,6 @@ function Gudang() {
     return () => { unsubAuth(); unsubProduk(); unsubSales() }
   }, [])
 
-  // IZINKAN INVESTOR MASUK (Mode Terbatas)
   if (!isOwner && !isInvestor) {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 font-sans p-4">
@@ -82,7 +81,8 @@ function Gudang() {
   const [activeItem, setActiveItem] = useState(null)
   
   const [inputAngka, setInputAngka] = useState('')
-  const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '' })
+  // STATE BARU: DITAMBAHKAN STOK TOKO DAN SALES UNTUK FORM EDIT
+  const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '', stok_toko: '', stok_sales: '' })
   
   const [selectedProductId, setSelectedProductId] = useState('')
   const [pencarianRestock, setPencarianRestock] = useState('')
@@ -101,7 +101,7 @@ function Gudang() {
   const bukaModalRestock = (jenis) => {
     setActiveItem(null)
     setModalType(jenis)
-    setFormBaru({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '' })
+    setFormBaru({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '', stok_toko: '', stok_sales: '' })
     setSelectedProductId('')
     setPencarianRestock('')
     setShowDropdownRestock(false)
@@ -109,6 +109,7 @@ function Gudang() {
     setShowModal(true)
   }
 
+  // MENARIK SEMUA DATA STOK SAAT TOMBOL EDIT DIKLIK
   const bukaModalEdit = (item) => {
     setActiveItem(item)
     setModalType('edit')
@@ -117,7 +118,10 @@ function Gudang() {
       kategori: item.kategori, 
       modal: formatRibuan(item.modal), 
       up: formatRibuan(item.up || 0),
-      jual: formatRibuan(item.jual)
+      jual: formatRibuan(item.jual),
+      stok_gudang: formatRibuan(item.stok_gudang),
+      stok_toko: formatRibuan(item.stok_toko),
+      stok_sales: formatRibuan(item.stok_sales)
     })
     setShowModal(true)
   }
@@ -187,14 +191,27 @@ function Gudang() {
     try {
       const finalUp = formBaru.kategori === 'Produk Jadi' ? 0 : parseRibuan(formBaru.up)
       
+      // MENGIRIM DATA BARU TERMASUK PERUBAHAN STOK GUDANG, TOKO, DAN SALES
       await updateDoc(doc(db, 'produk', activeItem.id), {
         nama: formBaru.nama, 
         kategori: formBaru.kategori, 
         modal: parseRibuan(formBaru.modal),
         up: finalUp,
-        jual: parseRibuan(formBaru.jual)
+        jual: parseRibuan(formBaru.jual),
+        stok_gudang: parseRibuan(formBaru.stok_gudang),
+        stok_toko: parseRibuan(formBaru.stok_toko),
+        stok_sales: parseRibuan(formBaru.stok_sales)
       })
-      Swal.fire('Berhasil', 'Profil Barang diperbarui!', 'success')
+
+      // Catat ke log aktivitas agar aman
+      await addDoc(collection(db, 'log_aktivitas'), { 
+        waktu: new Date().toISOString(), 
+        user: userAktif, 
+        aksi: 'Edit Data Master & Stok', 
+        detail: `Owner mengedit profil dan/atau sisa stok manual untuk item: ${formBaru.nama}` 
+      })
+
+      Swal.fire('Berhasil', 'Profil & Stok Barang diperbarui!', 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
   }
@@ -212,7 +229,6 @@ function Gudang() {
     })
   }
 
-  // MENYEMBUNYIKAN PRODUK JADI JIKA INVESTOR
   const produkTampil = produkGudang.filter(p => {
     if (isInvestor && p.kategori === 'Produk Jadi') return false; 
     const cocokKategori = kategoriAktif === 'Semua' ? true : p.kategori === kategoriAktif
@@ -220,7 +236,6 @@ function Gudang() {
     return cocokKategori && cocokPencarian
   })
 
-  // TAB KATEGORI MENYESUAIKAN ROLE
   const listKategori = isInvestor ? ['Semua', 'Bibit', 'Botol'] : ['Semua', 'Bibit', 'Botol', 'Produk Jadi'];
 
   return (
@@ -236,7 +251,6 @@ function Gudang() {
           </h1>
         </div>
         <div className="flex gap-2">
-          {/* SEMBUNYIKAN TOMBOL DARI INVESTOR */}
           {!isInvestor && (
             <>
               <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
@@ -287,7 +301,6 @@ function Gudang() {
                         </div>
                         
                         <div className="flex gap-2 mb-4 mt-3 border-b border-slate-100 pb-3">
-                          {/* SENSOR HAK AKSES INVESTOR */}
                           {!isInvestor && (
                             <>
                               <div className="flex-1"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
@@ -304,14 +317,11 @@ function Gudang() {
                         <div className={`grid ${!isInvestor ? 'grid-cols-3' : 'grid-cols-2'} gap-2 mb-4 bg-slate-50 p-2 rounded-xl border border-slate-100`}>
                           <div className="text-center border-r border-slate-200"><p className="text-[9px] font-bold text-slate-500 mb-0.5">GUDANG</p><p className="font-black text-sm text-slate-800">{item.stok_gudang?.toLocaleString('id-ID')}</p></div>
                           <div className={`text-center ${!isInvestor ? 'border-r border-slate-200' : ''}`}><p className="text-[9px] font-bold text-slate-500 mb-0.5">TOKO</p><p className="font-black text-sm text-indigo-700">{item.stok_toko?.toLocaleString('id-ID')}</p></div>
-                          
-                          {/* SEMBUNYIKAN STOK LAPANGAN DARI INVESTOR */}
                           {!isInvestor && (
                             <div className="text-center"><p className="text-[9px] font-bold text-slate-500 mb-0.5">TAS LAPANGAN</p><p className="font-black text-sm text-purple-700">{item.stok_sales?.toLocaleString('id-ID')}</p></div>
                           )}
                         </div>
                         
-                        {/* HILANGKAN TOMBOL JIKA INVESTOR */}
                         {!isInvestor && (
                           <div className="flex gap-1.5 flex-wrap">
                             <button onClick={() => bukaModalEdit(item)} className="flex-1 bg-slate-100 font-bold py-2 rounded-lg text-xs hover:bg-slate-200 transition-colors">Edit</button>
@@ -342,7 +352,6 @@ function Gudang() {
                           <h3 className="font-bold text-slate-800 text-xs md:text-sm truncate">{item.nama}</h3>
                         </div>
                         <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate">
-                          {/* SENSOR HAK AKSES INVESTOR (LIST MODE) */}
                           {!isInvestor && (
                             <>
                               <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
@@ -358,7 +367,6 @@ function Gudang() {
                         <div className="w-px bg-slate-200"></div>
                         <div className="text-center w-5 md:w-auto" title="Stok Toko"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">T</p><p className="font-black text-[10px] md:text-sm text-indigo-600">{item.stok_toko}</p></div>
                         
-                        {/* SEMBUNYIKAN STOK LAPANGAN DARI INVESTOR */}
                         {!isInvestor && (
                           <>
                             <div className="w-px bg-slate-200"></div>
@@ -367,7 +375,6 @@ function Gudang() {
                         )}
                       </div>
                       
-                      {/* HILANGKAN TOMBOL JIKA INVESTOR */}
                       {!isInvestor && (
                         <div className="flex gap-1 shrink-0">
                           <button onClick={() => bukaModalEdit(item)} className="p-1.5 md:px-3 md:py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg transition-colors flex items-center justify-center" title="Edit Data">
@@ -404,7 +411,7 @@ function Gudang() {
               <h3 className="font-bold text-lg">
                 {modalType === 'transfer' ? 'Kirim ke Etalase Toko' : 
                  modalType === 'transfer_sales' ? 'Isi Tas Lapangan' : 
-                 modalType === 'edit' ? 'Ubah Profil Barang' : 
+                 modalType === 'edit' ? 'Ubah Profil & Stok' : 
                  modalType === 'restock_lama' ? 'Tambah Stok Gudang' : 'Barang Baru'}
               </h3>
               <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
@@ -535,6 +542,24 @@ function Gudang() {
                     <div>
                       <label className="block text-xs font-bold text-slate-600 mb-1">Stok Awal Masuk Gudang</label>
                       <input type="text" inputMode="numeric" value={formBaru.stok_gudang} onChange={e => setFormBaru({...formBaru, stok_gudang: formatRibuan(e.target.value)})} placeholder="Jumlah masuk pertama..." className="w-full bg-indigo-50 border border-indigo-200 p-3 rounded-xl font-black text-indigo-700 outline-none focus:ring-2 focus:ring-indigo-400" />
+                    </div>
+                  )}
+
+                  {/* TAMBAHAN 3 KOLOM EDIT STOK KHUSUS OWNER */}
+                  {modalType === 'edit' && (
+                    <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 mt-3">
+                      <div>
+                        <label className="block text-[9px] font-bold text-slate-600 mb-1 uppercase">Stok Gudang</label>
+                        <input type="text" inputMode="numeric" value={formBaru.stok_gudang} onChange={e => setFormBaru({...formBaru, stok_gudang: formatRibuan(e.target.value)})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-slate-800 outline-none focus:border-indigo-400" />
+                      </div>
+                      <div>
+                        <label className="block text-[9px] font-bold text-slate-600 mb-1 uppercase">Stok Toko</label>
+                        <input type="text" inputMode="numeric" value={formBaru.stok_toko} onChange={e => setFormBaru({...formBaru, stok_toko: formatRibuan(e.target.value)})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-indigo-700 outline-none focus:border-indigo-400" />
+                      </div>
+                      <div>
+                        <label className="block text-[9px] font-bold text-slate-600 mb-1 uppercase">Stok Lapangan</label>
+                        <input type="text" inputMode="numeric" value={formBaru.stok_sales} onChange={e => setFormBaru({...formBaru, stok_sales: formatRibuan(e.target.value)})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-purple-700 outline-none focus:border-purple-400" />
+                      </div>
                     </div>
                   )}
 

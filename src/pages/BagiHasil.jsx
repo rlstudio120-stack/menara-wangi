@@ -8,14 +8,16 @@ function BagiHasil() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Sales'
 
-  // ================= GENERATOR DAFTAR PERIODE (12 BULAN TERAKHIR) =================
+  const isInvestor = userRole === 'Investor'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
+
+  // ================= GENERATOR DAFTAR PERIODE (15 - 14) =================
   const generateDaftarPeriode = () => {
     const periods = []
     const today = new Date()
     let currentMonth = today.getMonth()
     let currentYear = today.getFullYear()
     
-    // Jika tanggal sekarang masih sebelum 15, maka siklus bulan ini ikut ke bulan lalu
     if (today.getDate() < 15) {
       currentMonth -= 1
     }
@@ -37,10 +39,11 @@ function BagiHasil() {
   }
 
   const [daftarPeriode] = useState(generateDaftarPeriode())
-  const [periodeAktif, setPeriodeAktif] = useState(daftarPeriode[0]) // Default: Periode Saat Ini
+  const [periodeAktif, setPeriodeAktif] = useState(daftarPeriode[0])
 
   const [investorList, setInvestorList] = useState([])
   const [transaksiList, setTransaksiList] = useState([])
+  const [produkList, setProdukList] = useState([]) 
   
   const [showModal, setShowModal] = useState(false)
   const [modalType, setModalType] = useState('tambah')
@@ -49,8 +52,7 @@ function BagiHasil() {
 
   const hariIni = new Date()
   const tanggalHariIni = hariIni.getDate()
-  // Peringatan hanya menyala jika melihat "Periode Saat Ini" dan berada di tanggal 14/15
-  const isWaktuBagiHasil = (tanggalHariIni === 14 || tanggalHariIni === 15) && periodeAktif.id === 'periode-0'
+  const isWaktuBagiHasil = isOwner && (tanggalHariIni === 14 || tanggalHariIni === 15) && periodeAktif.id === 'periode-0'
 
   useEffect(() => {
     const unsubInvestor = onSnapshot(collection(db, 'investor'), (snapshot) => {
@@ -61,41 +63,59 @@ function BagiHasil() {
       setTransaksiList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
 
-    return () => { unsubInvestor(); unsubTrx() }
+    const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
+      setProdukList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+    })
+
+    return () => { unsubInvestor(); unsubTrx(); unsubProduk() }
   }, [])
 
-  // ================= KALKULASI BERDASARKAN PERIODE TERPILIH =================
-  const labaBersihTotal = transaksiList.reduce((sum, trx) => {
-    const trxDate = new Date(trx.tanggal)
-    if (trxDate >= periodeAktif.start && trxDate <= periodeAktif.end) {
-      return sum + (trx.laba_bersih || 0)
-    }
-    return sum
-  }, 0)
-
-  const labaUpTotal = transaksiList.reduce((sum, trx) => {
-    const trxDate = new Date(trx.tanggal)
-    if (trxDate >= periodeAktif.start && trxDate <= periodeAktif.end) {
-      return sum + (trx.dana_operasional || 0)
-    }
-    return sum
-  }, 0)
-
-  if (userRole !== 'Owner' && userRole !== 'Super Admin') {
+  if (!isOwner && !isInvestor) {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
         <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-sm w-full">
           <div className="text-5xl mb-4">⛔</div>
           <h1 className="text-xl font-bold mb-2">Akses Terlarang</h1>
-          <p className="text-sm text-slate-500 mb-6">Hanya Owner yang dapat mengakses data rahasia pembagian hasil.</p>
+          <p className="text-sm text-slate-500 mb-6">Halaman ini khusus untuk pantauan Owner dan Investor.</p>
           <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold">Kembali</button>
         </div>
       </div>
     )
   }
 
-  const porsiOwner = labaBersihTotal * 0.60
-  const porsiInvestorTerkumpul = labaBersihTotal * 0.40
+  // ================= MESIN HITUNG TERPUSAT (HANYA TOKO FISIK) =================
+  const getModalAkurat = (trx) => {
+    let mod = Number(trx.modal) || 0
+    if (mod === 0 && trx.items && Array.isArray(trx.items)) {
+      mod = trx.items.reduce((sum, i) => {
+        let itemModal = Number(i.modal) || 0
+        if (itemModal === 0) {
+          const prodMatched = produkList.find(p => p.nama === i.nama)
+          if (prodMatched) itemModal = Number(prodMatched.modal) || 0
+        }
+        return sum + (itemModal * (Number(i.qty) || 0))
+      }, 0)
+    }
+    return mod
+  }
+
+  const trxTokoPeriode = transaksiList.filter(trx => {
+    const trxDate = new Date(trx.tanggal)
+    return trxDate >= periodeAktif.start && trxDate <= periodeAktif.end && trx.sumber && trx.sumber.includes('Toko')
+  })
+
+  // METRIK GLOBAL TOKO
+  const totalOmsetToko = trxTokoPeriode.reduce((sum, trx) => sum + (Number(trx.omset) || 0), 0)
+  const totalModalAsli = trxTokoPeriode.reduce((sum, trx) => sum + getModalAkurat(trx), 0)
+  const totalUP = trxTokoPeriode.reduce((sum, trx) => sum + (Number(trx.dana_operasional) || 0), 0)
+
+  // LOGIKA INVESTOR
+  const totalModalPenjualan = totalModalAsli + totalUP
+  const labaBersihToko = totalOmsetToko - totalModalPenjualan
+
+  // BAGI HASIL
+  const porsiInvestorTerkumpul = labaBersihToko > 0 ? labaBersihToko * 0.40 : 0
+  const porsiOwner = labaBersihToko > 0 ? labaBersihToko * 0.60 : 0
 
   const totalPersenTerpakai = investorList.reduce((sum, inv) => sum + (Number(inv.persentase) || 0), 0)
   const sisaPersen = 100 - totalPersenTerpakai
@@ -123,7 +143,6 @@ function BagiHasil() {
       ? sisaPersen 
       : sisaPersen + Number(investorList.find(i => i.id === activeId)?.persentase || 0)
 
-    // Perbaikan Bug Floating-Point Javascript
     const persenInputBulat = Math.round(inputPersen * 100)
     const persenTersediaBulat = Math.round(persenTersedia * 100)
 
@@ -155,7 +174,6 @@ function BagiHasil() {
     })
   }
 
-  // FUNGSI COPY NO REKENING
   const handleCopy = (teks) => {
     navigator.clipboard.writeText(teks)
     Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'No Rekening Disalin!', showConfirmButton: false, timer: 1500 })
@@ -169,17 +187,19 @@ function BagiHasil() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold">Distribusi Bagi Hasil</h1>
+          <h1 className="text-xl font-bold">{isOwner ? 'Distribusi Bagi Hasil' : 'Transparansi Bagi Hasil'}</h1>
         </div>
-        <button onClick={bukaModalTambah} disabled={sisaPersen <= 0} className="bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all disabled:opacity-50">
-          + Tambah Investor
-        </button>
+        {isOwner && (
+          <button onClick={bukaModalTambah} disabled={sisaPersen <= 0} className="bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all disabled:opacity-50">
+            + Tambah Investor
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
         <div className="max-w-6xl mx-auto space-y-6">
           
-          {isWaktuBagiHasil && (
+          {isOwner && isWaktuBagiHasil && (
             <div className="bg-red-500 text-white p-4 rounded-2xl shadow-lg border border-red-600 flex items-start gap-4 animate-in slide-in-from-top-4">
               <div className="text-4xl">🚨</div>
               <div>
@@ -189,7 +209,6 @@ function BagiHasil() {
             </div>
           )}
 
-          {/* DROPDOWN PEMILIHAN PERIODE */}
           <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center justify-center text-center">
             <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Pilih Periode Perhitungan</p>
             <select 
@@ -203,47 +222,72 @@ function BagiHasil() {
             </select>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
-              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Total Laba Bersih</p>
-              <h2 className="text-2xl font-black text-slate-800">Rp {formatRibuan(labaBersihTotal)}</h2>
-              <p className="text-[10px] font-bold text-emerald-600 mt-2 bg-emerald-50 inline-block px-2 py-1 rounded">Dasar Pembagian 60:40</p>
+          {/* TAMPILAN OWNER */}
+          {isOwner && (
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Total Laba Bersih</p>
+                <h2 className="text-2xl font-black text-slate-800">Rp {formatRibuan(labaBersihToko)}</h2>
+                <p className="text-[10px] font-bold text-emerald-600 mt-2 bg-emerald-50 inline-block px-2 py-1 rounded">Dasar Pembagian 60:40</p>
+              </div>
+              <div className="bg-amber-50 p-5 rounded-2xl shadow-sm border border-amber-200">
+                <p className="text-[10px] font-bold text-amber-600 uppercase tracking-widest mb-1">Dana Operasional (Up)</p>
+                <h2 className="text-2xl font-black text-amber-600">Rp {formatRibuan(totalUP)}</h2>
+                <p className="text-[10px] font-bold text-amber-700 mt-2 bg-amber-100 inline-block px-2 py-1 rounded">Tidak Dibagikan (Aman)</p>
+              </div>
+              <div className="bg-blue-600 text-white p-5 rounded-2xl shadow-sm relative overflow-hidden">
+                <div className="absolute -right-4 -bottom-4 opacity-10 text-8xl">👑</div>
+                <p className="text-[10px] font-bold text-blue-200 uppercase tracking-widest mb-1">Hak Owner (60%)</p>
+                <h2 className="text-2xl font-black text-white relative z-10">Rp {formatRibuan(porsiOwner)}</h2>
+                <p className="text-[10px] font-bold text-blue-100 mt-2">Masuk ke Kas Utama</p>
+              </div>
+              <div className="bg-indigo-600 text-white p-5 rounded-2xl shadow-sm relative overflow-hidden">
+                <div className="absolute -right-4 -bottom-4 opacity-10 text-8xl">👥</div>
+                <p className="text-[10px] font-bold text-indigo-200 uppercase tracking-widest mb-1">Hak Investor (40%)</p>
+                <h2 className="text-2xl font-black text-white relative z-10">Rp {formatRibuan(porsiInvestorTerkumpul)}</h2>
+                <p className="text-[10px] font-bold text-indigo-100 mt-2">Dibagi ke {investorList.length} orang</p>
+              </div>
             </div>
+          )}
 
-            <div className="bg-amber-50 p-5 rounded-2xl shadow-sm border border-amber-200">
-              <p className="text-[10px] font-bold text-amber-600 uppercase tracking-widest mb-1">Dana Operasional (Up)</p>
-              <h2 className="text-2xl font-black text-amber-600">Rp {formatRibuan(labaUpTotal)}</h2>
-              <p className="text-[10px] font-bold text-amber-700 mt-2 bg-amber-100 inline-block px-2 py-1 rounded">Tidak Dibagikan (Aman)</p>
+          {/* TAMPILAN INVESTOR */}
+          {isInvestor && (
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Omset Toko</p>
+                <h2 className="text-2xl font-black text-slate-800">Rp {formatRibuan(totalOmsetToko)}</h2>
+              </div>
+              <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                <p className="text-[10px] font-bold text-red-500 uppercase tracking-widest mb-1" title="Modal Asli + Biaya Operasional (UP)">Modal Penjualan</p>
+                <h2 className="text-2xl font-black text-red-600">Rp {formatRibuan(totalModalPenjualan)}</h2>
+              </div>
+              <div className="bg-blue-50 p-5 rounded-2xl shadow-sm border border-blue-200">
+                <p className="text-[10px] font-bold text-blue-600 uppercase tracking-widest mb-1">Laba Bersih</p>
+                <h2 className="text-2xl font-black text-blue-700">Rp {formatRibuan(labaBersihToko)}</h2>
+              </div>
+              <div className="bg-indigo-600 text-white p-5 rounded-2xl shadow-sm relative overflow-hidden">
+                <div className="absolute -right-4 -bottom-4 opacity-10 text-8xl">👥</div>
+                <p className="text-[10px] font-bold text-indigo-200 uppercase tracking-widest mb-1">Hak Investor (40%)</p>
+                <h2 className="text-2xl font-black text-white relative z-10">Rp {formatRibuan(porsiInvestorTerkumpul)}</h2>
+                <p className="text-[10px] font-bold text-indigo-100 mt-2">Dibagi ke {investorList.length} orang</p>
+              </div>
             </div>
-            
-            <div className="bg-blue-600 text-white p-5 rounded-2xl shadow-sm relative overflow-hidden">
-              <div className="absolute -right-4 -bottom-4 opacity-10 text-8xl">👑</div>
-              <p className="text-[10px] font-bold text-blue-200 uppercase tracking-widest mb-1">Hak Owner (60%)</p>
-              <h2 className="text-2xl font-black text-white relative z-10">Rp {formatRibuan(porsiOwner)}</h2>
-              <p className="text-[10px] font-bold text-blue-100 mt-2">Masuk ke Kas Utama</p>
-            </div>
+          )}
 
-            <div className="bg-indigo-600 text-white p-5 rounded-2xl shadow-sm relative overflow-hidden">
-              <div className="absolute -right-4 -bottom-4 opacity-10 text-8xl">👥</div>
-              <p className="text-[10px] font-bold text-indigo-200 uppercase tracking-widest mb-1">Hak Investor (40%)</p>
-              <h2 className="text-2xl font-black text-white relative z-10">Rp {formatRibuan(porsiInvestorTerkumpul)}</h2>
-              <p className="text-[10px] font-bold text-indigo-100 mt-2">Dibagi ke {investorList.length} orang</p>
+          {isOwner && (
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between">
+              <div>
+                <p className="font-bold text-slate-700">Kapasitas Slot Investor</p>
+                <p className="text-[10px] md:text-xs text-slate-500">Berdasarkan 100% dari Porsi Hak Investor (40% Laba Bersih)</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xl md:text-2xl font-black text-indigo-600">{totalPersenTerpakai.toFixed(2)}% Terpakai</p>
+                <p className={`text-xs font-bold ${sisaPersen <= 0 ? 'text-red-500' : 'text-emerald-500'}`}>
+                  Sisa Kuota: {sisaPersen.toFixed(2)}%
+                </p>
+              </div>
             </div>
-          </div>
-
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between">
-            <div>
-              <p className="font-bold text-slate-700">Kapasitas Slot Investor</p>
-              <p className="text-[10px] md:text-xs text-slate-500">Berdasarkan 100% dari Porsi Hak Investor (40% Laba Bersih)</p>
-            </div>
-            <div className="text-right">
-              <p className="text-xl md:text-2xl font-black text-indigo-600">{totalPersenTerpakai.toFixed(2)}% Terpakai</p>
-              <p className={`text-xs font-bold ${sisaPersen <= 0 ? 'text-red-500' : 'text-emerald-500'}`}>
-                Sisa Kuota: {sisaPersen.toFixed(2)}%
-              </p>
-            </div>
-          </div>
+          )}
 
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="p-4 border-b border-slate-100 bg-slate-50">
@@ -254,7 +298,7 @@ function BagiHasil() {
                 <div className="p-10 text-center text-slate-400 font-bold">Belum ada data investor.</div>
               ) : (
                 [...investorList]
-                  .sort((a, b) => Number(b.persentase) - Number(a.persentase)) // Diurutkan dari terbesar
+                  .sort((a, b) => Number(b.persentase) - Number(a.persentase)) 
                   .map((inv, index) => {
                     const nominalDapat = porsiInvestorTerkumpul * (Number(inv.persentase) / 100)
                     return (
@@ -264,7 +308,6 @@ function BagiHasil() {
                           <div>
                             <h4 className="font-bold text-slate-800 text-lg">{inv.nama}</h4>
                             
-                            {/* TOMBOL COPY NO REKENING */}
                             <div className="flex items-center gap-2 mt-1">
                               <p className="text-xs font-medium text-slate-500">
                                 <span className="font-bold text-slate-700">{inv.bank}</span> • <span className="font-mono text-slate-800">{inv.norek}</span>
@@ -290,10 +333,12 @@ function BagiHasil() {
                             <p className="text-[9px] font-bold text-slate-400 uppercase">Nominal Diterima</p>
                             <p className="font-black text-xl text-emerald-600 whitespace-nowrap">Rp {formatRibuan(nominalDapat)}</p>
                           </div>
-                          <div className="flex flex-col gap-1 border-l border-slate-200 pl-4 ml-2 shrink-0">
-                            <button onClick={() => bukaModalEdit(inv)} className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded hover:bg-indigo-100">Edit</button>
-                            <button onClick={() => handleHapus(inv.id)} className="text-[10px] font-bold text-red-600 bg-red-50 px-3 py-1 rounded hover:bg-red-100">Hapus</button>
-                          </div>
+                          {isOwner && (
+                            <div className="flex flex-col gap-1 border-l border-slate-200 pl-4 ml-2 shrink-0">
+                              <button onClick={() => bukaModalEdit(inv)} className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded hover:bg-indigo-100">Edit</button>
+                              <button onClick={() => handleHapus(inv.id)} className="text-[10px] font-bold text-red-600 bg-red-50 px-3 py-1 rounded hover:bg-red-100">Hapus</button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     )
@@ -305,7 +350,7 @@ function BagiHasil() {
         </div>
       </div>
 
-      {showModal && (
+      {showModal && isOwner && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200">
             <div className="bg-indigo-600 p-4 flex justify-between items-center text-white">

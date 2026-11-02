@@ -87,6 +87,21 @@ function Laporan() {
     )
   }
 
+  // ================= LOGIKA CUT-OFF 15-14 =================
+  const getFilterSiklus = () => {
+    const today = new Date()
+    let currentMonth = today.getMonth()
+    let currentYear = today.getFullYear()
+    
+    if (today.getDate() < 15) {
+      currentMonth -= 1
+    }
+    
+    const startDate = new Date(currentYear, currentMonth, 15, 0, 0, 0)
+    const endDate = new Date(currentYear, currentMonth + 1, 14, 23, 59, 59)
+    return { startDate, endDate }
+  }
+
   const getFilteredData = (dataArray, dateKey = 'tanggal', fallbackKey = 'waktu') => {
     const hariIni = new Date()
     return dataArray.filter(item => {
@@ -96,6 +111,10 @@ function Laporan() {
       
       if (filterWaktu === 'Hari Ini') return tglItem.toDateString() === hariIni.toDateString()
       if (filterWaktu === 'Bulan Ini') return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
+      if (filterWaktu === 'Siklus Bagi Hasil (15-14)') {
+        const { startDate, endDate } = getFilterSiklus()
+        return tglItem >= startDate && tglItem <= endDate
+      }
       if (filterWaktu === 'Pilih Tanggal') {
         if (!startDate && !endDate) return true 
         const tTime = tglItem.getTime()
@@ -138,19 +157,24 @@ function Laporan() {
   const totalModalAsli = dataMetrik.reduce((sum, item) => sum + getModalAkurat(item), 0)
   const totalLabaUp = dataMetrik.reduce((sum, item) => sum + (Number(item.dana_operasional) || 0), 0)
   
-  // === KALKULASI KHUSUS INVESTOR ===
-  const totalModalInvestor = totalModalAsli + totalLabaUp
-  const totalLabaBersihInvestor = totalOmset - totalModalInvestor
-  const totalHakInvestor = totalLabaBersihInvestor * 0.4
+  // === KALKULASI KHUSUS INVESTOR (Terpusat) ===
+  const totalOmsetTokoFisik = dataToko.reduce((sum, item) => sum + (Number(item.omset) || 0), 0)
+  const totalModalAsliToko = dataToko.reduce((sum, item) => sum + getModalAkurat(item), 0)
+  const totalLabaUpToko = dataToko.reduce((sum, item) => sum + (Number(item.dana_operasional) || 0), 0)
+
+  const totalModalInvestor = totalModalAsliToko + totalLabaUpToko
+  const totalLabaBersihInvestor = totalOmsetTokoFisik - totalModalInvestor
+  const totalHakInvestor = totalLabaBersihInvestor > 0 ? totalLabaBersihInvestor * 0.4 : 0
 
   const totalLabaKotor = totalOmset - totalModalAsli 
+  
+  // === KALKULASI OWNER ===
   const totalLabaBersih = dataMetrik.reduce((sum, item) => {
     if (item.sumber === 'Kanvas (Lapangan)') return sum + ((Number(item.omset) || 0) - getModalAkurat(item))
     return sum + (Number(item.laba_bersih) || 0)
   }, 0)
   
-  const hakOwner60Toko = dataToko.reduce((sum, t) => sum + (Number(t.laba_bersih) || 0), 0) * 0.6
-  const hakInvestor40Toko = dataToko.reduce((sum, t) => sum + (Number(t.laba_bersih) || 0), 0) * 0.4
+  const hakOwner60Toko = totalLabaBersihInvestor > 0 ? totalLabaBersihInvestor * 0.6 : 0
 
   const labaBersihTokoGlobal = dataToko.reduce((sum, t) => sum + (Number(t.laba_bersih) || 0), 0)
   const labaBersihLapanganGlobal = dataLapangan.reduce((sum, t) => sum + ((Number(t.omset) || 0) - getModalAkurat(t)), 0)
@@ -306,7 +330,7 @@ function Laporan() {
           <h1 className="text-xl font-bold">Laporan Keuangan {isInvestor && '(Investor)'}</h1>
         </div>
         <div className="flex bg-white/10 rounded-xl p-1 shadow-inner overflow-x-auto w-full sm:w-auto">
-          {['Hari Ini', 'Bulan Ini', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
+          {['Hari Ini', 'Siklus Bagi Hasil (15-14)', 'Bulan Ini', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
             <button 
               key={w} onClick={() => setFilterWaktu(w)}
               className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all whitespace-nowrap ${filterWaktu === w ? 'bg-indigo-500 text-white shadow-md' : 'text-slate-300 hover:bg-white/20'}`}
@@ -354,7 +378,7 @@ function Laporan() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
               <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Omset Toko</p>
-                <h2 className="text-xl font-black text-slate-800">Rp {formatRibuan(totalOmset)}</h2>
+                <h2 className="text-xl font-black text-slate-800">Rp {formatRibuan(totalOmsetTokoFisik)}</h2>
               </div>
               <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Modal Penjualan</p>
@@ -397,7 +421,7 @@ function Laporan() {
               </div>
               <div className="bg-emerald-50/50 p-3 rounded-2xl shadow-sm border border-emerald-200">
                 <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Hak Inv. (40%)</p>
-                <h2 className="text-lg font-black text-emerald-600">Rp {formatRibuan(hakInvestor40Toko)}</h2>
+                <h2 className="text-lg font-black text-emerald-600">Rp {formatRibuan(totalHakInvestor)}</h2>
               </div>
               <div className="bg-indigo-50/80 p-3 rounded-2xl shadow-sm border-2 border-indigo-300 transform scale-105">
                 <p className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest mb-1">Hak Owner (60%)</p>
@@ -516,7 +540,7 @@ function Laporan() {
                           const trxUp = Number(trx.dana_operasional) || 0
                           const trxModalInvestor = trxModalAsli + trxUp
                           const trxLabaBersihInvestor = (Number(trx.omset) || 0) - trxModalInvestor
-                          const trxHakInvestor = trxLabaBersihInvestor * 0.4
+                          const trxHakInvestor = trxLabaBersihInvestor > 0 ? trxLabaBersihInvestor * 0.4 : 0
                           
                           const trxLabaKotor = (Number(trx.omset) || 0) - trxModalAsli
 
