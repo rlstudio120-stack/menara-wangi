@@ -102,10 +102,53 @@ function Outlet() {
     })
   }
 
-  const downloadTemplate = () => {
+  // ================= PARSING HELPER UNTUK EXPORT =================
+  const parseTitipan = (titipanArray) => {
+    if (!titipanArray || titipanArray.length === 0) return { roll: 0, spray: 0, lain: 0, total: 0 }
+    let roll = 0, spray = 0, lain = 0
+    titipanArray.forEach(t => {
+      const nama = (t.nama || '').toLowerCase()
+      const qty = Number(t.qty) || 0
+      if (qty > 0) {
+        if (nama.includes('roll')) roll += qty
+        else if (nama.includes('spray')) spray += qty
+        else lain += qty
+      }
+    })
+    return { roll, spray, lain, total: roll + spray + lain }
+  }
+
+  // ================= PERBAIKAN: EXPORT DATA LENGKAP & MASS UPDATE =================
+  const downloadDataLengkap = () => {
+    if (outletList.length === 0) return Swal.fire('Kosong', 'Belum ada data outlet untuk di-export.', 'info')
+    
+    const dataExport = outletList.map(o => {
+      const titip = parseTitipan(o.titipan_aktif)
+      return {
+        ID_OUTLET: o.id, // Kunci utama untuk Mass Update nanti
+        NAMA_TOKO: o.nama_toko || o.nama || '',
+        PEMILIK: o.pemilik || '',
+        NO_HP: o.no_hp || '',
+        KABUPATEN: o.kabupaten || '',
+        KECAMATAN: o.kecamatan || '',
+        ALAMAT_LENGKAP: o.alamat || '',
+        TITIPAN_ROLL_ON: titip.roll,
+        TITIPAN_SPRAY: titip.spray
+      }
+    })
+    
+    const ws = XLSX.utils.json_to_sheet(dataExport)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, "Data_Outlet")
+    XLSX.writeFile(wb, "Backup_Data_Outlet.xlsx")
+  }
+
+  const downloadTemplateKosong = () => {
     const ws = XLSX.utils.json_to_sheet([{
+      ID_OUTLET: "", // Sengaja kosong agar sistem membuat baru
       NAMA_TOKO: "Toko Berkah", PEMILIK: "Budi", NO_HP: "08123456789",
-      KABUPATEN: "Pamekasan", KECAMATAN: "Tlanakan", ALAMAT_LENGKAP: "Jl. Raya Tlanakan No. 1"
+      KABUPATEN: "Pamekasan", KECAMATAN: "Tlanakan", ALAMAT_LENGKAP: "Jl. Raya Tlanakan No. 1",
+      TITIPAN_ROLL_ON: 10, TITIPAN_SPRAY: 5
     }])
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, "Template")
@@ -126,25 +169,69 @@ function Outlet() {
 
         if (data.length === 0) return Swal.fire('Kosong', 'File Excel tidak ada isinya.', 'error')
 
-        Swal.showLoading()
-        let sukses = 0
+        Swal.fire({ title: 'Memproses Data...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+        
+        let suksesUploadBaru = 0
+        let suksesUpdateLama = 0
+        
         for (const row of data) {
           if (row.NAMA_TOKO && row.KABUPATEN && row.KECAMATAN) {
-            await addDoc(collection(db, 'outlets'), {
-              nama_toko: String(row.NAMA_TOKO), nama: String(row.NAMA_TOKO), 
-              pemilik: String(row.PEMILIK || ''), no_hp: String(row.NO_HP || ''),
-              kabupaten: String(row.KABUPATEN), kecamatan: String(row.KECAMATAN), alamat: String(row.ALAMAT_LENGKAP || '')
-            })
-            sukses++
+            
+            // Parsing Titipan
+            const titipanAktifArray = []
+            const qtyRoll = Number(row.TITIPAN_ROLL_ON) || 0
+            const qtySpray = Number(row.TITIPAN_SPRAY) || 0
+            
+            if (qtyRoll > 0) titipanAktifArray.push({ id: 'dummy-roll', nama: 'Roll On', qty: qtyRoll })
+            if (qtySpray > 0) titipanAktifArray.push({ id: 'dummy-spray', nama: 'Spray', qty: qtySpray })
+
+            if (row.ID_OUTLET) {
+              // Jika ada ID_OUTLET -> LAKUKAN MASS UPDATE
+              try {
+                await updateDoc(doc(db, 'outlets', String(row.ID_OUTLET)), {
+                  nama_toko: String(row.NAMA_TOKO), 
+                  nama: String(row.NAMA_TOKO), 
+                  pemilik: String(row.PEMILIK || ''), 
+                  no_hp: String(row.NO_HP || ''),
+                  kabupaten: String(row.KABUPATEN), 
+                  kecamatan: String(row.KECAMATAN), 
+                  alamat: String(row.ALAMAT_LENGKAP || ''),
+                  titipan_aktif: titipanAktifArray // Menimpa titipan dengan yang dari Excel
+                })
+                suksesUpdateLama++
+              } catch (updateErr) {
+                console.error("Gagal update ID:", row.ID_OUTLET, updateErr)
+              }
+            } else {
+              // Jika ID Kosong -> LAKUKAN TAMBAH BARU
+              try {
+                await addDoc(collection(db, 'outlets'), {
+                  nama_toko: String(row.NAMA_TOKO), 
+                  nama: String(row.NAMA_TOKO), 
+                  pemilik: String(row.PEMILIK || ''), 
+                  no_hp: String(row.NO_HP || ''),
+                  kabupaten: String(row.KABUPATEN), 
+                  kecamatan: String(row.KECAMATAN), 
+                  alamat: String(row.ALAMAT_LENGKAP || ''),
+                  titipan_aktif: titipanAktifArray,
+                  bonus_terhutang: 0,
+                  total_terjual: 0
+                })
+                suksesUploadBaru++
+              } catch (addErr) {
+                console.error("Gagal tambah baru:", row.NAMA_TOKO, addErr)
+              }
+            }
           }
         }
-        Swal.fire('Selesai', `Berhasil mengunggah ${sukses} data outlet.`, 'success')
+        Swal.fire('Selesai', `Berhasil update (sinkronisasi) ${suksesUpdateLama} toko, dan tambah ${suksesUploadBaru} toko baru.`, 'success')
       } catch (err) {
         Swal.fire('Gagal', 'Format file salah atau terjadi kesalahan.', 'error')
       }
     }
     reader.readAsBinaryString(file)
   }
+  // ==============================================================================
 
   const formatWA = (nomor) => {
     if (!nomor) return null
@@ -187,21 +274,6 @@ function Outlet() {
 
     return { ...outlet, statusToko, selisihHari, tglTerakhirStr }
   })
-
-  const parseTitipan = (titipanArray) => {
-    if (!titipanArray || titipanArray.length === 0) return { roll: 0, spray: 0, lain: 0, total: 0 }
-    let roll = 0, spray = 0, lain = 0
-    titipanArray.forEach(t => {
-      const nama = (t.nama || '').toLowerCase()
-      const qty = Number(t.qty) || 0
-      if (qty > 0) {
-        if (nama.includes('roll')) roll += qty
-        else if (nama.includes('spray')) spray += qty
-        else lain += qty
-      }
-    })
-    return { roll, spray, lain, total: roll + spray + lain }
-  }
 
   const listKecamatanSesuaiKab = filterKab === 'Semua' 
     ? [] 
@@ -250,8 +322,11 @@ function Outlet() {
         <div className="flex gap-2">
           {(userRole === 'Owner' || userRole === 'Super Admin') && (
             <>
-              <button onClick={downloadTemplate} className="hidden sm:block bg-blue-50 text-blue-600 hover:bg-blue-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-200">
+              <button onClick={downloadTemplateKosong} title="Download Template Kosong" className="hidden lg:block bg-blue-50 text-blue-600 hover:bg-blue-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-200">
                 📥 Template
+              </button>
+              <button onClick={downloadDataLengkap} className="hidden sm:block bg-emerald-50 text-emerald-600 hover:bg-emerald-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-emerald-200">
+                💾 Export Data
               </button>
               <label className="hidden sm:block bg-amber-50 text-amber-600 hover:bg-amber-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-amber-200 cursor-pointer">
                 📤 Upload Excel
@@ -259,7 +334,7 @@ function Outlet() {
               </label>
             </>
           )}
-          <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
+          <button onClick={bukaModalTambah} className="bg-gradient-to-r from-indigo-500 to-blue-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
             + Outlet Baru
           </button>
         </div>
@@ -594,7 +669,6 @@ function Outlet() {
                 </div>
               </div>
 
-              {/* PERBAIKAN: DROPDOWN KABUPATEN & KECAMATAN */}
               <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Kabupaten *</label>
