@@ -26,7 +26,6 @@ function Kanvas() {
 
   const [mobileView, setMobileView] = useState('input') 
 
-  // BARU: STATE UNTUK PENGELUARAN
   const [fiturPengeluaran, setFiturPengeluaran] = useState(false)
   const [showModalPengeluaran, setShowModalPengeluaran] = useState(false)
   const [formPengeluaran, setFormPengeluaran] = useState({ nominal: '', keterangan: 'Bensin / Solar' })
@@ -45,7 +44,6 @@ function Kanvas() {
       if (docSnap.exists()) setTargetBonusGlobal(docSnap.data().target || 100)
     })
 
-    // BARU: AMBIL STATUS IZIN PENGELUARAN DARI OWNER
     const unsubFitur = onSnapshot(doc(db, 'pengaturan', 'fitur_sales'), (docSnap) => {
       if (docSnap.exists()) setFiturPengeluaran(docSnap.data().izin_pengeluaran || false)
     })
@@ -74,7 +72,7 @@ function Kanvas() {
     })
     
     if (targetBaru) {
-      await setDoc(doc(db, 'pengaturan', 'bonus'), { target: Number(targetBaru) }, { merge: true })
+      await setDoc(doc(db, 'pengaturan', 'bonus'), { target: Number(targetBaru) })
       Swal.fire('Tersimpan!', `Target bonus diubah ke ${targetBaru} pcs`, 'success')
     }
   }
@@ -87,8 +85,20 @@ function Kanvas() {
   const totalTerjualLama = outletData?.total_terjual || 0
   const sisaMenujuBonus = targetBonusGlobal - (totalTerjualLama % targetBonusGlobal)
 
+  // ================= PERBAIKAN: SMART MATCHING NAMA PRODUK =================
   const produkYangDipilih = produkJadiList.find(p => p.id === produkPilih)
-  const dataTitipanOutlet = outletData?.titipan_aktif?.find(t => t.id === produkPilih)
+  
+  const dataTitipanOutlet = outletData?.titipan_aktif?.find(t => {
+    if (t.id === produkPilih) return true;
+    if (t.nama && produkYangDipilih) {
+      const tNama = t.nama.toLowerCase();
+      const pNama = produkYangDipilih.nama.toLowerCase();
+      // Sistem akan otomatis mencocokkan jika keduanya mengandung kata "roll" atau "spray"
+      return tNama === pNama || (tNama.includes('roll') && pNama.includes('roll')) || (tNama.includes('spray') && pNama.includes('spray'));
+    }
+    return false;
+  });
+  
   const maksimalSisaTitipan = dataTitipanOutlet ? dataTitipanOutlet.qty : 0
   const isInputTerkunci = !produkPilih || maksimalSisaTitipan === 0
 
@@ -137,6 +147,53 @@ function Kanvas() {
     Toast.fire({ icon: 'success', title: 'Ditambahkan ke nota' })
   }
 
+  // ================= FITUR BARU: TARIK SEMUA (TUTUP OUTLET) =================
+  const tarikSemuaTitipan = () => {
+    if (!outletData || !outletData.titipan_aktif || outletData.titipan_aktif.length === 0) {
+      return Swal.fire('Kosong', 'Tidak ada barang titipan yang bisa ditarik di outlet ini.', 'info')
+    }
+
+    Swal.fire({
+      title: 'Tarik Semua Barang?',
+      text: 'Fitur ini akan menarik seluruh barang titipan ke dalam tas Anda (sebagai Retur) karena outlet ini akan ditutup atau berhenti berlangganan.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#d33',
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: 'Ya, Tarik Semua'
+    }).then((result) => {
+      if (result.isConfirmed) {
+        const keranjangBaru = [...keranjangLaku]
+
+        outletData.titipan_aktif.forEach(titipan => {
+          if (titipan.qty > 0) {
+            const prodDb = produkJadiList.find(p => {
+              if (p.id === titipan.id) return true;
+              const pNama = p.nama.toLowerCase();
+              const tNama = titipan.nama.toLowerCase();
+              return pNama === tNama || (pNama.includes('roll') && tNama.includes('roll')) || (pNama.includes('spray') && tNama.includes('spray'));
+            });
+            
+            if (prodDb) {
+              const idxAda = keranjangBaru.findIndex(k => k.id === prodDb.id)
+              if (idxAda >= 0) keranjangBaru.splice(idxAda, 1)
+
+              keranjangBaru.push({
+                ...prodDb,
+                laku: 0,
+                titip_baru: 0,
+                retur: titipan.qty,
+                subtotal: 0
+              })
+            }
+          }
+        })
+        setKeranjangLaku(keranjangBaru)
+        Swal.fire('Berhasil ditarik!', 'Seluruh sisa barang telah masuk ke tagihan sebagai Retur. Silakan simpan tagihan untuk mereset stok outlet.', 'success')
+      }
+    })
+  }
+
   const hapusCatatan = (index) => {
     const baru = [...keranjangLaku]
     baru.splice(index, 1)
@@ -148,7 +205,6 @@ function Kanvas() {
   const totalReturPcs = keranjangLaku.reduce((sum, item) => sum + item.retur, 0)
   const totalLaba = keranjangLaku.reduce((sum, item) => sum + (item.laku * (item.jual - item.modal)), 0)
 
-  // ================= BARU: FUNGSI SIMPAN PENGELUARAN =================
   const formatRibuan = (angka) => {
     const raw = angka.toString().replace(/\D/g, '')
     return raw ? parseInt(raw, 10).toLocaleString('id-ID') : ''
@@ -166,7 +222,7 @@ function Kanvas() {
         petugas: userAktif,
         nominal: nom,
         keterangan: formPengeluaran.keterangan,
-        status_setoran: false // Tanda belum diaudit/dipotong oleh Owner
+        status_setoran: false 
       })
       Swal.fire('Tersimpan', `${formPengeluaran.keterangan} Rp ${nom.toLocaleString('id-ID')} berhasil dicatat. Uang setoran Anda otomatis berkurang di rekap.`, 'success')
       setShowModalPengeluaran(false)
@@ -240,9 +296,20 @@ function Kanvas() {
 
       let titipanBaru = [...(outletData.titipan_aktif || [])]
       keranjangLaku.forEach(item => {
-        let idx = titipanBaru.findIndex(t => t.id === item.id)
+        
+        // PENCARIAN CERDAS SAAT UPDATE TITIPAN
+        let idx = titipanBaru.findIndex(t => {
+          if (t.id === item.id) return true;
+          const tNama = (t.nama || '').toLowerCase();
+          const iNama = (item.nama || '').toLowerCase();
+          return tNama === iNama || (tNama.includes('roll') && iNama.includes('roll')) || (tNama.includes('spray') && iNama.includes('spray'));
+        });
+
         if (idx >= 0) {
           titipanBaru[idx].qty = titipanBaru[idx].qty - item.laku - item.retur + item.titip_baru
+          // MENGGANTI ID DUMMY EXCEL DENGAN ID ASLI FIREBASE
+          titipanBaru[idx].id = item.id 
+          titipanBaru[idx].nama = item.nama 
         } else {
           if (item.titip_baru > 0) titipanBaru.push({ id: item.id, nama: item.nama, qty: item.titip_baru })
         }
@@ -267,7 +334,6 @@ function Kanvas() {
         const rekapan = perubahanProduk[productId]
         const dataAsli = produkJadiList.find(p => p.id === productId)
         
-        // MENGHAPUS CASE SENSITIVE SAAT POTONG STOK
         const keySalesDb = Object.keys(dataAsli.stok_sales_detail || {}).find(k => k.trim().toLowerCase() === userAktif.trim().toLowerCase())
         const stokPribadiLama = keySalesDb ? dataAsli.stok_sales_detail[keySalesDb] : 0
         const totalKeluarTas = rekapan.titip_baru + rekapan.bonus
@@ -294,15 +360,12 @@ function Kanvas() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
-      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
+      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
-          </button>
-          <h1 className="text-xl font-bold tracking-wide">Kunjungan Kanvas</h1>
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button>
+          <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Kunjungan Kanvas</h1>
         </div>
-        <div className="bg-blue-900/50 text-blue-200 px-3 py-1 rounded-full font-bold text-xs border border-blue-800 shadow-sm hidden sm:block">Mode Lapangan</div>
+        <div className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full font-bold text-xs border border-blue-200 shadow-sm">Mode Lapangan</div>
       </div>
 
       <div className="md:hidden flex bg-white p-2 border-b border-slate-200 gap-2 flex-shrink-0 z-10 shadow-sm">
@@ -341,7 +404,6 @@ function Kanvas() {
               </div>
             </div>
 
-            {/* BARU: TOMBOL PENGELUARAN (Tampil jika diizinkan Owner) */}
             {fiturPengeluaran && (
               <button 
                 onClick={() => setShowModalPengeluaran(true)} 
@@ -373,8 +435,13 @@ function Kanvas() {
               <div className="mt-2 bg-slate-50 border border-slate-200 rounded-xl p-3 animate-in fade-in">
                 <div className="flex justify-between items-center border-b border-slate-200 pb-2 mb-2">
                   <span className="font-bold text-slate-600 text-xs uppercase tracking-wider">Laporan Outlet</span>
-                  <button onClick={handleEditTargetBonus} className="bg-amber-100 hover:bg-amber-200 text-amber-700 px-2 py-0.5 rounded text-[10px] font-bold transition-colors flex items-center gap-1 cursor-pointer">
-                    Target Bonus: Setiap {targetBonusGlobal} pcs <span className="text-[8px]">✏️</span>
+                  
+                  {/* TOMBOL TARIK SEMUA */}
+                  <button 
+                    onClick={tarikSemuaTitipan} 
+                    className="bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1 rounded text-[10px] font-black transition-colors border border-red-200 shadow-sm"
+                  >
+                    Tarik Semua (Tutup Outlet)
                   </button>
                 </div>
                 
@@ -391,7 +458,7 @@ function Kanvas() {
                     <p className="text-xl font-black text-indigo-600">{outletData.total_terjual || 0} <span className="text-xs">pcs</span></p>
                   </div>
                   <div className="text-right">
-                    <p className="text-[10px] text-slate-500 font-bold">Sisa Menuju Bonus</p>
+                    <button onClick={handleEditTargetBonus} className="text-[10px] text-slate-500 font-bold hover:text-indigo-600">Target: {targetBonusGlobal} pcs ✏️</button>
                     <p className="text-xl font-black text-emerald-500">{sisaMenujuBonus} <span className="text-xs">pcs lagi</span></p>
                   </div>
                 </div>
@@ -510,7 +577,6 @@ function Kanvas() {
 
       </div>
 
-      {/* ================= BARU: MODAL INPUT PENGELUARAN ================= */}
       {showModalPengeluaran && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">
