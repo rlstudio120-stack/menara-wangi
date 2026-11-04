@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import * as XLSX from 'xlsx'
@@ -28,7 +28,6 @@ function Outlet() {
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
   
-  // State Form Default
   const [form, setForm] = useState({ nama_toko: '', pemilik: '', no_hp: '', kabupaten: '', kecamatan: '', alamat: '' })
 
   const [showDetailModal, setShowDetailModal] = useState(false)
@@ -48,6 +47,21 @@ function Outlet() {
 
     return () => { unsubOutlet(); unsubTrx() }
   }, [])
+
+  const parseTitipan = (titipanArray) => {
+    if (!titipanArray || titipanArray.length === 0) return { roll: 0, spray: 0, lain: 0, total: 0 }
+    let roll = 0, spray = 0, lain = 0
+    titipanArray.forEach(t => {
+      const nama = (t.nama || '').toLowerCase()
+      const qty = Number(t.qty) || 0
+      if (qty > 0) {
+        if (nama.includes('roll')) roll += qty
+        else if (nama.includes('spray')) spray += qty
+        else lain += qty
+      }
+    })
+    return { roll, spray, lain, total: roll + spray + lain }
+  }
 
   const bukaDetailOutlet = (outlet) => {
     setOutletDetail(outlet)
@@ -100,22 +114,6 @@ function Outlet() {
         Swal.fire('Terhapus!', '', 'success')
       }
     })
-  }
-
-  // ================= PARSING HELPER UNTUK EXPORT =================
-  const parseTitipan = (titipanArray) => {
-    if (!titipanArray || titipanArray.length === 0) return { roll: 0, spray: 0, lain: 0, total: 0 }
-    let roll = 0, spray = 0, lain = 0
-    titipanArray.forEach(t => {
-      const nama = (t.nama || '').toLowerCase()
-      const qty = Number(t.qty) || 0
-      if (qty > 0) {
-        if (nama.includes('roll')) roll += qty
-        else if (nama.includes('spray')) spray += qty
-        else lain += qty
-      }
-    })
-    return { roll, spray, lain, total: roll + spray + lain }
   }
 
   // ================= PERBAIKAN: EXPORT DATA LENGKAP & MASS UPDATE =================
@@ -231,7 +229,6 @@ function Outlet() {
     }
     reader.readAsBinaryString(file)
   }
-  // ==============================================================================
 
   const formatWA = (nomor) => {
     if (!nomor) return null
@@ -311,30 +308,31 @@ function Outlet() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans">
       
-      <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0 flex-wrap gap-3">
+      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
+      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0 flex-wrap gap-3">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Database Outlet</h1>
+          <h1 className="text-xl font-bold tracking-wide hidden sm:block">Database Outlet</h1>
         </div>
         
         <div className="flex gap-2">
           {(userRole === 'Owner' || userRole === 'Super Admin') && (
             <>
-              <button onClick={downloadTemplateKosong} title="Download Template Kosong" className="hidden lg:block bg-blue-50 text-blue-600 hover:bg-blue-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-200">
+              <button onClick={downloadTemplateKosong} title="Download Template Kosong" className="hidden lg:block bg-blue-900/50 text-blue-200 hover:bg-blue-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-800">
                 📥 Template
               </button>
-              <button onClick={downloadDataLengkap} className="hidden sm:block bg-emerald-50 text-emerald-600 hover:bg-emerald-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-emerald-200">
+              <button onClick={downloadDataLengkap} className="hidden sm:block bg-emerald-900/50 text-emerald-200 hover:bg-emerald-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-emerald-800">
                 💾 Export Data
               </button>
-              <label className="hidden sm:block bg-amber-50 text-amber-600 hover:bg-amber-100 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-amber-200 cursor-pointer">
+              <label className="hidden sm:block bg-amber-900/50 text-amber-200 hover:bg-amber-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-amber-800 cursor-pointer">
                 📤 Upload Excel
                 <input type="file" accept=".xlsx, .xls" onChange={handleUploadExcel} className="hidden" />
               </label>
             </>
           )}
-          <button onClick={bukaModalTambah} className="bg-gradient-to-r from-indigo-500 to-blue-600 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
+          <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-4 py-2 rounded-xl font-bold text-sm shadow-md transition-all hover:scale-[1.02]">
             + Outlet Baru
           </button>
         </div>

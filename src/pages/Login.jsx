@@ -86,10 +86,14 @@ function Login() {
       <div className="bg-white w-full max-w-md rounded-[32px] shadow-2xl p-8 relative z-10 border border-slate-100">
         
         <div className="text-center mb-8">
+          {/* PEMBARUAN LOGO AGAR TERLIHAT JELAS WALAUPUN WARNA PUTIH */}
           {logoToko ? (
-            <img src={logoToko} alt="Logo" className="h-20 mx-auto mb-4 object-contain drop-shadow-sm" />
+            <div className="w-24 h-24 bg-gradient-to-br from-slate-800 to-slate-900 rounded-[20px] mx-auto flex items-center justify-center shadow-lg mb-5 p-3 border border-slate-700 relative overflow-hidden group hover:scale-105 transition-transform duration-300">
+               <div className="absolute top-0 right-0 w-12 h-12 bg-indigo-500 opacity-20 rounded-full blur-xl transform translate-x-1/2 -translate-y-1/2"></div>
+               <img src={logoToko} alt="Logo" className="w-full h-full object-contain drop-shadow-md relative z-10" />
+            </div>
           ) : (
-            <div className="w-20 h-20 bg-gradient-to-br from-indigo-500 to-blue-600 rounded-2xl mx-auto flex items-center justify-center shadow-lg mb-4 transform rotate-3">
+            <div className="w-24 h-24 bg-gradient-to-br from-indigo-500 to-blue-600 rounded-[20px] mx-auto flex items-center justify-center shadow-lg mb-5 transform rotate-3">
               <span className="text-3xl font-black text-white -rotate-3">ERP</span>
             </div>
           )}

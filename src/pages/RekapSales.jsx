@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, addDoc } from 'firebase/firestore'
 import { db } from '../firebase'
+import Swal from 'sweetalert2'
 
 function RekapSales() {
   const navigate = useNavigate()
@@ -16,16 +17,21 @@ function RekapSales() {
 
   const [filterBonus, setFilterBonus] = useState('Semua') 
   const [trxDetail, setTrxDetail] = useState(null)
-  const [showModal, setShowModal] = useState(false)
+  
+  // STATE MODAL
+  const [showModal, setShowModal] = useState(false) 
+  const [showModalPengeluaran, setShowModalPengeluaran] = useState(false) 
+  const [formPengeluaran, setFormPengeluaran] = useState({ keterangan: '', nominal: '' })
+
+  // STANDARISASI TANGGAL SERVER
+  const todayStr = new Date().toISOString().split('T')[0]
 
   useEffect(() => {
-    const today = new Date().toISOString().split('T')[0]
-
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semuaTrx = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       const trxMilikku = semuaTrx.filter(t => {
         const tglTrx = t.tanggal.split('T')[0]
-        return tglTrx === today && 
+        return tglTrx === todayStr && 
                t.sumber === 'Kanvas (Lapangan)' && 
                (t.petugas || '').trim().toLowerCase() === salesName.trim().toLowerCase()
       })
@@ -36,7 +42,7 @@ function RekapSales() {
       const semuaPengeluaran = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       const pengeluaranMilikku = semuaPengeluaran.filter(p => {
         const tglP = p.tanggal.split('T')[0]
-        return tglP === today && (p.petugas || '').trim().toLowerCase() === salesName.trim().toLowerCase()
+        return tglP === todayStr && (p.petugas || '').trim().toLowerCase() === salesName.trim().toLowerCase()
       })
       setPengeluaranHariIni(pengeluaranMilikku)
     })
@@ -51,7 +57,7 @@ function RekapSales() {
     })
 
     return () => { unsubTrx(); unsubPengeluaran(); unsubProduk(); unsubOutlet() }
-  }, [salesName])
+  }, [salesName, todayStr])
 
   const getStokPribadi = (produk) => {
     if (!produk || !produk.stok_sales_detail) return 0
@@ -113,6 +119,35 @@ function RekapSales() {
     return o && o.bonus_terhutang > 0
   }).length
 
+  // ================= FUNGSI CATAT PENGELUARAN LAPANGAN =================
+  const bukaModalPengeluaran = () => {
+    setFormPengeluaran({ keterangan: '', nominal: '' })
+    setShowModalPengeluaran(true)
+  }
+
+  const prosesSimpanPengeluaran = async () => {
+    const nominal = parseInt(formPengeluaran.nominal.replace(/\./g, ''), 10)
+    const keterangan = formPengeluaran.keterangan
+
+    if (!keterangan || isNaN(nominal) || nominal <= 0) {
+      return Swal.fire('Gagal', 'Keterangan dan Nominal wajib diisi dengan benar.', 'error')
+    }
+
+    try {
+      await addDoc(collection(db, 'pengeluaran_sales'), {
+        keterangan: keterangan,
+        nominal: nominal,
+        petugas: salesName,
+        tanggal: new Date().toISOString() 
+      })
+      Swal.fire('Berhasil!', 'Pengeluaran Lapangan telah dicatat.', 'success')
+      setShowModalPengeluaran(false)
+    } catch (error) {
+      Swal.fire('Gagal Menyimpan', error.message, 'error')
+    }
+  }
+
+
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
@@ -134,9 +169,21 @@ function RekapSales() {
           {/* KARTU 1 - UANG SETORAN BERSIH (HIJAU TUA) */}
           <div className="bg-emerald-600 rounded-2xl shadow-sm border border-emerald-700 overflow-hidden relative text-white">
             <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-400 opacity-20 rounded-full blur-2xl"></div>
-            <div className="p-5 text-center relative z-10">
+            
+            {/* TOMBOL PENGELUARAN MENCOLOK DI POJOK KARTU UTAMA */}
+            <button 
+                onClick={bukaModalPengeluaran}
+                className="absolute top-4 right-4 bg-red-600 hover:bg-red-700 text-white font-black text-[10px] md:text-xs px-3.5 py-2 rounded-xl border-2 border-red-700 shadow-xl transition-transform hover:scale-105 active:scale-95 flex items-center gap-1 z-20"
+                title="Catat pengeluaran bensin, parkir, dll dari uang penjualan"
+            >
+                <span>➕</span> Catat Keluar
+            </button>
+
+            <div className="p-5 text-center relative z-10 mt-4 md:mt-0">
               <p className="text-xs font-bold text-emerald-100 uppercase tracking-wider mb-1">Setoran Uang Fisik</p>
-              <h2 className="text-4xl md:text-5xl font-black tracking-tighter drop-shadow-md">Rp {setorBersih.toLocaleString('id-ID')}</h2>
+              <h2 className="text-4xl md:text-5xl font-black tracking-tighter drop-shadow-md">
+                {setorBersih < 0 ? `-Rp ${Math.abs(setorBersih).toLocaleString('id-ID')}` : `Rp ${setorBersih.toLocaleString('id-ID')}`}
+              </h2>
               
               <div className="flex justify-center items-center gap-2 mt-4 text-[10px] font-bold">
                 <span className="bg-emerald-700 text-white px-2.5 py-1 rounded-lg border border-emerald-500 shadow-sm backdrop-blur-sm">
@@ -151,7 +198,7 @@ function RekapSales() {
             </div>
           </div>
 
-          {/* PERBAIKAN: KARTU RINCIAN PENGELUARAN (MERAH TAPI DALAMNYA PUTIH SOLID) */}
+          {/* KARTU RINCIAN PENGELUARAN */}
           {pengeluaranHariIni.length > 0 && (
             <div className="bg-red-600 p-4 rounded-2xl shadow-sm border border-red-700 relative overflow-hidden">
               <div className="absolute -right-4 -bottom-4 text-6xl opacity-10">⛽</div>
@@ -269,12 +316,60 @@ function RekapSales() {
         </div>
       </div>
 
+      {/* MODAL CUSTOM PENGELUARAN (MENIRU DESAIN KASIR) */}
+      {showModalPengeluaran && (
+        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in duration-200">
+            <div className="bg-[#f97316] p-4 flex justify-between items-center text-white">
+              <h3 className="font-bold text-lg flex items-center gap-2"><span>💸</span> Ambil Uang Tas</h3>
+              <button onClick={() => setShowModalPengeluaran(false)} className="bg-black/20 hover:bg-black/30 rounded-full w-8 h-8 font-bold text-sm flex items-center justify-center transition-colors">X</button>
+            </div>
+            
+            <div className="p-5 bg-white space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">Keterangan / Keperluan</label>
+                <input 
+                  type="text" 
+                  value={formPengeluaran.keterangan}
+                  onChange={e => setFormPengeluaran({...formPengeluaran, keterangan: e.target.value})}
+                  placeholder="Ketik keperluan (misal: Isi Bensin, Parkir...)" 
+                  className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500" 
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">Nominal Terpakai (Rp)</label>
+                <input 
+                  type="text" 
+                  inputMode="numeric"
+                  value={formPengeluaran.nominal}
+                  onChange={e => {
+                    const val = e.target.value.replace(/\D/g, '')
+                    setFormPengeluaran({...formPengeluaran, nominal: val ? Number(val).toLocaleString('id-ID') : ''})
+                  }}
+                  placeholder="Contoh: 20.000" 
+                  className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-slate-800 text-lg focus:outline-none focus:ring-2 focus:ring-orange-500" 
+                />
+              </div>
+
+              <button 
+                onClick={prosesSimpanPengeluaran} 
+                className="w-full bg-[#f97316] hover:bg-[#ea580c] text-white font-bold py-3.5 rounded-xl shadow-md transition-colors mt-2 text-sm"
+              >
+                Catat Pengeluaran
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL RINCIAN KUNJUNGAN */}
       {showModal && trxDetail && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[90vh]">
             <div className="bg-slate-800 p-4 flex justify-between items-center text-white shrink-0">
               <h3 className="font-bold text-lg leading-none">Rincian Kunjungan</h3>
-              <button onClick={() => setShowModal(false)} className="bg-white/10 hover:bg-white/20 rounded-full w-8 h-8 font-bold text-sm">X</button>
+              <button onClick={() => setShowModal(false)} className="bg-white/10 hover:bg-white/20 rounded-full w-8 h-8 font-bold text-sm flex items-center justify-center">X</button>
             </div>
             
             <div className="p-5 overflow-y-auto bg-slate-50 space-y-4">
