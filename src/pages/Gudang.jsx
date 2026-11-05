@@ -11,7 +11,9 @@ function Gudang() {
   const [salesList, setSalesList] = useState([]) 
   
   const userRole = localStorage.getItem('userRole') || 'Sales'
-  const [userAktif, setUserAktif] = useState('Owner')
+  
+  // PERBAIKAN: Ambil nama dari sumber yang sama persis dengan Kanvas
+  const [userAktif, setUserAktif] = useState(localStorage.getItem('userNama') || 'Owner')
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarian, setPencarian] = useState('')
   const [viewMode, setViewMode] = useState('list') 
@@ -21,7 +23,13 @@ function Gudang() {
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (user) setUserAktif(user.displayName || user.email.split('@')[0])
+      // PERBAIKAN: Utamakan nama dari Memory Browser
+      const namaDariMemory = localStorage.getItem('userNama')
+      if (namaDariMemory) {
+        setUserAktif(namaDariMemory)
+      } else if (user) {
+        setUserAktif(user.displayName || user.email.split('@')[0])
+      }
     })
 
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
@@ -199,11 +207,15 @@ function Gudang() {
         Swal.fire('Berhasil', `Terkirim ${qty} item ke Toko.`, 'success')
       } else {
         if (!namaSalesTerpilih) return Swal.fire('Error', 'Pilih nama penerima stok!', 'error')
-        const stokPribadiLama = activeItem.stok_sales_detail[namaSalesTerpilih] || 0
+        
+        // PEMBERSIH KARAKTER (SAFE REGEX)
+        const amanNamaSales = namaSalesTerpilih.replace(/[\/~*\[\]]/g, '_')
+        const stokPribadiLama = activeItem.stok_sales_detail[amanNamaSales] || 0
+        
         await updateDoc(produkRef, { 
           stok_gudang: activeItem.stok_gudang - qty, 
           stok_sales: activeItem.stok_sales + qty, 
-          [`stok_sales_detail.${namaSalesTerpilih}`]: stokPribadiLama + qty 
+          [`stok_sales_detail.${amanNamaSales}`]: stokPribadiLama + qty 
         })
         Swal.fire('Berhasil', `Terkirim ${qty} item ke tas/box milik ${namaSalesTerpilih}.`, 'success')
       }
@@ -216,14 +228,16 @@ function Gudang() {
     if (qtyBaru < 0 || inputAngka === '') return Swal.fire('Error', 'Masukkan angka yang valid!', 'error')
     if (!namaSalesTerpilih) return Swal.fire('Error', 'Pilih Sales!', 'error')
 
-    const stokLama = activeItem.stok_sales_detail[namaSalesTerpilih] || 0
+    // PEMBERSIH KARAKTER (SAFE REGEX)
+    const amanNamaSales = namaSalesTerpilih.replace(/[\/~*\[\]]/g, '_')
+    const stokLama = activeItem.stok_sales_detail[amanNamaSales] || 0
     const selisih = qtyBaru - stokLama
 
     try {
       const produkRef = doc(db, 'produk', activeItem.id)
       await updateDoc(produkRef, {
         stok_sales: activeItem.stok_sales + selisih,
-        [`stok_sales_detail.${namaSalesTerpilih}`]: qtyBaru
+        [`stok_sales_detail.${amanNamaSales}`]: qtyBaru
       })
       await addDoc(collection(db, 'log_aktivitas'), { waktu: new Date().toISOString(), user: userAktif, aksi: 'Revisi Tas Manual', detail: `Owner mengubah stok ${activeItem.nama} di tas ${namaSalesTerpilih} menjadi ${qtyBaru}` })
       Swal.fire('Berhasil', `Stok di tas ${namaSalesTerpilih} telah diperbaiki.`, 'success')
@@ -235,7 +249,6 @@ function Gudang() {
     if(!formBaru.nama || !formBaru.modal || !formBaru.jual) return Swal.fire('Error', 'Nama, Modal, dan Jual tidak boleh kosong!', 'error')
     try {
       const finalUp = formBaru.kategori === 'Produk Jadi' ? 0 : parseRibuan(formBaru.up)
-      // Jika kategori Produk Jadi, paksa stok_toko jadi 0 di database untuk mencegah error
       const finalStokToko = formBaru.kategori === 'Produk Jadi' ? 0 : parseRibuan(formBaru.stok_toko)
       
       await updateDoc(doc(db, 'produk', activeItem.id), {
@@ -515,7 +528,8 @@ function Gudang() {
                       {modalType === 'edit_tas_sales' && namaSalesTerpilih && (
                         <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg text-center animate-in zoom-in">
                            <span className="text-xs font-bold text-slate-500">Stok Tas Saat Ini:</span>
-                           <h3 className="text-3xl font-black text-slate-800 mt-1">{activeItem.stok_sales_detail[namaSalesTerpilih] || 0}</h3>
+                           {/* PEMBERSIH KARAKTER UNTUK MENAMPILKAN ANGKA TAS YANG BENAR */}
+                           <h3 className="text-3xl font-black text-slate-800 mt-1">{activeItem.stok_sales_detail[namaSalesTerpilih.replace(/[\/~*\[\]]/g, '_')] || 0}</h3>
                         </div>
                       )}
                     </div>
@@ -644,7 +658,6 @@ function Gudang() {
                     </div>
                   )}
 
-                  {/* UPDATE: LOGIKA DISABLE KOLOM STOK TOKO */}
                   {modalType === 'edit' && (
                     <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 mt-3">
                       <div>
