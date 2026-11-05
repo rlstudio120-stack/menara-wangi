@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc, deleteDoc } from 'firebase/firestore'
 import { db } from '../firebase'
+import Swal from 'sweetalert2'
 
 function Laporan() {
   const navigate = useNavigate()
@@ -30,7 +31,6 @@ function Laporan() {
   const [showModalTrx, setShowModalTrx] = useState(false)
   const [selectedTrx, setSelectedTrx] = useState(null)
 
-  // Kunci Tab Toko untuk Investor
   useEffect(() => {
     if (isInvestor) setTabAktif('Toko')
   }, [isInvestor])
@@ -87,7 +87,6 @@ function Laporan() {
     )
   }
 
-  // ================= LOGIKA CUT-OFF 15-14 =================
   const getFilterSiklus = () => {
     const today = new Date()
     let currentMonth = today.getMonth()
@@ -157,7 +156,6 @@ function Laporan() {
   const totalModalAsli = dataMetrik.reduce((sum, item) => sum + getModalAkurat(item), 0)
   const totalLabaUp = dataMetrik.reduce((sum, item) => sum + (Number(item.dana_operasional) || 0), 0)
   
-  // === KALKULASI KHUSUS INVESTOR (Terpusat) ===
   const totalOmsetTokoFisik = dataToko.reduce((sum, item) => sum + (Number(item.omset) || 0), 0)
   const totalModalAsliToko = dataToko.reduce((sum, item) => sum + getModalAkurat(item), 0)
   const totalLabaUpToko = dataToko.reduce((sum, item) => sum + (Number(item.dana_operasional) || 0), 0)
@@ -168,7 +166,6 @@ function Laporan() {
 
   const totalLabaKotor = totalOmset - totalModalAsli 
   
-  // === KALKULASI OWNER ===
   const totalLabaBersih = dataMetrik.reduce((sum, item) => {
     if (item.sumber === 'Kanvas (Lapangan)') return sum + ((Number(item.omset) || 0) - getModalAkurat(item))
     return sum + (Number(item.laba_bersih) || 0)
@@ -257,6 +254,28 @@ function Laporan() {
   const handleRowClick = (trx) => {
     setSelectedTrx(trx)
     setShowModalTrx(true)
+  }
+
+  const hapusTransaksiSederhana = (idTransaksi) => {
+    Swal.fire({
+      title: 'Hapus Nota Ini?',
+      text: 'Omset akan terhapus dari laporan ini. (Catatan: Stok & Saldo Titipan harus direvisi manual lewat menu Gudang & Outlet).',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#ef4444',
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: 'Ya, Hapus!'
+    }).then(async (result) => {
+      if (result.isConfirmed) {
+        try {
+          await deleteDoc(doc(db, 'transaksi', idTransaksi))
+          setShowModalTrx(false)
+          Swal.fire('Terhapus!', 'Nota transaksi berhasil dihapus dari laporan.', 'success')
+        } catch (error) {
+          Swal.fire('Gagal', 'Tidak dapat menghapus transaksi.', 'error')
+        }
+      }
+    })
   }
 
   const cetakStrukUlang = (trx) => {
@@ -355,7 +374,6 @@ function Laporan() {
         </div>
       )}
 
-      {/* SEMBUNYIKAN TAB JIKA INVESTOR */}
       {!isInvestor && (
         <div className="bg-white border-b border-slate-200 px-4 py-2 shrink-0 z-10 flex justify-center gap-2">
           {['Toko', 'Lapangan', 'Keduanya'].map(tab => (
@@ -373,7 +391,6 @@ function Laporan() {
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
         <div className="max-w-7xl mx-auto space-y-6">
           
-          {/* ================= METRIK TOKO UNTUK INVESTOR ================= */}
           {tabAktif === 'Toko' && isInvestor && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
               <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
@@ -395,7 +412,6 @@ function Laporan() {
             </div>
           )}
 
-          {/* ================= METRIK TOKO UNTUK OWNER ================= */}
           {tabAktif === 'Toko' && !isInvestor && (
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 md:gap-4 animate-in fade-in slide-in-from-bottom-2">
               <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200">
@@ -703,7 +719,6 @@ function Laporan() {
                    }
                    const isPromoBonus = hJual < hModalAsli;
                    
-                   // Logika Modal Investor
                    const itemUp = Number(item.up) || 0;
                    const hModalTampil = isInvestor ? (hModalAsli + itemUp) : hModalAsli;
 
@@ -731,7 +746,6 @@ function Laporan() {
                    <span className="text-slate-500">Total Omset</span>
                    <span className="text-slate-800 text-sm">Rp {formatRibuan(selectedTrx.omset)}</span>
                  </div>
-                 {/* Sembunyikan Detail Bonus dari Investor agar hitungan UP tidak bocor */}
                  {!isInvestor && selectedTrx.bonus_diberikan && selectedTrx.bonus_diberikan !== '-' && (
                    <div className="flex justify-between text-xs font-bold bg-purple-100 p-2 rounded-lg text-purple-800 border border-purple-200">
                      <span>Bonus Tercatat</span>
@@ -741,19 +755,33 @@ function Laporan() {
               </div>
             </div>
             
-            <div className="p-4 bg-white border-t border-slate-200 shrink-0 flex gap-3">
-              <button 
-                onClick={() => cetakStrukUlang(selectedTrx)} 
-                className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl transition-colors text-sm shadow-md flex justify-center items-center gap-2"
-              >
-                🖨️ Cetak Struk
-              </button>
-              <button 
-                onClick={() => setShowModalTrx(false)} 
-                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl transition-colors text-sm"
-              >
-                Tutup Rincian
-              </button>
+            <div className="p-4 bg-white border-t border-slate-200 shrink-0 flex gap-2">
+              {/* TOMBOL CETAK STRUK - DISembunyikan untuk Kanvas (Lapangan) */}
+              {selectedTrx.sumber !== 'Kanvas (Lapangan)' && (
+                <button 
+                  onClick={() => cetakStrukUlang(selectedTrx)} 
+                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl transition-colors text-xs shadow-md flex justify-center items-center gap-1"
+                >
+                  🖨️ Cetak Struk
+                </button>
+              )}
+              
+              {/* TOMBOL HAPUS / TUTUP */}
+              {isOwner ? (
+                 <button 
+                   onClick={() => hapusTransaksiSederhana(selectedTrx.id)} 
+                   className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold py-3 rounded-xl transition-colors text-xs flex justify-center items-center gap-1 border border-red-200"
+                 >
+                   🗑️ Hapus
+                 </button>
+              ) : (
+                <button 
+                  onClick={() => setShowModalTrx(false)} 
+                  className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl transition-colors text-xs"
+                >
+                  Tutup Rincian
+                </button>
+              )}
             </div>
 
           </div>

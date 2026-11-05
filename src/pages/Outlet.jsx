@@ -5,7 +5,6 @@ import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import * as XLSX from 'xlsx'
 
-// ================= DATABASE WILAYAH MADURA =================
 const DATA_WILAYAH = {
   "Pamekasan": ["Batumarmar", "Galis", "Kadur", "Larangan", "Pademawu", "Pakong", "Pamekasan", "Pasean", "Pegantenan", "Proppo", "Tlanakan", "Waru"],
   "Sumenep": ["Ambunten", "Arjasa", "Batang Batang", "Batuan", "Batuputih", "Bluto", "Dasuk", "Dungkek", "Ganding", "Gapura", "Gayam", "Giligenting", "Guluk-Guluk", "Kalianget", "Kangayan", "Kota Sumenep", "Lenteng", "Manding", "Masalembu", "Nonggunong", "Pasongsongan", "Pragaan", "Raas", "Rubaru", "Sapeken", "Saronggi", "Talango"],
@@ -17,8 +16,10 @@ function Outlet() {
   const navigate = useNavigate()
   const [outletList, setOutletList] = useState([])
   const [transaksiList, setTransaksiList] = useState([]) 
-  const [pencarian, setPencarian] = useState('')
+  // BARU: Tarik data produk agar Owner bisa tambah barang baru saat mengedit Titipan
+  const [produkJadiList, setProdukJadiList] = useState([])
   
+  const [pencarian, setPencarian] = useState('')
   const [filterKab, setFilterKab] = useState('Semua')
   const [filterKec, setFilterKec] = useState('Semua')
   const [filterStatus, setFilterStatus] = useState('Semua') 
@@ -33,7 +34,12 @@ function Outlet() {
   const [showDetailModal, setShowDetailModal] = useState(false)
   const [outletDetail, setOutletDetail] = useState(null)
 
+  // STATE BARU: Edit Titipan
+  const [editTitipanMode, setEditTitipanMode] = useState(false)
+  const [tempTitipan, setTempTitipan] = useState([])
+
   const userRole = localStorage.getItem('userRole') || 'Sales'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
 
   useEffect(() => {
     const unsubOutlet = onSnapshot(collection(db, 'outlets'), (snapshot) => {
@@ -45,7 +51,13 @@ function Outlet() {
       setTransaksiList(semuaTrx.filter(t => t.sumber === 'Kanvas (Lapangan)'))
     })
 
-    return () => { unsubOutlet(); unsubTrx() }
+    // AMBIL DATA PRODUK UNTUK PILIHAN
+    const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
+      const semuaProd = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      setProdukJadiList(semuaProd.filter(p => p.kategori === 'Produk Jadi'))
+    })
+
+    return () => { unsubOutlet(); unsubTrx(); unsubProduk() }
   }, [])
 
   const parseTitipan = (titipanArray) => {
@@ -65,6 +77,7 @@ function Outlet() {
 
   const bukaDetailOutlet = (outlet) => {
     setOutletDetail(outlet)
+    setEditTitipanMode(false) // Pastikan mode edit tertutup
     setShowDetailModal(true)
   }
 
@@ -116,14 +129,14 @@ function Outlet() {
     })
   }
 
-  // ================= PERBAIKAN: EXPORT DATA LENGKAP & MASS UPDATE =================
+  // ================= EXPORT DATA LENGKAP =================
   const downloadDataLengkap = () => {
     if (outletList.length === 0) return Swal.fire('Kosong', 'Belum ada data outlet untuk di-export.', 'info')
     
     const dataExport = outletList.map(o => {
       const titip = parseTitipan(o.titipan_aktif)
       return {
-        ID_OUTLET: o.id, // Kunci utama untuk Mass Update nanti
+        ID_OUTLET: o.id, 
         NAMA_TOKO: o.nama_toko || o.nama || '',
         PEMILIK: o.pemilik || '',
         NO_HP: o.no_hp || '',
@@ -143,7 +156,7 @@ function Outlet() {
 
   const downloadTemplateKosong = () => {
     const ws = XLSX.utils.json_to_sheet([{
-      ID_OUTLET: "", // Sengaja kosong agar sistem membuat baru
+      ID_OUTLET: "", 
       NAMA_TOKO: "Toko Berkah", PEMILIK: "Budi", NO_HP: "08123456789",
       KABUPATEN: "Pamekasan", KECAMATAN: "Tlanakan", ALAMAT_LENGKAP: "Jl. Raya Tlanakan No. 1",
       TITIPAN_ROLL_ON: 10, TITIPAN_SPRAY: 5
@@ -175,7 +188,6 @@ function Outlet() {
         for (const row of data) {
           if (row.NAMA_TOKO && row.KABUPATEN && row.KECAMATAN) {
             
-            // Parsing Titipan
             const titipanAktifArray = []
             const qtyRoll = Number(row.TITIPAN_ROLL_ON) || 0
             const qtySpray = Number(row.TITIPAN_SPRAY) || 0
@@ -184,7 +196,6 @@ function Outlet() {
             if (qtySpray > 0) titipanAktifArray.push({ id: 'dummy-spray', nama: 'Spray', qty: qtySpray })
 
             if (row.ID_OUTLET) {
-              // Jika ada ID_OUTLET -> LAKUKAN MASS UPDATE
               try {
                 await updateDoc(doc(db, 'outlets', String(row.ID_OUTLET)), {
                   nama_toko: String(row.NAMA_TOKO), 
@@ -194,14 +205,11 @@ function Outlet() {
                   kabupaten: String(row.KABUPATEN), 
                   kecamatan: String(row.KECAMATAN), 
                   alamat: String(row.ALAMAT_LENGKAP || ''),
-                  titipan_aktif: titipanAktifArray // Menimpa titipan dengan yang dari Excel
+                  titipan_aktif: titipanAktifArray 
                 })
                 suksesUpdateLama++
-              } catch (updateErr) {
-                console.error("Gagal update ID:", row.ID_OUTLET, updateErr)
-              }
+              } catch (updateErr) { console.error("Gagal update ID:", row.ID_OUTLET, updateErr) }
             } else {
-              // Jika ID Kosong -> LAKUKAN TAMBAH BARU
               try {
                 await addDoc(collection(db, 'outlets'), {
                   nama_toko: String(row.NAMA_TOKO), 
@@ -216,9 +224,7 @@ function Outlet() {
                   total_terjual: 0
                 })
                 suksesUploadBaru++
-              } catch (addErr) {
-                console.error("Gagal tambah baru:", row.NAMA_TOKO, addErr)
-              }
+              } catch (addErr) { console.error("Gagal tambah baru:", row.NAMA_TOKO, addErr) }
             }
           }
         }
@@ -228,6 +234,39 @@ function Outlet() {
       }
     }
     reader.readAsBinaryString(file)
+  }
+
+  // ================= FUNGSI EDIT TITIPAN MANUAL =================
+  const mulaiEditTitipan = () => {
+    setTempTitipan([...(outletDetail.titipan_aktif || [])])
+    setEditTitipanMode(true)
+  }
+
+  const ubahQtyTitipanTemp = (index, newVal) => {
+    const arr = [...tempTitipan]
+    arr[index].qty = Number(newVal)
+    setTempTitipan(arr)
+  }
+
+  const tambahItemTitipan = (idProduk) => {
+    if (!idProduk) return
+    const prod = produkJadiList.find(p => p.id === idProduk)
+    if (!prod) return
+    
+    const ada = tempTitipan.find(t => t.id === prod.id || t.nama.toLowerCase() === prod.nama.toLowerCase())
+    if (!ada) {
+      setTempTitipan([...tempTitipan, { id: prod.id, nama: prod.nama, qty: 1 }])
+    }
+  }
+
+  const simpanEditTitipan = async () => {
+    const cleanTitipan = tempTitipan.filter(t => t.qty > 0)
+    try {
+      await updateDoc(doc(db, 'outlets', outletDetail.id), { titipan_aktif: cleanTitipan })
+      setOutletDetail({ ...outletDetail, titipan_aktif: cleanTitipan })
+      setEditTitipanMode(false)
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Titipan direvisi.', showConfirmButton: false, timer: 1500 })
+    } catch (err) { Swal.fire('Error', err.message, 'error') }
   }
 
   const formatWA = (nomor) => {
@@ -308,7 +347,6 @@ function Outlet() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans">
       
-      {/* ===== HEADER SERAGAM TEMA GELAP ===== */}
       <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0 flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
@@ -318,7 +356,7 @@ function Outlet() {
         </div>
         
         <div className="flex gap-2">
-          {(userRole === 'Owner' || userRole === 'Super Admin') && (
+          {isOwner && (
             <>
               <button onClick={downloadTemplateKosong} title="Download Template Kosong" className="hidden lg:block bg-blue-900/50 text-blue-200 hover:bg-blue-800 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors border border-blue-800">
                 📥 Template
@@ -560,21 +598,6 @@ function Outlet() {
                   <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded-md border border-slate-200">👤 {outletDetail.pemilik || 'Tanpa Nama'}</span>
                   <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded-md border border-slate-200">📱 {outletDetail.no_hp || 'Tanpa No HP'}</span>
                 </div>
-
-                <div className="mt-4">
-                  {buatLinkWA(outletDetail) ? (
-                    <a 
-                      href={buatLinkWA(outletDetail)} target="_blank" rel="noopener noreferrer" 
-                      className="w-full bg-[#25D366] hover:bg-[#1ebe57] text-white font-bold py-2.5 rounded-xl transition-colors text-sm flex items-center justify-center gap-2 shadow-sm"
-                    >
-                      <span className="text-lg">💬</span> Mengabari via WhatsApp
-                    </a>
-                  ) : (
-                    <button disabled className="w-full bg-slate-100 text-slate-400 font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 border border-slate-200 cursor-not-allowed">
-                      <span className="text-lg opacity-50">💬</span> Nomor WA Tidak Tersedia
-                    </button>
-                  )}
-                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -591,52 +614,78 @@ function Outlet() {
               </div>
 
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-xs font-bold text-slate-800 mb-3 uppercase tracking-wider flex items-center gap-2">📦 Barang Titipan Aktif</h3>
-                {(!outletDetail.titipan_aktif || outletDetail.titipan_aktif.length === 0) ? (
-                  <p className="text-center text-xs font-bold text-slate-400 py-4 bg-slate-50 rounded-lg">Tidak ada barang dititipkan.</p>
+                <div className="flex justify-between items-center mb-3">
+                  <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">📦 Barang Titipan Aktif</h3>
+                  {isOwner && !editTitipanMode && (
+                     <button onClick={mulaiEditTitipan} className="text-[10px] font-black text-blue-600 bg-blue-50 px-2 py-1 rounded border border-blue-200 hover:bg-blue-100">✏️ EDIT TITIPAN</button>
+                  )}
+                </div>
+                
+                {editTitipanMode ? (
+                  <div className="space-y-2 animate-in fade-in">
+                     {tempTitipan.map((t, idx) => (
+                        <div key={idx} className="flex justify-between items-center bg-slate-50 p-2 rounded-lg border border-slate-100">
+                           <span className="font-bold text-slate-700 text-xs truncate w-1/2">{t.nama}</span>
+                           <input type="number" min="0" value={t.qty} onChange={(e) => ubahQtyTitipanTemp(idx, e.target.value)} className="w-16 p-1 text-center font-black border border-slate-300 rounded focus:outline-none focus:border-blue-500" />
+                        </div>
+                     ))}
+                     
+                     <select onChange={(e) => tambahItemTitipan(e.target.value)} value="" className="w-full text-xs font-bold text-slate-500 p-2 rounded border border-slate-200 mt-2 outline-none">
+                        <option value="" disabled>+ Tambah Barang Baru</option>
+                        {produkJadiList.map(p => <option key={p.id} value={p.id}>{p.nama}</option>)}
+                     </select>
+                     
+                     <div className="flex gap-2 pt-2 mt-2 border-t border-slate-100">
+                        <button onClick={() => setEditTitipanMode(false)} className="flex-1 text-xs font-bold bg-slate-200 text-slate-700 py-2 rounded-lg">Batal</button>
+                        <button onClick={simpanEditTitipan} className="flex-[2] text-xs font-bold bg-blue-600 text-white py-2 rounded-lg shadow-sm">Simpan Titipan</button>
+                     </div>
+                  </div>
                 ) : (
                   <>
-                    <div className="flex gap-2 mb-3">
-                      {(() => {
-                        const titip = parseTitipan(outletDetail.titipan_aktif)
-                        return (
-                          <>
-                            <span className="bg-blue-50 text-blue-700 border border-blue-100 px-2 py-1 rounded text-[10px] font-bold flex-1 text-center">Roll: {titip.roll}</span>
-                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-100 px-2 py-1 rounded text-[10px] font-bold flex-1 text-center">Spray: {titip.spray}</span>
-                            {titip.lain > 0 && <span className="bg-slate-100 text-slate-600 border border-slate-200 px-2 py-1 rounded text-[10px] font-bold flex-1 text-center">Lain: {titip.lain}</span>}
-                          </>
-                        )
-                      })()}
-                    </div>
-                    <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                      {outletDetail.titipan_aktif.map((t, idx) => (
-                        <li key={idx} className="flex justify-between items-center bg-slate-50 p-2 rounded-lg border border-slate-100 text-xs">
-                          <span className="font-bold text-slate-700">{t.nama}</span>
-                          <span className="bg-indigo-100 text-indigo-700 font-black px-2 py-0.5 rounded">{t.qty}</span>
-                        </li>
-                      ))}
-                    </ul>
+                    {(!outletDetail.titipan_aktif || outletDetail.titipan_aktif.length === 0) ? (
+                      <p className="text-center text-xs font-bold text-slate-400 py-4 bg-slate-50 rounded-lg">Tidak ada barang dititipkan.</p>
+                    ) : (
+                      <>
+                        <div className="flex gap-2 mb-3">
+                          {(() => {
+                            const titip = parseTitipan(outletDetail.titipan_aktif)
+                            return (
+                              <>
+                                <span className="bg-blue-50 text-blue-700 border border-blue-100 px-2 py-1 rounded text-[10px] font-bold flex-1 text-center">Roll: {titip.roll}</span>
+                                <span className="bg-emerald-50 text-emerald-700 border border-emerald-100 px-2 py-1 rounded text-[10px] font-bold flex-1 text-center">Spray: {titip.spray}</span>
+                                {titip.lain > 0 && <span className="bg-slate-100 text-slate-600 border border-slate-200 px-2 py-1 rounded text-[10px] font-bold flex-1 text-center">Lain: {titip.lain}</span>}
+                              </>
+                            )
+                          })()}
+                        </div>
+                        <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                          {outletDetail.titipan_aktif.map((t, idx) => (
+                            <li key={idx} className="flex justify-between items-center bg-slate-50 p-2 rounded-lg border border-slate-100 text-xs">
+                              <span className="font-bold text-slate-700">{t.nama}</span>
+                              <span className="bg-indigo-100 text-indigo-700 font-black px-2 py-0.5 rounded">{t.qty}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
                   </>
                 )}
               </div>
 
-              <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-                <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">Alamat Lengkap:</p>
-                <p className="text-xs font-medium text-slate-600">{outletDetail.alamat || 'Tidak ada detail alamat.'}</p>
-              </div>
-
             </div>
 
-            <div className="p-4 bg-white border-t border-slate-200 shrink-0 flex gap-2">
-              <button onClick={() => bukaModalEdit(outletDetail)} className="flex-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold py-3 rounded-xl transition-colors text-sm border border-indigo-200">
-                ✏️ Edit Data
-              </button>
-              {(userRole === 'Owner' || userRole === 'Super Admin') && (
-                <button onClick={() => handleHapus(outletDetail.id, outletDetail.nama_toko)} className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold py-3 rounded-xl transition-colors text-sm border border-red-200">
-                  🗑️ Hapus
+            {!editTitipanMode && (
+              <div className="p-4 bg-white border-t border-slate-200 shrink-0 flex gap-2">
+                <button onClick={() => bukaModalEdit(outletDetail)} className="flex-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold py-3 rounded-xl transition-colors text-sm border border-indigo-200">
+                  ✏️ Edit Profil
                 </button>
-              )}
-            </div>
+                {(userRole === 'Owner' || userRole === 'Super Admin') && (
+                  <button onClick={() => handleHapus(outletDetail.id, outletDetail.nama_toko)} className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold py-3 rounded-xl transition-colors text-sm border border-red-200">
+                    🗑️ Hapus
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
