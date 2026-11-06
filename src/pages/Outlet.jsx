@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import * as XLSX from 'xlsx'
@@ -16,7 +16,6 @@ function Outlet() {
   const navigate = useNavigate()
   const [outletList, setOutletList] = useState([])
   const [transaksiList, setTransaksiList] = useState([]) 
-  // BARU: Tarik data produk agar Owner bisa tambah barang baru saat mengedit Titipan
   const [produkJadiList, setProdukJadiList] = useState([])
   
   const [pencarian, setPencarian] = useState('')
@@ -34,7 +33,6 @@ function Outlet() {
   const [showDetailModal, setShowDetailModal] = useState(false)
   const [outletDetail, setOutletDetail] = useState(null)
 
-  // STATE BARU: Edit Titipan
   const [editTitipanMode, setEditTitipanMode] = useState(false)
   const [tempTitipan, setTempTitipan] = useState([])
 
@@ -51,7 +49,6 @@ function Outlet() {
       setTransaksiList(semuaTrx.filter(t => t.sumber === 'Kanvas (Lapangan)'))
     })
 
-    // AMBIL DATA PRODUK UNTUK PILIHAN
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
       const semuaProd = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
       setProdukJadiList(semuaProd.filter(p => p.kategori === 'Produk Jadi'))
@@ -77,7 +74,7 @@ function Outlet() {
 
   const bukaDetailOutlet = (outlet) => {
     setOutletDetail(outlet)
-    setEditTitipanMode(false) // Pastikan mode edit tertutup
+    setEditTitipanMode(false) 
     setShowDetailModal(true)
   }
 
@@ -129,7 +126,6 @@ function Outlet() {
     })
   }
 
-  // ================= EXPORT DATA LENGKAP =================
   const downloadDataLengkap = () => {
     if (outletList.length === 0) return Swal.fire('Kosong', 'Belum ada data outlet untuk di-export.', 'info')
     
@@ -236,7 +232,6 @@ function Outlet() {
     reader.readAsBinaryString(file)
   }
 
-  // ================= FUNGSI EDIT TITIPAN MANUAL =================
   const mulaiEditTitipan = () => {
     setTempTitipan([...(outletDetail.titipan_aktif || [])])
     setEditTitipanMode(true)
@@ -284,10 +279,18 @@ function Outlet() {
     return `https://wa.me/${nomor}?text=${encodeURIComponent(pesan)}`
   }
 
+  // ================= PERBAIKAN: LOGIKA STATUS TOKO (ANTI-TYPO & DETEKSI STOK) =================
   const hariIni = new Date()
   
   const outletDenganStatus = outletList.map(outlet => {
-    const trxTokoIni = transaksiList.filter(t => t.pelanggan === outlet.nama_toko || t.pelanggan === outlet.nama)
+    // Bersihkan nama dari spasi berlebih untuk dicocokkan
+    const namaTokoLokal1 = String(outlet.nama_toko || '').trim().toLowerCase()
+    const namaTokoLokal2 = String(outlet.nama || '').trim().toLowerCase()
+    
+    const trxTokoIni = transaksiList.filter(t => {
+      const pelTrx = String(t.pelanggan || '').trim().toLowerCase()
+      return pelTrx === namaTokoLokal1 || pelTrx === namaTokoLokal2
+    })
     
     let tglTerakhirStr = null
     if (trxTokoIni.length > 0) {
@@ -297,15 +300,32 @@ function Outlet() {
 
     let statusToko = 'Kritis' 
     let selisihHari = -1 
+    let hasTitipan = false
+
+    if (outlet.titipan_aktif && Array.isArray(outlet.titipan_aktif)) {
+      hasTitipan = outlet.titipan_aktif.some(t => Number(t.qty) > 0)
+    }
 
     if (tglTerakhirStr) {
-      const tglTerakhir = new Date(tglTerakhirStr)
-      const diffTime = Math.abs(hariIni - tglTerakhir)
+      // Ambil tanggal murni tanpa jam agar tidak timezone-shifting (menghindari hasil negatif)
+      const tglTrx = new Date(tglTerakhirStr)
+      tglTrx.setHours(0,0,0,0)
+      const tglSkrg = new Date(hariIni)
+      tglSkrg.setHours(0,0,0,0)
+      
+      const diffTime = tglSkrg.getTime() - tglTrx.getTime()
       selisihHari = Math.floor(diffTime / (1000 * 60 * 60 * 24))
+      if (selisihHari < 0) selisihHari = 0
 
       if (selisihHari <= 14) statusToko = 'Aktif'
       else if (selisihHari <= 30) statusToko = 'Waspada'
       else statusToko = 'Kritis'
+    } else {
+      // Jika toko tidak punya transaksi, tapi masih ada sisa stok titipan di tokonya
+      if (hasTitipan) {
+        statusToko = 'Aktif'
+        selisihHari = 0
+      }
     }
 
     return { ...outlet, statusToko, selisihHari, tglTerakhirStr }
@@ -337,9 +357,14 @@ function Outlet() {
     return 'bg-red-500'
   }
 
-  const getBadgeStatus = (statusToko, selisihHari) => {
-    if (statusToko === 'Aktif') return { color: 'bg-emerald-100 text-emerald-700 border-emerald-200', text: `🟢 Aktif (${selisihHari} hr)` }
+  // Tampilan Lencana Detail Modal
+  const getBadgeStatus = (statusToko, selisihHari, tglStr) => {
+    if (statusToko === 'Aktif') {
+      if (selisihHari === 0 && !tglStr) return { color: 'bg-emerald-100 text-emerald-700 border-emerald-200', text: `🟢 Aktif (Data Excel/Manual)` }
+      return { color: 'bg-emerald-100 text-emerald-700 border-emerald-200', text: `🟢 Aktif (${selisihHari} hr)` }
+    }
     if (statusToko === 'Waspada') return { color: 'bg-amber-100 text-amber-700 border-amber-200', text: `🟡 Waspada (${selisihHari} hr)` }
+    
     const textTampil = selisihHari === -1 ? '🔴 Toko Baru / Mati' : `🔴 Kritis (${selisihHari} hr)`
     return { color: 'bg-red-100 text-red-700 border-red-200', text: textTampil }
   }
@@ -457,7 +482,7 @@ function Outlet() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {dataTampil.map(o => {
                 const titip = parseTitipan(o.titipan_aktif)
-                const hasHutang = o.bonus_terhutang > 0
+                const hasHutang = (o.bonus_terhutang || o.bonus_terhutang_roll || o.bonus_terhutang_spray) > 0
                 const linkWA = buatLinkWA(o)
                 
                 return (
@@ -524,7 +549,7 @@ function Outlet() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {dataTampil.map(o => {
-                    const hasHutang = o.bonus_terhutang > 0
+                    const hasHutang = (o.bonus_terhutang || o.bonus_terhutang_roll || o.bonus_terhutang_spray) > 0
                     const linkWA = buatLinkWA(o)
                     
                     return (
@@ -586,7 +611,7 @@ function Outlet() {
               <div className="text-center border-b border-slate-200 pb-4">
                 <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight mb-2">{outletDetail.nama_toko}</h2>
                 {(() => {
-                  const badgeInfo = getBadgeStatus(outletDetail.statusToko, outletDetail.selisihHari)
+                  const badgeInfo = getBadgeStatus(outletDetail.statusToko, outletDetail.selisihHari, outletDetail.tglTerakhirStr)
                   return (
                     <span className={`inline-block px-3 py-1 rounded-full border text-[10px] font-black mb-2 shadow-sm ${badgeInfo.color}`}>
                       Status: {badgeInfo.text}
@@ -605,11 +630,18 @@ function Outlet() {
                   <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">Total Laku (All Time)</p>
                   <p className="text-xl font-black text-indigo-600">{outletDetail.total_terjual || 0} <span className="text-xs">pcs</span></p>
                 </div>
-                <div className={`p-3 rounded-xl border shadow-sm text-center ${outletDetail.bonus_terhutang > 0 ? 'bg-red-50 border-red-200' : 'bg-white border-slate-200'}`}>
-                  <p className={`text-[10px] font-bold uppercase mb-1 ${outletDetail.bonus_terhutang > 0 ? 'text-red-500' : 'text-slate-400'}`}>Hutang Bonus</p>
-                  <p className={`text-xl font-black ${outletDetail.bonus_terhutang > 0 ? 'text-red-600' : 'text-slate-800'}`}>
-                    {outletDetail.bonus_terhutang || 0} <span className="text-xs">pcs</span>
-                  </p>
+                
+                {/* LOGIKA TAMPILAN HUTANG SPESIFIK / GLOBAL */}
+                <div className={`p-3 rounded-xl border shadow-sm text-center ${ (outletDetail.bonus_terhutang || outletDetail.bonus_terhutang_roll || outletDetail.bonus_terhutang_spray) > 0 ? 'bg-red-50 border-red-200' : 'bg-white border-slate-200'}`}>
+                  <p className={`text-[10px] font-bold uppercase mb-1 ${ (outletDetail.bonus_terhutang || outletDetail.bonus_terhutang_roll || outletDetail.bonus_terhutang_spray) > 0 ? 'text-red-500' : 'text-slate-400'}`}>Hutang Bonus</p>
+                  
+                  {outletDetail.bonus_terhutang > 0 && <p className="text-xl font-black text-red-600">{outletDetail.bonus_terhutang} <span className="text-[9px]">Pcs (Bebas)</span></p>}
+                  
+                  <div className="flex flex-col gap-0.5 items-center">
+                    {(outletDetail.bonus_terhutang_roll || 0) > 0 && <p className="text-sm font-black text-red-600 leading-tight">{outletDetail.bonus_terhutang_roll} <span className="text-[9px]">Roll</span></p>}
+                    {(outletDetail.bonus_terhutang_spray || 0) > 0 && <p className="text-sm font-black text-red-600 leading-tight">{outletDetail.bonus_terhutang_spray} <span className="text-[9px]">Spray</span></p>}
+                    {!outletDetail.bonus_terhutang && !(outletDetail.bonus_terhutang_roll) && !(outletDetail.bonus_terhutang_spray) && <p className="text-xl font-black text-slate-800">0</p>}
+                  </div>
                 </div>
               </div>
 
@@ -672,6 +704,11 @@ function Outlet() {
                 )}
               </div>
 
+              <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+                <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">Alamat Lengkap:</p>
+                <p className="text-xs font-medium text-slate-600">{outletDetail.alamat || 'Tidak ada detail alamat.'}</p>
+              </div>
+
             </div>
 
             {!editTitipanMode && (
@@ -690,7 +727,6 @@ function Outlet() {
         </div>
       )}
 
-      {/* ================= MODAL TAMBAH/EDIT FORM ================= */}
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col max-h-[90vh]">
