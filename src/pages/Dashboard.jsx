@@ -11,7 +11,6 @@ function Dashboard() {
   const userRole = localStorage.getItem('userRole') || 'Sales'
   const userNama = localStorage.getItem('userNama') || 'Pegawai'
 
-  // VARIABEL IDENTIFIKASI ROLE
   const isInvestor = userRole === 'Investor'
   const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
   const isKasir = userRole === 'Kasir'
@@ -20,16 +19,16 @@ function Dashboard() {
   const [pengeluaranHariIni, setPengeluaranHariIni] = useState([])
   const [logoToko, setLogoToko] = useState('')
 
-  // TAMBAHAN: min_jam_kerja_kasir DI STATE PENGATURAN KASIR
   const [pengaturanKasir, setPengaturanKasir] = useState({
     gaji_pokok_kasir: 500000,
     uang_makan_harian: 15000,
     bonus_omset_bulanan: 100000,
     target_omset_bulanan: 15000000,
-    min_jam_kerja_kasir: 8 // Default 8 Jam
+    min_jam_kerja_kasir: 8 
   })
   
   const [pengaturanSalesHRD, setPengaturanSalesHRD] = useState({
+    siklus_gaji_sales: 'Bulanan', 
     gaji_pokok_sales: 2500000,
     uang_makan_sales: 15000,
     syarat_um_sales_harian: 1500000,
@@ -51,23 +50,42 @@ function Dashboard() {
 
   const hour = new Date().getHours()
   const sapaan = hour < 11 ? 'Selamat Pagi' : hour < 15 ? 'Selamat Siang' : hour < 18 ? 'Selamat Sore' : 'Selamat Malam'
+  
   const tanggalHariIni = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-  const todayStr = new Date().toISOString().split('T')[0]
-  const currentMonthStr = todayStr.substring(0, 7)
+  const tanggalTampil = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+  
+  const dLocal = new Date()
+  const yearStr = dLocal.getFullYear()
+  const monthStr = String(dLocal.getMonth() + 1).padStart(2, '0')
+  const dateStr = String(dLocal.getDate()).padStart(2, '0')
+  const todayStr = `${yearStr}-${monthStr}-${dateStr}` 
 
-  const hitungHariKerjaBulanIni = () => {
-    const now = new Date()
-    const year = now.getFullYear()
-    const month = now.getMonth()
-    const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const getFilterSiklusSekarang = () => {
+    const today = new Date()
+    let currentMonth = today.getMonth()
+    let currentYear = today.getFullYear()
+    if (today.getDate() < 15) currentMonth -= 1
+    const startDate = new Date(currentYear, currentMonth, 15, 0, 0, 0)
+    const endDate = new Date(currentYear, currentMonth + 1, 14, 23, 59, 59, 999)
+    return { startDate, endDate }
+  }
+
+  const getFilterBulanKalender = () => {
+    const today = new Date()
+    const startDate = new Date(today.getFullYear(), today.getMonth(), 1, 0, 0, 0)
+    const endDate = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59, 999)
+    return { startDate, endDate }
+  }
+
+  const hitungHariKerja = (startDate, endDate) => {
     let workingDays = 0
-    for (let i = 1; i <= daysInMonth; i++) {
-      const d = new Date(year, month, i)
-      if (d.getDay() !== 0) workingDays++
+    let currentDate = new Date(startDate)
+    while (currentDate <= endDate) {
+      if (currentDate.getDay() !== 0) workingDays++
+      currentDate.setDate(currentDate.getDate() + 1)
     }
     return workingDays
   }
-  const totalHariKerja = hitungHariKerjaBulanIni()
 
   useEffect(() => {
     const fetchPengaturan = async () => {
@@ -85,7 +103,6 @@ function Dashboard() {
         })
       }
 
-      // AMBIL DATA MINIMAL JAM KERJA DARI FIREBASE
       const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
       if (docKasir.exists()) {
         setPengaturanKasir({
@@ -97,10 +114,13 @@ function Dashboard() {
         })
       }
 
+      let settingHRDSales = { siklus_gaji_sales: 'Bulanan' } 
       const docSalesHrd = await getDoc(doc(db, 'pengaturan', 'sales_hrd'))
       if (docSalesHrd.exists()) {
         const d = docSalesHrd.data()
+        settingHRDSales = d
         setPengaturanSalesHRD({
+          siklus_gaji_sales: d.siklus_gaji_sales || 'Bulanan',
           gaji_pokok_sales: d.gaji_pokok_sales || 2500000,
           uang_makan_sales: d.uang_makan_sales || 15000,
           syarat_um_sales_harian: d.syarat_um_sales_harian || 1500000,
@@ -109,43 +129,70 @@ function Dashboard() {
           target_sales_t3: d.target_sales_t3 || 35000000, bonus_sales_t3: d.bonus_sales_t3 || 700000
         })
       }
-    }
-    fetchPengaturan()
 
-    const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
-      const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      
-      if (isInvestor) {
-        setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr) && t.sumber && t.sumber.includes('Toko')))
-      } else {
-        setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr)))
-        const trxSalesSaya = semua.filter(t => t.sumber === 'Kanvas (Lapangan)' && (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
-        setTransaksiSalesAllTime(trxSalesSaya)
+      const rangeKasir = getFilterSiklusSekarang()
+      const rangeSales = (settingHRDSales.siklus_gaji_sales === '15-14') ? getFilterSiklusSekarang() : getFilterBulanKalender()
+      const targetRange = isKasir ? rangeKasir : rangeSales
 
-        const trxSayaBulanIni = semua.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase() && t.tanggal.startsWith(currentMonthStr))
-        setOmsetSalesBulanIni(trxSayaBulanIni.reduce((sum, t) => sum + (t.omset || 0), 0))
+      const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
+        const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+        
+        if (isInvestor) {
+          setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr) && t.sumber && t.sumber.includes('Toko')))
+        } else {
+          setTransaksiHariIni(semua.filter(t => t.tanggal.startsWith(todayStr)))
+          
+          const trxSalesSaya = semua.filter(t => t.sumber === 'Kanvas (Lapangan)' && (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
+          setTransaksiSalesAllTime(trxSalesSaya)
+
+          const trxSayaSiklusIni = semua.filter(t => {
+            if ((t.petugas || '').trim().toLowerCase() !== userNama.trim().toLowerCase()) return false;
+            if (!t.tanggal) return false;
+            const tglTrx = new Date(t.tanggal)
+            return tglTrx >= targetRange.startDate && tglTrx <= targetRange.endDate
+          })
+          setOmsetSalesBulanIni(trxSayaSiklusIni.reduce((sum, t) => sum + (t.omset || 0), 0))
+        }
+      })
+
+      let unsubPeng = () => {}; let unsubAbsen = () => {};
+
+      if (!isInvestor) {
+        unsubPeng = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
+          const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+          setPengeluaranHariIni(semua.filter(p => p.tanggal.startsWith(todayStr)))
+        })
+
+        unsubAbsen = onSnapshot(collection(db, 'absensi'), (snapshot) => {
+          const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+          
+          const absenSayaSiklusIni = semua.filter(a => {
+            if (a.user !== userNama) return false;
+            if (!a.tanggal) return false;
+            const tglAbsenDb = new Date(a.tanggal) 
+            return tglAbsenDb >= targetRange.startDate && tglAbsenDb <= targetRange.endDate
+          })
+          
+          setAbsensiBulanIni(absenSayaSiklusIni)
+          
+          const absenHariIni = absenSayaSiklusIni.find(a => a.tanggal === todayStr)
+          setStatusAbsenHariIni(absenHariIni || null)
+        })
       }
-    })
-
-    let unsubPeng = () => {}; let unsubAbsen = () => {};
-
-    if (!isInvestor) {
-      unsubPeng = onSnapshot(collection(db, 'pengeluaran_sales'), (snapshot) => {
-        const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-        setPengeluaranHariIni(semua.filter(p => p.tanggal.startsWith(todayStr)))
-      })
-
-      unsubAbsen = onSnapshot(collection(db, 'absensi'), (snapshot) => {
-        const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-        const absenSayaBulanIni = semua.filter(a => a.user === userNama && a.tanggal.startsWith(currentMonthStr))
-        setAbsensiBulanIni(absenSayaBulanIni)
-        const absenHariIni = absenSayaBulanIni.find(a => a.tanggal === todayStr)
-        setStatusAbsenHariIni(absenHariIni || null)
-      })
+      return () => { unsubTrx(); unsubPeng(); unsubAbsen() }
     }
+    
+    fetchPengaturan()
+  }, [userNama, todayStr, isInvestor, isKasir])
 
-    return () => { unsubTrx(); unsubPeng(); unsubAbsen() }
-  }, [userNama, todayStr, currentMonthStr, isInvestor])
+  let totalHariKerja = 0
+  if (isKasir) {
+    const range = getFilterSiklusSekarang()
+    totalHariKerja = hitungHariKerja(range.startDate, range.endDate)
+  } else {
+    const range = (pengaturanSalesHRD.siklus_gaji_sales === '15-14') ? getFilterSiklusSekarang() : getFilterBulanKalender()
+    totalHariKerja = hitungHariKerja(range.startDate, range.endDate)
+  }
 
   const trxSaleskuHariIni = transaksiHariIni.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
   const omsetSaleskuHariIni = trxSaleskuHariIni.reduce((sum, t) => sum + (t.omset || 0), 0)
@@ -206,14 +253,12 @@ function Dashboard() {
         dapatUangMakan = isUangMakanCairHariIni;
         pesan += dapatUangMakan ? `\n\nSelamat! Target harian tercapai, Uang Makan cair.` : `\n\nMaaf, target harian (Rp ${formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian)}) tidak tercapai, Uang Makan tidak cair.`;
       } else {
-        // ================= LOGIKA DURASI MINIMAL KHUSUS KASIR =================
-        // Membersihkan format jam ('14.30.00' atau '14:30:00' menjadi format aman untuk dihitung)
         const rawMasuk = statusAbsenHariIni.waktu_masuk.replace(/\./g, ':').split(':');
         const timeMasuk = new Date();
         timeMasuk.setHours(parseInt(rawMasuk[0], 10), parseInt(rawMasuk[1], 10), parseInt(rawMasuk[2] || 0, 10), 0);
         
         const timeSekarang = new Date();
-        const durasiKerja = (timeSekarang - timeMasuk) / (1000 * 60 * 60); // Durasi dalam satuan Jam
+        const durasiKerja = (timeSekarang - timeMasuk) / (1000 * 60 * 60); 
         const batasMinimal = Number(pengaturanKasir.min_jam_kerja_kasir) || 8;
 
         if (durasiKerja >= batasMinimal) {
@@ -380,7 +425,8 @@ function Dashboard() {
                   
                   <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
                     <div className="absolute top-0 right-0 w-32 h-32 bg-blue-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
-                    <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Absensi GPS & Uang Makan</h2>
+                    <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">Absensi GPS & Uang Makan</h2>
+                    <p className="text-[10px] font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full mb-4">Hari ini: {tanggalTampil}</p>
                     
                     <div className="flex gap-4 items-center justify-center mb-6 w-full">
                       <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1">
@@ -413,7 +459,9 @@ function Dashboard() {
                   </div>
 
                   <div className="p-6 md:p-8 flex-[1.5] bg-slate-50 relative overflow-hidden flex flex-col justify-center">
-                    <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Pribadi Bulan Ini</h2>
+                    <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">
+                      Estimasi Gaji Pribadi {pengaturanSalesHRD.siklus_gaji_sales === '15-14' ? 'Siklus Ini' : 'Bulan Ini'}
+                    </h2>
                     
                     <div className="space-y-3 mb-4 relative z-10">
                       <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-2">
@@ -481,7 +529,9 @@ function Dashboard() {
             <div className="bg-white rounded-[32px] shadow-xl shadow-teal-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-teal-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
-                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Absensi Kehadiran GPS</h2>
+                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">Absensi Kehadiran GPS</h2>
+                <p className="text-[10px] font-bold text-teal-600 bg-teal-50 px-3 py-1 rounded-full mb-4">Hari ini: {tanggalTampil}</p>
+                
                 <div className="flex gap-4 items-center justify-center mb-6 w-full">
                   <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1"><p className="text-[10px] font-bold text-slate-400">Jam Masuk</p><p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_masuk || '--:--'}</p></div>
                   <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1"><p className="text-[10px] font-bold text-slate-400">Jam Pulang</p><p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_pulang || '--:--'}</p></div>
@@ -492,7 +542,7 @@ function Dashboard() {
               </div>
 
               <div className="p-6 md:p-8 flex-1 bg-slate-50 relative overflow-hidden flex flex-col justify-center">
-                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Bulan Ini</h2>
+                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Siklus Ini</h2>
                 <div className="space-y-3 mb-4 relative z-10">
                   <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Gaji Pokok ({hariMasuk}/{totalHariKerja} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(estimasiTotalGajiKasir - uangMakanTerkumpulKasir - bonusOmsetNominalKasir)}</span></div>
                   <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Uang Makan ({hariMasuk} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(uangMakanTerkumpulKasir)}</span></div>
@@ -579,7 +629,9 @@ function Dashboard() {
             <div className="bg-white rounded-[32px] shadow-xl shadow-blue-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-blue-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
-                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Absensi GPS & Uang Makan</h2>
+                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">Absensi GPS & Uang Makan</h2>
+                <p className="text-[10px] font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full mb-4">Hari ini: {tanggalTampil}</p>
+
                 <div className="flex gap-4 items-center justify-center mb-6 w-full">
                   <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1"><p className="text-[10px] font-bold text-slate-400">Jam Masuk</p><p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_masuk || '--:--'}</p></div>
                   <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1"><p className="text-[10px] font-bold text-slate-400">Jam Pulang</p><p className="text-xl font-black text-slate-800">{statusAbsenHariIni?.waktu_pulang || '--:--'}</p></div>
@@ -602,7 +654,9 @@ function Dashboard() {
               </div>
 
               <div className="p-6 md:p-8 flex-[1.5] bg-slate-50 relative overflow-hidden flex flex-col justify-center">
-                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Lapangan Bulan Ini</h2>
+                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">
+                  Estimasi Gaji Lapangan {pengaturanSalesHRD.siklus_gaji_sales === '15-14' ? 'Siklus Ini' : 'Bulan Ini'}
+                </h2>
                 <div className="space-y-3 mb-4 relative z-10">
                   <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-2"><span className="font-bold text-slate-600">Gaji Pokok Lapangan ({hariMasuk}/{totalHariKerja} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(porsiGajiPokokSales)}</span></div>
                   <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-2"><span className="font-bold text-slate-600 flex flex-col">Uang Makan <span className="text-[9px] text-slate-400 font-medium">Sesuai absen harian</span></span><span className="font-black text-amber-600">Rp {formatRupiah(uangMakanTerkumpulSales)}</span></div>

@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc, deleteDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function Laporan() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Sales'
+  const userNama = localStorage.getItem('userNama') || 'Kasir'
   
   const isInvestor = userRole === 'Investor'
   const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
@@ -20,7 +21,8 @@ function Laporan() {
   const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
   const [pengaturanKasir, setPengaturanKasir] = useState({ target_omset_bulanan: 15000000, bonus_omset_bulanan: 100000 })
   
-  const [filterWaktu, setFilterWaktu] = useState('Bulan Ini')
+  // PERUBAHAN: Setelan default difokuskan ke Siklus 15-14
+  const [filterWaktu, setFilterWaktu] = useState('Bulan Ini (15-14)')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   
@@ -82,7 +84,6 @@ function Laporan() {
     return () => { unsubTrx(); unsubShift(); unsubPengToko(); unsubPengSales(); unsubProduk() }
   }, [])
 
-  // ================= PERBAIKAN: KASIR KINI 100% DIBLOKIR MASUK LAPORAN =================
   if (!isOwner && !isInvestor) {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
@@ -106,7 +107,7 @@ function Laporan() {
     }
     
     const startDate = new Date(currentYear, currentMonth, 15, 0, 0, 0)
-    const endDate = new Date(currentYear, currentMonth + 1, 14, 23, 59, 59)
+    const endDate = new Date(currentYear, currentMonth + 1, 14, 23, 59, 59, 999)
     return { startDate, endDate }
   }
 
@@ -118,8 +119,7 @@ function Laporan() {
       const tglItem = new Date(tglString)
       
       if (filterWaktu === 'Hari Ini') return tglItem.toDateString() === hariIni.toDateString()
-      if (filterWaktu === 'Bulan Ini') return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
-      if (filterWaktu === 'Siklus Bagi Hasil (15-14)') {
+      if (filterWaktu === 'Bulan Ini (15-14)') {
         const { startDate, endDate } = getFilterSiklus()
         return tglItem >= startDate && tglItem <= endDate
       }
@@ -329,7 +329,7 @@ function Laporan() {
         
         <div className="flex items-center gap-2">
           <div className="flex bg-white/10 rounded-xl p-1 shadow-inner overflow-x-auto w-full sm:w-auto">
-            {['Hari Ini', 'Siklus Bagi Hasil (15-14)', 'Bulan Ini', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
+            {['Hari Ini', 'Bulan Ini (15-14)', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
               <button 
                 key={w} onClick={() => setFilterWaktu(w)}
                 className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all whitespace-nowrap ${filterWaktu === w ? 'bg-indigo-500 text-white shadow-md' : 'text-slate-300 hover:bg-white/20'}`}
@@ -372,7 +372,7 @@ function Laporan() {
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
         <div className="max-w-7xl mx-auto space-y-6">
           
-          {tabAktif === 'Toko' && !isInvestor && (filterWaktu === 'Bulan Ini' || filterWaktu === 'Siklus Bagi Hasil (15-14)') && (
+          {tabAktif === 'Toko' && !isInvestor && filterWaktu === 'Bulan Ini (15-14)' && (
              <div className={`p-4 rounded-2xl border-2 shadow-sm flex items-center justify-between transition-all ${apakahTembusTargetToko ? 'bg-emerald-50 border-emerald-400' : 'bg-white border-indigo-100'}`}>
                 <div>
                    <h3 className={`font-black text-lg flex items-center gap-2 ${apakahTembusTargetToko ? 'text-emerald-700' : 'text-indigo-900'}`}>

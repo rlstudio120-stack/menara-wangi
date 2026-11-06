@@ -21,10 +21,11 @@ function Pengaturan() {
     uang_makan_harian: 15000,
     bonus_omset_bulanan: 100000,
     target_omset_bulanan: 15000000,
-    min_jam_kerja_kasir: 8, // TAMBAHAN VARIABEL BARU
+    min_jam_kerja_kasir: 8,
     izin_pengeluaran: false,
 
     // --- HRD SALES ---
+    siklus_gaji_sales: 'Bulanan', // Default Tanggal 1 - Akhir Bulan
     gaji_pokok_sales: 2500000,
     uang_makan_sales: 15000,
     syarat_um_sales_harian: 1500000,
@@ -76,10 +77,11 @@ function Pengaturan() {
         dataBaru.uang_makan_harian = kd.uang_makan_harian || 15000
         dataBaru.bonus_omset_bulanan = kd.bonus_omset_bulanan || 100000
         dataBaru.target_omset_bulanan = kd.target_omset_bulanan || 15000000
-        dataBaru.min_jam_kerja_kasir = kd.min_jam_kerja_kasir || 8 // TARIK DATA DURASI
+        dataBaru.min_jam_kerja_kasir = kd.min_jam_kerja_kasir || 8 
       }
       if (docSalesHrd.exists()) {
         const d = docSalesHrd.data()
+        dataBaru.siklus_gaji_sales = d.siklus_gaji_sales || 'Bulanan' // AMBIL DATA SIKLUS
         dataBaru.gaji_pokok_sales = d.gaji_pokok_sales || 2500000
         dataBaru.uang_makan_sales = d.uang_makan_sales || 15000
         dataBaru.syarat_um_sales_harian = d.syarat_um_sales_harian || 1500000
@@ -124,9 +126,10 @@ function Pengaturan() {
         uang_makan_harian: Number(form.uang_makan_harian),
         bonus_omset_bulanan: Number(form.bonus_omset_bulanan),
         target_omset_bulanan: Number(form.target_omset_bulanan),
-        min_jam_kerja_kasir: Number(form.min_jam_kerja_kasir) // SIMPAN DATA DURASI
+        min_jam_kerja_kasir: Number(form.min_jam_kerja_kasir)
       })
       await setDoc(doc(db, 'pengaturan', 'sales_hrd'), {
+        siklus_gaji_sales: form.siklus_gaji_sales, // SIMPAN DATA SIKLUS
         gaji_pokok_sales: Number(form.gaji_pokok_sales),
         uang_makan_sales: Number(form.uang_makan_sales),
         syarat_um_sales_harian: Number(form.syarat_um_sales_harian),
@@ -239,9 +242,8 @@ function Pengaturan() {
                 </div>
 
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">Gaji Bulanan Kasir</h3>
+                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">Gaji Bulanan Kasir (Siklus 15-14)</h3>
                   
-                  {/* TAMBAHAN KOTAK MINIMAL JAM KERJA */}
                   <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 mb-3 flex justify-between items-center">
                     <div>
                       <label className="block text-[10px] font-bold text-amber-800 mb-0.5 uppercase">Syarat Uang Makan</label>
@@ -287,8 +289,28 @@ function Pengaturan() {
               <h2 className="text-lg font-black text-blue-600 mb-4 flex items-center gap-2">👔 HRD Sales Lapangan</h2>
               
               <div className="space-y-4">
+                
+                {/* OPSI SIKLUS GAJI SALES */}
+                <div className="bg-blue-50 p-4 rounded-xl border border-blue-200">
+                  <h3 className="text-xs font-black text-blue-900 uppercase mb-2">Pilih Siklus Kerja Sales</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button 
+                      onClick={() => setForm({...form, siklus_gaji_sales: 'Bulanan'})}
+                      className={`p-2 rounded-lg text-xs font-bold border-2 transition-all ${form.siklus_gaji_sales === 'Bulanan' ? 'bg-blue-600 text-white border-blue-700 shadow-md' : 'bg-white text-slate-500 border-slate-200 hover:border-blue-300'}`}
+                    >
+                      Bulan Kalender<br/><span className="text-[9px] font-normal">(Tgl 1 - Akhir Bulan)</span>
+                    </button>
+                    <button 
+                      onClick={() => setForm({...form, siklus_gaji_sales: '15-14'})}
+                      className={`p-2 rounded-lg text-xs font-bold border-2 transition-all ${form.siklus_gaji_sales === '15-14' ? 'bg-blue-600 text-white border-blue-700 shadow-md' : 'bg-white text-slate-500 border-slate-200 hover:border-blue-300'}`}
+                    >
+                      Siklus Potong<br/><span className="text-[9px] font-normal">(Tgl 15 - 14)</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">1. Gaji Pokok & Uang Makan (Bersyarat)</h3>
+                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">1. Gaji Pokok & Uang Makan</h3>
                   <div className="grid grid-cols-2 gap-3 mb-3">
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp)</label>

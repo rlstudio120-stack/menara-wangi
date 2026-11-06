@@ -208,7 +208,6 @@ function POS() {
         waktu_tutup_terakhir: new Date().toISOString()
       })
 
-      // PERBAIKAN: AUTO REDIRECT SETELAH TUTUP SHIFT BERHASIL
       Swal.fire({
         icon: 'success',
         title: 'Shift Berakhir!',
@@ -543,7 +542,6 @@ function POS() {
           <h1 className="text-xl font-bold tracking-wide hidden sm:block">Mesin Kasir Pintar</h1>
         </div>
         <div className="flex items-center gap-2">
-          {/* STATUS LACI & TOMBOL TUTUP SHIFT KASIR */}
           {statusLaci && statusLaci.isOpen ? (
             <button onClick={() => setShowModalShift(true)} className="bg-red-500 hover:bg-red-600 text-white px-4 py-1.5 rounded-full font-bold text-sm shadow-md transition-all">
               🔒 Tutup Shift ({statusLaci.petugas_buka})
@@ -567,7 +565,6 @@ function POS() {
         </div>
       </div>
 
-      {/* OVERLAY LACI TERKUNCI (KASIR BUKA LACI DI SINI) DENGAN TOMBOL KEMBALI */}
       {statusLaci && !statusLaci.isOpen && (
         <div className="absolute inset-0 z-40 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center p-4">
            <div className="bg-white p-8 rounded-3xl shadow-2xl max-w-sm w-full text-center border-t-8 border-emerald-500 animate-in zoom-in duration-300">
@@ -592,7 +589,6 @@ function POS() {
                <button onClick={prosesBukaLaci} className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-4 rounded-xl shadow-lg transition-transform hover:-translate-y-1">
                  Buka Laci & Mulai Jualan 🚀
                </button>
-               {/* PERBAIKAN: Tombol untuk keluar jika belum waktunya buka laci */}
                <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-3 rounded-xl transition-colors text-sm">
                  Kembali ke Beranda
                </button>
@@ -601,7 +597,6 @@ function POS() {
         </div>
       )}
 
-      {/* MODAL TUTUP SHIFT KASIR (TAMPIL KETIKA TOMBOL TUTUP SHIFT DITEKAN) */}
       {showModalShift && statusLaci && statusLaci.isOpen && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[90vh]">
@@ -765,6 +760,7 @@ function POS() {
                   <div className="flex justify-between items-start">
                     <div className="flex-1 pr-2">
                       <h4 className={`text-xs font-bold line-clamp-2 ${item.isBonus ? 'text-amber-800' : 'text-slate-800'}`}>{item.nama}</h4>
+                      {/* FIX: Memperbaiki penutup tag span yang salah menjadi p */}
                       {!item.isBonus && <p className="text-[10px] text-slate-500 mt-0.5">Rp {item.jual?.toLocaleString('id-ID')} / {item.kategori === 'Botol' ? 'pcs' : 'ml'}</p>}
                     </div>
                     <button onClick={() => hapusItem(item)} className="text-red-400 hover:text-red-600 font-bold px-2 py-1 bg-red-50 rounded-md text-[10px] shrink-0">Hapus</button>
@@ -814,7 +810,6 @@ function POS() {
         </div>
       </div>
 
-      {/* MODAL PENGELUARAN TOKO */}
       {showModalPengeluaranToko && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">
