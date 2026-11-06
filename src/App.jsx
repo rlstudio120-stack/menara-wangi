@@ -10,7 +10,6 @@ import POS from './pages/POS'
 import Gudang from './pages/Gudang'
 import Laporan from './pages/Laporan'
 import Pelanggan from './pages/Pelanggan'
-import Setoran from './pages/Setoran'
 import Outlet from './pages/Outlet'
 import Kanvas from './pages/Kanvas'
 import Sales from './pages/Sales'
@@ -86,7 +85,6 @@ function App() {
         } />
 
         <Route path="/pelanggan" element={<ProtectedRoute><Pelanggan /></ProtectedRoute>} />
-        <Route path="/setoran" element={<ProtectedRoute><Setoran /></ProtectedRoute>} />
         <Route path="/outlet" element={<ProtectedRoute><Outlet /></ProtectedRoute>} />
         <Route path="/kanvas" element={<ProtectedRoute><Kanvas /></ProtectedRoute>} />
         <Route path="/sales" element={<ProtectedRoute><Sales /></ProtectedRoute>} />

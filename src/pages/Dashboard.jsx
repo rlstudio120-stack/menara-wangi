@@ -277,7 +277,7 @@ function Dashboard() {
 
   const kategoriMenuOwner = [
     { judul: 'Manajemen Stok & Gudang', icon: '📦', menu: [ { title: 'Stok Gudang', desc: 'Produk & Bahan', icon: '📦', path: '/gudang', color: 'from-blue-400 to-indigo-500' } ] },
-    { judul: 'Bagian Kasir', icon: '🛒', menu: [ { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' }, { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' }, { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' }, { title: 'Absensi Kasir', desc: 'Pantau Kehadiran', icon: '⏰', path: '/absensi', color: 'from-amber-400 to-orange-500' } ] },
+    { judul: 'Bagian Kasir', icon: '🛒', menu: [ { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' }, { title: 'Pelanggan', desc: 'Data Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' }, { title: 'Absensi Kasir', desc: 'Pantau Kehadiran', icon: '⏰', path: '/absensi', color: 'from-amber-400 to-orange-500' } ] },
     { judul: 'Bagian Lapangan', icon: '🛵', menu: [ { title: 'Kanvas Lapangan', desc: 'Tagih & Titip', icon: '🚗', path: '/kanvas', color: 'from-indigo-400 to-purple-500' }, { title: 'Data Outlet', desc: 'Radar Outlet', icon: '🏪', path: '/outlet', color: 'from-blue-400 to-blue-600' }, { title: 'Rekap Setoran', desc: 'Cek Tagihan', icon: '📝', path: '/rekap-sales', color: 'from-emerald-400 to-teal-500' }, { title: 'Absensi Lapangan', desc: 'GPS & Kehadiran', icon: '📍', path: '/absensi', color: 'from-rose-400 to-red-500' } ] },
     { judul: 'Bagian Sales', icon: '👔', menu: [ { title: 'Kinerja Sales', desc: 'Leaderboard', icon: '🏆', path: '/sales', color: 'from-yellow-400 to-orange-500' }, { title: 'Pantau Tas Sales', desc: 'Tarik Sisa & Uang', icon: '🎒', path: '/setoran-sales', color: 'from-orange-400 to-red-500' } ] },
     { judul: 'Bagian Laporan', icon: '📈', menu: [ { title: 'Laporan Umum', desc: 'Omset & Laba', icon: '📊', path: '/laporan', color: 'from-rose-400 to-red-500' } ] },
@@ -287,7 +287,6 @@ function Dashboard() {
   const menuKasir = [
     { title: 'Mesin Kasir', desc: 'Transaksi Toko', icon: '💻', path: '/pos', color: 'from-sky-400 to-blue-500' },
     { title: 'Pelanggan', desc: 'Daftar Member', icon: '👥', path: '/pelanggan', color: 'from-teal-400 to-emerald-500' },
-    { title: 'Setoran Kasir', desc: 'Audit Shift', icon: '💵', path: '/setoran', color: 'from-emerald-400 to-green-500' },
   ]
 
   const menuSalesBiasa = [
