@@ -357,7 +357,6 @@ function Laporan() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans overflow-hidden">
       
-      {/* ================= PERBAIKAN RESPONSIVE HEADER ================= */}
       <div className="bg-slate-900 text-white shadow-lg p-3 sm:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 z-10 shrink-0">
         
         <div className="flex items-center justify-between w-full sm:w-auto gap-2">
@@ -368,7 +367,6 @@ function Laporan() {
             <h1 className="text-lg md:text-xl font-bold truncate">Laporan Keuangan</h1>
           </div>
           
-          {/* Tombol Laba versi HP (Pindah ke atas agar sejajar judul) */}
           {isOwner && (
             <button onClick={() => setShowModalLaba(true)} className="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-md shrink-0 flex items-center gap-1 sm:hidden">
               <span>💰</span> Tarik
@@ -377,7 +375,6 @@ function Laporan() {
         </div>
         
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          {/* Tombol Laba versi Laptop/Tablet */}
           {isOwner && (
             <button onClick={() => setShowModalLaba(true)} className="hidden sm:flex bg-amber-500 hover:bg-amber-600 text-white px-4 py-1.5 rounded-lg text-sm font-bold shadow-md transition-all items-center gap-1 shrink-0">
               <span>💰</span> Tarik Laba
@@ -399,21 +396,24 @@ function Laporan() {
         </div>
       </div>
 
+      {/* ================= PERBAIKAN: FORM PILIH TANGGAL (RESPONSIF & MENYAMPING DI HP) ================= */}
       {filterWaktu === 'Pilih Tanggal' && (
-        <div className="bg-white border-b border-slate-200 px-4 py-2 flex flex-wrap justify-center items-center gap-2 md:gap-4 shrink-0 z-10 animate-in slide-in-from-top-2">
-          <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
-            <span className="text-xs font-bold text-slate-500">Dari:</span>
-            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="text-xs font-bold bg-white border border-slate-200 rounded px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
-          </div>
-          <span className="text-slate-400 font-bold hidden md:block">Sampai</span>
-          <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
-            <span className="text-xs font-bold text-slate-500 md:hidden">Sampai:</span>
-            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="text-xs font-bold bg-white border border-slate-200 rounded px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
+        <div className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2 shrink-0 z-10 animate-in slide-in-from-top-2">
+          <div className="flex flex-row justify-center items-center gap-2 sm:gap-4 max-w-2xl mx-auto">
+            <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-50 px-2 sm:px-3 py-1.5 rounded-lg border border-slate-200 w-full sm:w-auto">
+              <span className="text-[10px] sm:text-xs font-bold text-slate-500 shrink-0">Dari:</span>
+              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full sm:w-auto text-[10px] sm:text-xs font-bold bg-white border border-slate-200 rounded px-1.5 sm:px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
+            </div>
+            <span className="text-slate-400 font-bold hidden sm:block">Sampai</span>
+            <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-50 px-2 sm:px-3 py-1.5 rounded-lg border border-slate-200 w-full sm:w-auto">
+              <span className="text-[10px] sm:text-xs font-bold text-slate-500 shrink-0 sm:hidden">S/d:</span>
+              <span className="text-[10px] sm:text-xs font-bold text-slate-500 shrink-0 hidden sm:block">Sampai:</span>
+              <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full sm:w-auto text-[10px] sm:text-xs font-bold bg-white border border-slate-200 rounded px-1.5 sm:px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
+            </div>
           </div>
         </div>
       )}
 
-      {/* ================= PERBAIKAN RESPONSIVE TAB ================= */}
       {!isInvestor && (
         <div className="bg-white border-b border-slate-200 px-2 sm:px-4 py-2 shrink-0 z-10 flex justify-center gap-1 sm:gap-2 overflow-x-auto">
           {['Toko', 'Lapangan', 'Keduanya'].map(tab => (
@@ -431,7 +431,6 @@ function Laporan() {
       <div className="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 bg-slate-50/50">
         <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6">
           
-          {/* ================= PERBAIKAN KOTAK PROGRESS TOKO ================= */}
           {tabAktif === 'Toko' && !isInvestor && filterWaktu === 'Bulan Ini (15-14)' && (
              <div className={`p-4 md:p-5 rounded-2xl border-2 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-0 transition-all ${apakahTembusTargetToko ? 'bg-emerald-50 border-emerald-400' : 'bg-white border-indigo-100'}`}>
                 <div className="w-full">
@@ -451,7 +450,6 @@ function Laporan() {
              </div>
           )}
 
-          {/* ================= PERBAIKAN UKURAN FONT & TRUNCATE KOTAK ANGKA ================= */}
           {tabAktif === 'Toko' && isInvestor && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 animate-in fade-in slide-in-from-bottom-2">
               <div className="bg-white p-3 md:p-4 rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
@@ -871,7 +869,17 @@ function Laporan() {
                         <div className="flex justify-between items-center mt-2 border-t border-slate-50 pt-2">
                            <p className="text-[9px] font-bold text-slate-400">{new Date(item.tanggal).toLocaleString('id-ID')}</p>
                            <button 
-                             onClick={() => hapusTarikLaba(item.id)} 
+                             onClick={() => {
+                               Swal.fire({
+                                 title: 'Batalkan Penarikan?', text: 'Data riwayat ini akan dihapus dan saldo kembali utuh.', icon: 'warning',
+                                 showCancelButton: true, confirmButtonColor: '#ef4444', confirmButtonText: 'Ya, Hapus!'
+                               }).then(async (result) => {
+                                 if (result.isConfirmed) {
+                                   await deleteDoc(doc(db, 'tarikan_laba', item.id))
+                                   Swal.fire('Dihapus!', '', 'success')
+                                 }
+                               })
+                             }} 
                              className="text-[10px] bg-red-50 text-red-600 font-bold px-3 py-1.5 rounded-lg hover:bg-red-100 border border-red-100"
                            >
                              Batal
