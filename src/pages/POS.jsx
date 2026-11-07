@@ -22,6 +22,9 @@ function POS() {
   const [pencarianPelanggan, setPencarianPelanggan] = useState('')
   const [pencarianBonus, setPencarianBonus] = useState('')
 
+  // FITUR BARU: Mode Tampilan Grid vs List
+  const [viewMode, setViewMode] = useState('grid') 
+
   const [keranjang, setKeranjang] = useState([])
   const [pelangganTerpilih, setPelangganTerpilih] = useState(null)
   
@@ -252,6 +255,7 @@ function POS() {
     setUangDiterima(formatRibuan(current + nominal))
   }
 
+  // ================= PERBAIKAN BUG PEMBAYARAN CAMPURAN =================
   const nominalDiterima = parseRibuan(uangDiterima)
   const nominalNonTunaiCampuran = parseRibuan(nominalCampuranNonTunai)
   
@@ -264,6 +268,7 @@ function POS() {
     totalDiterima = nominalDiterima
     kembalianTrx = nominalDiterima - grandTotal
   } else if (metodeBayar === 'Campuran') {
+    // Pada metode campuran, total yang diterima adalah gabungan Tunai + Non-Tunai
     totalDiterima = nominalDiterima + nominalNonTunaiCampuran
     isUangKurang = totalDiterima < grandTotal
     kembalianTrx = totalDiterima - grandTotal
@@ -389,6 +394,7 @@ function POS() {
       } else if (metodeBayar === 'Transfer') {
         omset_transfer = grandTotal
       } else if (metodeBayar === 'Campuran') {
+        // PERBAIKAN LOGIKA: Uang non-tunai sudah diinput, sisanya otomatis menjadi tunai masuk laci
         omset_non_tunai = nominalNonTunaiCampuran
         omset_tunai = grandTotal - omset_non_tunai
         if (metodeCampuranNonTunai === 'QRIS') omset_qris = omset_non_tunai
@@ -404,6 +410,7 @@ function POS() {
         poin_dipakai: poinDigunakan, pelanggan: pelangganTerpilih ? pelangganTerpilih.nama : 'Umum',
         items: keranjang, is_rekapan_shift: false,
         omset_tunai, omset_qris, omset_transfer,
+        omset_non_tunai: omset_non_tunai, // Disimpan secara spesifik agar Laporan Riwayat terbaca
         metode_non_tunai: metodeBayar === 'Campuran' ? metodeCampuranNonTunai : ''
       }
 
@@ -479,7 +486,6 @@ function POS() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      {/* ================= PERBAIKAN DESAIN HEADER POS ================= */}
       <div className="bg-slate-900 text-white shadow-lg p-3 sm:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 z-10 flex-shrink-0">
         <div className="flex items-center gap-3 w-full sm:w-auto">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-lg transition-colors border border-slate-700 shadow-sm shrink-0">
@@ -502,7 +508,6 @@ function POS() {
 
           {statusLaci?.isOpen && (
             <>
-              {/* TOMBOL KOTAK RAPI (rounded-lg) */}
               <button onClick={() => setShowModalRiwayatShift(true)} className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 sm:px-4 py-2 rounded-lg font-bold text-[10px] sm:text-xs border border-slate-700 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0">
                 <span className="text-sm">🧾</span> Riwayat
               </button>
@@ -519,7 +524,6 @@ function POS() {
           </button>
         </div>
       </div>
-      {/* ================= AKHIR PERBAIKAN HEADER ================= */}
 
       {statusLaci && !statusLaci.isOpen && (
         <div className="absolute inset-0 z-40 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center p-4">
@@ -675,10 +679,11 @@ function POS() {
                             <span className="text-slate-700">Total Omset:</span>
                             <span className="text-slate-800">Rp {formatRibuanHTML(trx.omset)}</span>
                           </div>
+                          {/* TAMPILAN MIX PAYMENT YANG SUDAH DIPERBAIKI */}
                           {trx.metode === 'Campuran' && (
                             <div className="flex justify-between items-center text-[9px] font-bold pt-1">
                               <span className="text-emerald-600">Tunai: Rp {formatRibuanHTML(trx.omset_tunai)}</span>
-                              <span className="text-indigo-600">Non: Rp {formatRibuanHTML(trx.omset_non_tunai)}</span>
+                              <span className="text-indigo-600">Non: Rp {formatRibuanHTML(trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer)}</span>
                             </div>
                           )}
                         </div>
@@ -709,11 +714,24 @@ function POS() {
                 <button key={kat} onClick={() => setKategoriAktif(kat)} className={`px-3 py-2 text-xs font-bold flex-1 transition-colors ${kategoriAktif === kat ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{kat}</button>
               ))}
             </div>
-            <input type="text" placeholder="🔍 Cari parfum..." value={pencarianProduk} onChange={e => setPencarianProduk(e.target.value)} className="flex-1 bg-white border border-slate-200 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium shadow-sm" />
+            
+            <div className="flex-1 flex gap-2">
+              <input type="text" placeholder="🔍 Cari parfum..." value={pencarianProduk} onChange={e => setPencarianProduk(e.target.value)} className="flex-1 bg-white border border-slate-200 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium shadow-sm" />
+              
+              {/* FITUR BARU: TOMBOL TOGGLE LIST / GRID VIEW */}
+              <button 
+                onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')} 
+                className="bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 px-3 py-2 rounded-lg font-bold shadow-sm transition-colors shrink-0 flex items-center justify-center"
+                title={`Ubah ke tampilan ${viewMode === 'grid' ? 'List' : 'Grid'}`}
+              >
+                {viewMode === 'grid' ? '📄' : '🗂️'}
+              </button>
+            </div>
           </div>
           
           <div className="flex-1 p-3 overflow-y-auto bg-slate-50/50">
-            <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {/* TATA LETAK DINAMIS: Menggunakan Grid atau List berdasarkan pilihan kasir */}
+            <div className={viewMode === 'grid' ? "grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3" : "flex flex-col gap-2"}>
               {produkTampil.map(produk => {
                 let tema = { border: 'hover:border-indigo-400', badge: 'bg-indigo-100 text-indigo-700', icon: '✨' }
                 if (produk.kategori === 'Bibit') {
@@ -726,6 +744,35 @@ function POS() {
                 const isKritis = !isHabis && produk.stok_toko <= pengaturanKasir.limit_stok_kritis;
                 const imgUrl = produk.gambar || produk.foto || produk.image_url || produk.logo_url;
                 
+                // TAMPILAN MODE LIST (BARIS)
+                if (viewMode === 'list') {
+                  return (
+                    <div 
+                      key={produk.id} 
+                      onClick={() => !isHabis && tambahKeKeranjang(produk)} 
+                      className={`relative bg-white rounded-xl p-2.5 cursor-pointer transition-all duration-300 flex items-center gap-3 border-2 border-transparent shadow-sm group
+                        ${isHabis ? 'opacity-50 grayscale cursor-not-allowed border-slate-200' : isKritis ? 'border-red-300 shadow-md bg-red-50/30' : `hover:shadow-md hover:-translate-y-0.5 ${tema.border}`}`}
+                    >
+                      <div className="w-12 h-12 bg-slate-100 rounded-lg overflow-hidden shrink-0 flex items-center justify-center">
+                        {imgUrl ? <img src={imgUrl} alt={produk.nama} className="w-full h-full object-cover" /> : <span className="text-xl opacity-30">{tema.icon}</span>}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <span className={`text-[8px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shadow-sm border ${tema.badge}`}>{produk.kategori}</span>
+                          {isKritis && <span className="text-[8px] bg-red-500 text-white px-1.5 py-0.5 rounded font-bold uppercase animate-pulse shadow-sm">Sisa {produk.stok_toko}</span>}
+                        </div>
+                        <h3 className="font-extrabold text-slate-800 text-xs truncate">{produk.nama}</h3>
+                        <p className="text-indigo-600 font-black text-sm">Rp {produk.jual?.toLocaleString('id-ID')}</p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-[9px] font-bold text-slate-400">Stok</p>
+                        <p className="text-xs font-black text-slate-700">{produk.stok_toko || 0}</p>
+                      </div>
+                    </div>
+                  )
+                }
+
+                // TAMPILAN MODE GRID (KOTAK) - Bawaan lama
                 return (
                   <div 
                     key={produk.id} 
@@ -733,7 +780,6 @@ function POS() {
                     className={`relative bg-white rounded-xl p-2.5 cursor-pointer transition-all duration-300 flex flex-col justify-between border-2 border-transparent shadow-[0_2px_8px_-3px_rgba(0,0,0,0.05)] group
                       ${isHabis ? 'opacity-50 grayscale cursor-not-allowed border-slate-200' : isKritis ? 'border-red-300 shadow-md bg-red-50/30' : `hover:shadow-md hover:-translate-y-1 ${tema.border}`}`}
                   >
-                    
                     <div className="w-full h-24 sm:h-28 bg-slate-100 rounded-lg mb-2 overflow-hidden relative group-hover:opacity-90 transition-opacity">
                       {imgUrl ? (
                         <img src={imgUrl} alt={produk.nama} className="w-full h-full object-cover" />
@@ -748,7 +794,6 @@ function POS() {
                         </span>
                       </div>
                     </div>
-
                     <div>
                       <h3 className="font-extrabold text-slate-800 text-xs leading-snug mb-1 line-clamp-2">{produk.nama}</h3>
                       <p className="text-indigo-600 font-black text-sm">Rp {produk.jual?.toLocaleString('id-ID')}</p>
@@ -861,7 +906,6 @@ function POS() {
         </div>
       </div>
 
-      {/* MODAL PENGELUARAN TOKO */}
       {showModalPengeluaranToko && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">
