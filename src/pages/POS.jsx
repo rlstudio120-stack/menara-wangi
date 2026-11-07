@@ -22,7 +22,6 @@ function POS() {
   const [pencarianPelanggan, setPencarianPelanggan] = useState('')
   const [pencarianBonus, setPencarianBonus] = useState('')
 
-  // FITUR BARU: Mode Tampilan Grid vs List
   const [viewMode, setViewMode] = useState('grid') 
 
   const [keranjang, setKeranjang] = useState([])
@@ -255,7 +254,6 @@ function POS() {
     setUangDiterima(formatRibuan(current + nominal))
   }
 
-  // ================= PERBAIKAN BUG PEMBAYARAN CAMPURAN =================
   const nominalDiterima = parseRibuan(uangDiterima)
   const nominalNonTunaiCampuran = parseRibuan(nominalCampuranNonTunai)
   
@@ -268,7 +266,6 @@ function POS() {
     totalDiterima = nominalDiterima
     kembalianTrx = nominalDiterima - grandTotal
   } else if (metodeBayar === 'Campuran') {
-    // Pada metode campuran, total yang diterima adalah gabungan Tunai + Non-Tunai
     totalDiterima = nominalDiterima + nominalNonTunaiCampuran
     isUangKurang = totalDiterima < grandTotal
     kembalianTrx = totalDiterima - grandTotal
@@ -394,7 +391,6 @@ function POS() {
       } else if (metodeBayar === 'Transfer') {
         omset_transfer = grandTotal
       } else if (metodeBayar === 'Campuran') {
-        // PERBAIKAN LOGIKA: Uang non-tunai sudah diinput, sisanya otomatis menjadi tunai masuk laci
         omset_non_tunai = nominalNonTunaiCampuran
         omset_tunai = grandTotal - omset_non_tunai
         if (metodeCampuranNonTunai === 'QRIS') omset_qris = omset_non_tunai
@@ -410,7 +406,7 @@ function POS() {
         poin_dipakai: poinDigunakan, pelanggan: pelangganTerpilih ? pelangganTerpilih.nama : 'Umum',
         items: keranjang, is_rekapan_shift: false,
         omset_tunai, omset_qris, omset_transfer,
-        omset_non_tunai: omset_non_tunai, // Disimpan secara spesifik agar Laporan Riwayat terbaca
+        omset_non_tunai: omset_non_tunai, 
         metode_non_tunai: metodeBayar === 'Campuran' ? metodeCampuranNonTunai : ''
       }
 
@@ -486,7 +482,7 @@ function POS() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      <div className="bg-slate-900 text-white shadow-lg p-3 sm:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 z-10 flex-shrink-0">
+      <div className="bg-slate-900 text-white shadow-lg p-3 md:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 z-10 flex-shrink-0">
         <div className="flex items-center gap-3 w-full sm:w-auto">
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-lg transition-colors border border-slate-700 shadow-sm shrink-0">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
@@ -623,10 +619,23 @@ function POS() {
                 <p className="text-[9px] font-bold text-slate-400 uppercase">Omset Tunai Masuk</p>
                 <p className="font-black text-emerald-600 text-sm truncate">Rp {formatRibuanHTML(estimasiTunaiBaru)}</p>
               </div>
+              
+              {/* PERBAIKAN: LOGIKA REDUCE NON TUNAI YANG LEBIH AKURAT */}
               <div className="bg-white p-2 rounded-lg border border-slate-200 text-center shadow-sm">
                 <p className="text-[9px] font-bold text-slate-400 uppercase">Non-Tunai (QRIS/TF)</p>
-                <p className="font-black text-indigo-600 text-sm truncate">Rp {formatRibuanHTML(trxShiftIni.reduce((sum, t) => sum + ((t.metode === 'Campuran' ? t.omset_non_tunai : (t.metode === 'QRIS' || t.metode === 'Transfer' ? t.omset : 0)) || 0), 0))}</p>
+                <p className="font-black text-indigo-600 text-sm truncate">
+                  Rp {formatRibuanHTML(trxShiftIni.reduce((sum, t) => {
+                    let nonTunai = 0;
+                    if (t.metode === 'Campuran') {
+                      nonTunai = Number(t.omset_non_tunai) || Number(t.omset_qris) || Number(t.omset_transfer) || 0;
+                    } else if (t.metode === 'QRIS' || t.metode === 'Transfer') {
+                      nonTunai = Number(t.omset) || 0;
+                    }
+                    return sum + nonTunai;
+                  }, 0))}
+                </p>
               </div>
+
               <div className="bg-white p-2 rounded-lg border border-slate-200 text-center shadow-sm">
                 <p className="text-[9px] font-bold text-slate-400 uppercase">Uang Keluar Toko</p>
                 <p className="font-black text-rose-600 text-sm truncate">-Rp {formatRibuanHTML(pengeluaranShiftIni)}</p>
@@ -679,7 +688,6 @@ function POS() {
                             <span className="text-slate-700">Total Omset:</span>
                             <span className="text-slate-800">Rp {formatRibuanHTML(trx.omset)}</span>
                           </div>
-                          {/* TAMPILAN MIX PAYMENT YANG SUDAH DIPERBAIKI */}
                           {trx.metode === 'Campuran' && (
                             <div className="flex justify-between items-center text-[9px] font-bold pt-1">
                               <span className="text-emerald-600">Tunai: Rp {formatRibuanHTML(trx.omset_tunai)}</span>
@@ -718,7 +726,6 @@ function POS() {
             <div className="flex-1 flex gap-2">
               <input type="text" placeholder="🔍 Cari parfum..." value={pencarianProduk} onChange={e => setPencarianProduk(e.target.value)} className="flex-1 bg-white border border-slate-200 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium shadow-sm" />
               
-              {/* FITUR BARU: TOMBOL TOGGLE LIST / GRID VIEW */}
               <button 
                 onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')} 
                 className="bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 px-3 py-2 rounded-lg font-bold shadow-sm transition-colors shrink-0 flex items-center justify-center"
@@ -730,7 +737,6 @@ function POS() {
           </div>
           
           <div className="flex-1 p-3 overflow-y-auto bg-slate-50/50">
-            {/* TATA LETAK DINAMIS: Menggunakan Grid atau List berdasarkan pilihan kasir */}
             <div className={viewMode === 'grid' ? "grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3" : "flex flex-col gap-2"}>
               {produkTampil.map(produk => {
                 let tema = { border: 'hover:border-indigo-400', badge: 'bg-indigo-100 text-indigo-700', icon: '✨' }
@@ -744,7 +750,6 @@ function POS() {
                 const isKritis = !isHabis && produk.stok_toko <= pengaturanKasir.limit_stok_kritis;
                 const imgUrl = produk.gambar || produk.foto || produk.image_url || produk.logo_url;
                 
-                // TAMPILAN MODE LIST (BARIS)
                 if (viewMode === 'list') {
                   return (
                     <div 
@@ -772,7 +777,6 @@ function POS() {
                   )
                 }
 
-                // TAMPILAN MODE GRID (KOTAK) - Bawaan lama
                 return (
                   <div 
                     key={produk.id} 
