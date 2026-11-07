@@ -213,7 +213,7 @@ function POS() {
   }
 
   const klaimBonus = (bibit) => {
-    setKeranjang([...keranjang, { id: 'bonus-' + Date.now(), real_id: bibit.id, nama: `🎁 BONUS: ${bibit.nama} 10ml + Botol 15ml`, kategori: 'Bonus', jual: 0, modal: ((bibit.modal || 0) * 10) + ((bibit.up || 0) * 10), up: 0, qty: 1, qty_bibit: 10, isBonus: true }])
+    setKeranjang([...keranjang, { id: 'bonus-' + Date.now(), real_id: bibit.id, nama: `🎁 BONUS: ${bibit.nama} 10ml + Botol 15ml`, kategori: 'Bonus', jual: 0, modal: ((bibit.modal || 0) * 10) + ((bibit.up || 0) * 10), up: 0, qty: 1, qty_bibit: 10, isBonus: true, gambar: bibit.gambar || bibit.foto || bibit.image_url || '' }])
     setPoinDigunakan(prev => prev + 10); setShowModalBonus(false); setPencarianBonus('')
   }
 
@@ -485,12 +485,10 @@ function POS() {
             </button>
           )}
 
-          {/* PERBAIKAN: KEMBALIKAN TOMBOL HOLD BILL YANG HILANG */}
           <button onClick={() => setShowModalHold(true)} className="bg-amber-900/50 text-amber-200 hover:bg-amber-800 px-4 py-1.5 rounded-full font-bold text-sm border border-amber-800 transition-colors flex items-center gap-2 shadow-sm">
             <span>Hold Bill</span>
             {holdBills.length > 0 && <span className="bg-amber-500 text-white px-2 py-0.5 rounded-full text-xs shadow-sm">{holdBills.length}</span>}
           </button>
-
         </div>
       </div>
 
@@ -610,19 +608,32 @@ function POS() {
                 
                 const isHabis = produk.stok_toko <= 0;
                 const isKritis = !isHabis && produk.stok_toko <= pengaturanKasir.limit_stok_kritis;
+                const imgUrl = produk.gambar || produk.foto || produk.image_url || produk.logo_url;
                 
                 return (
                   <div 
                     key={produk.id} 
                     onClick={() => !isHabis && tambahKeKeranjang(produk)} 
-                    className={`relative bg-white rounded-xl p-2.5 cursor-pointer transition-all duration-300 flex flex-col justify-between border-2 border-transparent shadow-[0_2px_8px_-3px_rgba(0,0,0,0.05)]
+                    className={`relative bg-white rounded-xl p-2.5 cursor-pointer transition-all duration-300 flex flex-col justify-between border-2 border-transparent shadow-[0_2px_8px_-3px_rgba(0,0,0,0.05)] group
                       ${isHabis ? 'opacity-50 grayscale cursor-not-allowed border-slate-200' : isKritis ? 'border-red-300 shadow-md bg-red-50/30' : `hover:shadow-md hover:-translate-y-1 ${tema.border}`}`}
                   >
-                    <div className="flex justify-between items-start mb-2">
-                      <span className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase tracking-wider border ${tema.badge}`}>
-                        {tema.icon} {produk.kategori}
-                      </span>
+                    
+                    {/* UI MENAMPILKAN GAMBAR PRODUK */}
+                    <div className="w-full h-24 sm:h-28 bg-slate-100 rounded-lg mb-2 overflow-hidden relative group-hover:opacity-90 transition-opacity">
+                      {imgUrl ? (
+                        <img src={imgUrl} alt={produk.nama} className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center text-3xl opacity-30 bg-slate-200">
+                          {tema.icon}
+                        </div>
+                      )}
+                      <div className="absolute top-1.5 right-1.5">
+                        <span className={`text-[8px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shadow-sm border ${tema.badge}`}>
+                          {produk.kategori}
+                        </span>
+                      </div>
                     </div>
+
                     <div>
                       <h3 className="font-extrabold text-slate-800 text-xs leading-snug mb-1 line-clamp-2">{produk.nama}</h3>
                       <p className="text-indigo-600 font-black text-sm">Rp {produk.jual?.toLocaleString('id-ID')}</p>
@@ -674,8 +685,18 @@ function POS() {
             ) : (
               keranjang.map(item => (
                 <div key={item.id} className={`p-2.5 rounded-xl border flex flex-col gap-2 shadow-sm ${item.isBonus ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200'}`}>
-                  <div className="flex justify-between items-start">
-                    <div className="flex-1 pr-2">
+                  <div className="flex gap-2 items-start">
+                    
+                    {/* THUMBNAIL KECIL DI KERANJANG */}
+                    <div className="w-10 h-10 rounded border border-slate-200 bg-slate-100 overflow-hidden shrink-0 flex items-center justify-center">
+                      {(item.gambar || item.foto || item.image_url || item.logo_url) ? (
+                        <img src={item.gambar || item.foto || item.image_url || item.logo_url} className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="text-sm opacity-50">{item.isBonus ? '🎁' : (item.kategori === 'Botol' ? '🧪' : '💧')}</span>
+                      )}
+                    </div>
+
+                    <div className="flex-1 pr-1">
                       <h4 className={`text-xs font-bold line-clamp-2 ${item.isBonus ? 'text-amber-800' : 'text-slate-800'}`}>{item.nama}</h4>
                       {!item.isBonus && <p className="text-[10px] text-slate-500 mt-0.5">Rp {item.jual?.toLocaleString('id-ID')} / {item.kategori === 'Botol' ? 'pcs' : 'ml'}</p>}
                     </div>

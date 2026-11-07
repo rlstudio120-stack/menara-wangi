@@ -616,7 +616,7 @@ function Gudang() {
                              <><img src={formBaru.gambar} className="w-full h-full object-cover" /><div onClick={() => setFormBaru({...formBaru, gambar: ''})} className="absolute inset-0 bg-black/50 flex justify-center items-center opacity-0 group-hover:opacity-100 cursor-pointer text-white text-xs font-bold transition-opacity">Hapus</div></>
                            ) : <span className="text-2xl opacity-20">📷</span>}
                         </div>
-                        <input type="file" accept="image/*" onChange={handleImageUpload} className="text-xs font-bold text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 cursor-pointer hover:file:bg-indigo-100" />
+                        <input type="file" accept="image/*" capture="environment" onChange={handleImageUpload} className="text-xs font-bold text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 cursor-pointer hover:file:bg-indigo-100" />
                      </div>
                   </div>
 
