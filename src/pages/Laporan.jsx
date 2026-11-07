@@ -1,13 +1,12 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc, deleteDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function Laporan() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Sales'
-  const userNama = localStorage.getItem('userNama') || 'Kasir'
   
   const isInvestor = userRole === 'Investor'
   const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
@@ -21,7 +20,6 @@ function Laporan() {
   const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
   const [pengaturanKasir, setPengaturanKasir] = useState({ target_omset_bulanan: 15000000, bonus_omset_bulanan: 100000 })
   
-  // PERUBAHAN: Setelan default difokuskan ke Siklus 15-14
   const [filterWaktu, setFilterWaktu] = useState('Bulan Ini (15-14)')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -101,11 +99,7 @@ function Laporan() {
     const today = new Date()
     let currentMonth = today.getMonth()
     let currentYear = today.getFullYear()
-    
-    if (today.getDate() < 15) {
-      currentMonth -= 1
-    }
-    
+    if (today.getDate() < 15) currentMonth -= 1
     const startDate = new Date(currentYear, currentMonth, 15, 0, 0, 0)
     const endDate = new Date(currentYear, currentMonth + 1, 14, 23, 59, 59, 999)
     return { startDate, endDate }
@@ -299,7 +293,14 @@ function Laporan() {
           
           <div class="divider"></div>
           <div class="flex bold"><span>TOTAL:</span><span>${(trx.omset || 0).toLocaleString('id-ID')}</span></div>
-          <div class="flex"><span>Metode:</span><span>${trx.metode || 'Tunai'}</span></div>
+          
+          ${trx.metode === 'Campuran' ? `
+            <div class="flex"><span>Tunai:</span><span>${(trx.omset_tunai || 0).toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>${trx.metode_non_tunai || 'Non-Tunai'}:</span><span>${(trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer || 0).toLocaleString('id-ID')}</span></div>
+          ` : `
+            <div class="flex"><span>Metode:</span><span>${trx.metode || 'Tunai'}</span></div>
+          `}
+          
           <p class="center mt-2" style="font-size: 9px; font-style: italic;">*Cetak Ulang Arsip Laporan</p>
           
           <div class="divider"></div>
@@ -767,6 +768,28 @@ function Laporan() {
                    <span className="text-slate-500">Total Omset</span>
                    <span className="text-slate-800 text-sm">Rp {formatRibuanHTML(selectedTrx.omset)}</span>
                  </div>
+                 
+                 {/* PERBAIKAN: MENAMPILKAN DETAIL METODE PEMBAYARAN DI RINCIAN TRANSAKSI */}
+                 <div className="bg-slate-100 p-2 rounded-lg border border-slate-200 mt-2 space-y-1">
+                   {selectedTrx.metode === 'Campuran' ? (
+                     <>
+                       <div className="flex justify-between text-[10px] font-bold text-slate-600">
+                         <span>Tunai:</span>
+                         <span>Rp {(selectedTrx.omset_tunai || 0).toLocaleString('id-ID')}</span>
+                       </div>
+                       <div className="flex justify-between text-[10px] font-bold text-indigo-600">
+                         <span>{selectedTrx.metode_non_tunai || 'Non-Tunai'}:</span>
+                         <span>Rp {(selectedTrx.omset_non_tunai || selectedTrx.omset_qris || selectedTrx.omset_transfer || 0).toLocaleString('id-ID')}</span>
+                       </div>
+                     </>
+                   ) : (
+                     <div className="flex justify-between text-[10px] font-bold text-slate-600">
+                       <span>Metode Pembayaran:</span>
+                       <span className="text-indigo-600">{selectedTrx.metode || 'Tunai'}</span>
+                     </div>
+                   )}
+                 </div>
+
                  {!isInvestor && selectedTrx.bonus_diberikan && selectedTrx.bonus_diberikan !== '-' && (
                    <div className="flex justify-between text-xs font-bold bg-purple-100 p-2 rounded-lg text-purple-800 border border-purple-200">
                      <span>Bonus Tercatat</span>
