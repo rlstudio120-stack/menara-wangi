@@ -35,6 +35,8 @@ function POS() {
   const [showModalHold, setShowModalHold] = useState(false)
   const [showModalBonus, setShowModalBonus] = useState(false) 
   
+  const [showModalRiwayatShift, setShowModalRiwayatShift] = useState(false)
+  
   const [metodeBayar, setMetodeBayar] = useState('Tunai')
   const [uangDiterima, setUangDiterima] = useState('')
 
@@ -101,6 +103,7 @@ function POS() {
     return () => { unsubLaci(); unsubProduk(); unsubPelanggan(); unsubTrx(); unsubPengToko() }
   }, [])
 
+  const formatRibuanHTML = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
   const formatRibuan = (angka) => {
     if (!angka) return ''
     const raw = angka.toString().replace(/\D/g, '')
@@ -111,18 +114,17 @@ function POS() {
   let estimasiTunaiBaru = 0
   let pengeluaranShiftIni = 0
   
+  const trxShiftIni = transaksiList.filter(t => t.sumber === 'Toko (Kasir)' && !t.is_rekapan_shift && statusLaci?.isOpen && new Date(t.tanggal) >= new Date(statusLaci.waktu_buka))
+  const pengeluaranShiftIniList = pengeluaranTokoList.filter(p => !p.is_rekapan_shift && statusLaci?.isOpen && new Date(p.tanggal) >= new Date(statusLaci.waktu_buka))
+
   if (statusLaci && statusLaci.isOpen) {
-    estimasiTunaiBaru = transaksiList.filter(t => 
-      t.sumber === 'Toko (Kasir)' && !t.is_rekapan_shift && new Date(t.tanggal) >= new Date(statusLaci.waktu_buka)
-    ).reduce((sum, trx) => {
+    estimasiTunaiBaru = trxShiftIni.reduce((sum, trx) => {
       if (trx.metode === 'Tunai') return sum + (Number(trx.omset) || 0)
       if (trx.metode === 'Campuran') return sum + (Number(trx.omset_tunai) || 0) 
       return sum
     }, 0)
 
-    pengeluaranShiftIni = pengeluaranTokoList.filter(p => 
-      !p.is_rekapan_shift && new Date(p.tanggal) >= new Date(statusLaci.waktu_buka)
-    ).reduce((sum, p) => sum + (Number(p.nominal) || 0), 0)
+    pengeluaranShiftIni = pengeluaranShiftIniList.reduce((sum, p) => sum + (Number(p.nominal) || 0), 0)
   }
 
   const prosesBukaLaci = async () => {
@@ -142,10 +144,9 @@ function POS() {
 
     try {
       Swal.fire({ title: 'Menutup Shift Kasir...', didOpen: () => Swal.showLoading() })
-      const trxHariIniDiLaci = transaksiList.filter(t => t.sumber === 'Toko (Kasir)' && new Date(t.tanggal) >= new Date(statusLaci.waktu_buka) && !t.is_rekapan_shift)
 
       let totalTunaiTrx = 0; let totalQRIS = 0; let totalTF = 0;
-      trxHariIniDiLaci.forEach(t => {
+      trxShiftIni.forEach(t => {
         if (t.metode === 'Campuran') {
           totalTunaiTrx += (Number(t.omset_tunai) || 0)
           totalQRIS += (Number(t.omset_qris) || 0)
@@ -157,16 +158,14 @@ function POS() {
         }
       })
 
-      const pengeluaranShiftAktifList = pengeluaranTokoList.filter(p => !p.is_rekapan_shift && new Date(p.tanggal) >= new Date(statusLaci.waktu_buka))
-
       await addDoc(collection(db, 'laporan_shift'), {
         waktu_buka: statusLaci.waktu_buka, waktu_tutup: new Date().toISOString(), petugas: userNama, modal_awal: statusLaci.modal_awal,
         setoran_tunai: setoran, sisa_di_laci: sisa, pengeluaran_laci: pengeluaranShiftIni, total_qris: totalQRIS, total_transfer: totalTF,
-        total_tunai_sistem: totalTunaiTrx, total_struk: trxHariIniDiLaci.length
+        total_tunai_sistem: totalTunaiTrx, total_struk: trxShiftIni.length
       })
 
-      for (let trx of trxHariIniDiLaci) await updateDoc(doc(db, 'transaksi', trx.id), { is_rekapan_shift: true })
-      for (let p of pengeluaranShiftAktifList) await updateDoc(doc(db, 'pengeluaran', p.id), { is_rekapan_shift: true })
+      for (let trx of trxShiftIni) await updateDoc(doc(db, 'transaksi', trx.id), { is_rekapan_shift: true })
+      for (let p of pengeluaranShiftIniList) await updateDoc(doc(db, 'pengeluaran', p.id), { is_rekapan_shift: true })
 
       await setDoc(doc(db, 'status_laci', 'sekarang'), { isOpen: false, modal_awal: sisa, petugas_tutup_terakhir: userNama, waktu_tutup_terakhir: new Date().toISOString() })
 
@@ -334,8 +333,8 @@ function POS() {
           <div class="flex bold"><span>TOTAL:</span><span>${dataTrx.grandTotal.toLocaleString('id-ID')}</span></div>
           
           ${dataTrx.metode === 'Campuran' ? `
-            <div class="flex"><span>Tunai:</span><span>${dataTrx.omset_tunai.toLocaleString('id-ID')}</span></div>
-            <div class="flex"><span>${dataTrx.metodeCampuranNonTunai}:</span><span>${dataTrx.omset_non_tunai.toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>Tunai:</span><span>${(dataTrx.omset_tunai || 0).toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>${dataTrx.metodeCampuranNonTunai || 'Non-Tunai'}:</span><span>${(dataTrx.omset_non_tunai || 0).toLocaleString('id-ID')}</span></div>
             <div class="flex"><span>Kembali:</span><span>${dataTrx.kembalian.toLocaleString('id-ID')}</span></div>
           ` : `
             <div class="flex"><span>Bayar (${dataTrx.metode}):</span><span>${dataTrx.uangDiterima.toLocaleString('id-ID')}</span></div>
@@ -354,13 +353,33 @@ function POS() {
     setTimeout(() => { printWindow.print(); printWindow.close() }, 250)
   }
 
+  const cetakStrukUlang = (trx) => {
+    const subTotal = (Number(trx.omset) || 0) + (Number(trx.diskon) || 0);
+    const tanggalFormat = new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    const dataTrxStruk = {
+      tanggal: tanggalFormat,
+      pelanggan: trx.pelanggan || 'Umum',
+      items: trx.items || [],
+      subTotal: subTotal,
+      diskon: trx.diskon || 0,
+      persenDiskon: trx.diskon_persen || 0,
+      grandTotal: trx.omset || 0,
+      metode: trx.metode || 'Tunai',
+      kembalian: 0, 
+      omset_tunai: trx.omset_tunai || 0,
+      omset_non_tunai: trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer || 0,
+      metodeCampuranNonTunai: trx.metode_non_tunai || 'Non-Tunai',
+      uangDiterima: trx.omset || 0
+    }
+    cetakStruk(dataTrxStruk)
+  }
+
   const handleProsesBayar = async (shouldPrint = true) => {
     if (grandTotal > 0 && isUangKurang) return
     Swal.showLoading()
 
     try {
       const waktuTrx = new Date()
-      
       let omset_tunai = 0; let omset_qris = 0; let omset_transfer = 0; let omset_non_tunai = 0;
 
       if (metodeBayar === 'Tunai') {
@@ -420,8 +439,7 @@ function POS() {
         tanggal: waktuTrx.toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
         pelanggan: pelangganTerpilih ? pelangganTerpilih.nama : 'Umum',
         items: [...keranjang], subTotal, diskon: nominalDiskon, persenDiskon: persenAktif,
-        grandTotal, metode: metodeBayar,
-        kembalian: kembalianTrx,
+        grandTotal, metode: metodeBayar, kembalian: kembalianTrx,
         omset_tunai, omset_non_tunai, metodeCampuranNonTunai,
         uangDiterima: metodeBayar === 'Campuran' ? totalDiterima : (nominalDiterima || grandTotal)
       }
@@ -461,36 +479,47 @@ function POS() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative overflow-hidden">
       
-      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
+      {/* ================= PERBAIKAN DESAIN HEADER POS ================= */}
+      <div className="bg-slate-900 text-white shadow-lg p-3 sm:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 z-10 flex-shrink-0">
+        <div className="flex items-center gap-3 w-full sm:w-auto">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-lg transition-colors border border-slate-700 shadow-sm shrink-0">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold tracking-wide hidden sm:block">Mesin Kasir Pintar</h1>
+          <h1 className="text-lg md:text-xl font-bold tracking-wide truncate">Mesin Kasir</h1>
         </div>
-        <div className="flex items-center gap-2">
+        
+        <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto hide-scrollbar pb-1 sm:pb-0">
+          
           {statusLaci && statusLaci.isOpen ? (
-            <button onClick={() => setShowModalShift(true)} className="bg-red-500 hover:bg-red-600 text-white px-4 py-1.5 rounded-full font-bold text-sm shadow-md transition-all">
-              🔒 Tutup Shift ({statusLaci.petugas_buka})
+            <button onClick={() => setShowModalShift(true)} className="bg-red-500 hover:bg-red-600 text-white px-3 sm:px-4 py-2 rounded-lg font-bold text-[10px] sm:text-xs shadow-md transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 border border-red-600">
+              <span className="text-sm">🔒</span> Tutup Shift
             </button>
           ) : (
-            <span className="bg-red-500/20 text-red-300 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border border-red-500/50 animate-pulse flex items-center gap-1">
+            <span className="bg-red-500/20 text-red-300 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider border border-red-500/50 animate-pulse flex items-center gap-1 shrink-0">
               🔒 Laci Terkunci
             </span>
           )}
 
           {statusLaci?.isOpen && (
-            <button onClick={() => setShowModalPengeluaranToko(true)} className="bg-rose-900/50 text-rose-200 hover:bg-rose-800 px-4 py-1.5 rounded-full font-bold text-sm border border-rose-800 transition-colors flex items-center gap-2 shadow-sm">
-              <span>💸 Catat Keluar</span>
-            </button>
+            <>
+              {/* TOMBOL KOTAK RAPI (rounded-lg) */}
+              <button onClick={() => setShowModalRiwayatShift(true)} className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 sm:px-4 py-2 rounded-lg font-bold text-[10px] sm:text-xs border border-slate-700 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0">
+                <span className="text-sm">🧾</span> Riwayat
+              </button>
+              
+              <button onClick={() => setShowModalPengeluaranToko(true)} className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 sm:px-4 py-2 rounded-lg font-bold text-[10px] sm:text-xs border border-slate-700 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0">
+                <span className="text-sm">💸</span> Keluar
+              </button>
+            </>
           )}
 
-          <button onClick={() => setShowModalHold(true)} className="bg-amber-900/50 text-amber-200 hover:bg-amber-800 px-4 py-1.5 rounded-full font-bold text-sm border border-amber-800 transition-colors flex items-center gap-2 shadow-sm">
-            <span>Hold Bill</span>
-            {holdBills.length > 0 && <span className="bg-amber-500 text-white px-2 py-0.5 rounded-full text-xs shadow-sm">{holdBills.length}</span>}
+          <button onClick={() => setShowModalHold(true)} className="bg-amber-500/20 text-amber-300 hover:bg-amber-500/40 px-3 sm:px-4 py-2 rounded-lg font-bold text-[10px] sm:text-xs border border-amber-500/50 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0">
+            <span className="text-sm">⏳</span> Hold
+            {holdBills.length > 0 && <span className="bg-amber-500 text-white px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] shadow-sm ml-1">{holdBills.length}</span>}
           </button>
         </div>
       </div>
+      {/* ================= AKHIR PERBAIKAN HEADER ================= */}
 
       {statusLaci && !statusLaci.isOpen && (
         <div className="absolute inset-0 z-40 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center p-4">
@@ -577,6 +606,93 @@ function POS() {
         </div>
       )}
 
+      {showModalRiwayatShift && statusLaci?.isOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in duration-200 flex flex-col h-[85vh]">
+            <div className="bg-blue-600 p-4 flex justify-between items-center text-white shrink-0">
+              <h3 className="font-bold text-lg flex items-center gap-2"><span>🧾</span> Buku Kas Shift Anda</h3>
+              <button onClick={() => setShowModalRiwayatShift(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold text-sm">X</button>
+            </div>
+            
+            <div className="p-4 bg-slate-50 border-b border-slate-200 shrink-0 grid grid-cols-3 gap-2">
+              <div className="bg-white p-2 rounded-lg border border-slate-200 text-center shadow-sm">
+                <p className="text-[9px] font-bold text-slate-400 uppercase">Omset Tunai Masuk</p>
+                <p className="font-black text-emerald-600 text-sm truncate">Rp {formatRibuanHTML(estimasiTunaiBaru)}</p>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200 text-center shadow-sm">
+                <p className="text-[9px] font-bold text-slate-400 uppercase">Non-Tunai (QRIS/TF)</p>
+                <p className="font-black text-indigo-600 text-sm truncate">Rp {formatRibuanHTML(trxShiftIni.reduce((sum, t) => sum + ((t.metode === 'Campuran' ? t.omset_non_tunai : (t.metode === 'QRIS' || t.metode === 'Transfer' ? t.omset : 0)) || 0), 0))}</p>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200 text-center shadow-sm">
+                <p className="text-[9px] font-bold text-slate-400 uppercase">Uang Keluar Toko</p>
+                <p className="font-black text-rose-600 text-sm truncate">-Rp {formatRibuanHTML(pengeluaranShiftIni)}</p>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-6">
+              
+              <div>
+                <h4 className="font-black text-slate-700 text-sm mb-3 flex items-center gap-2 border-b border-slate-200 pb-2"><span>💸</span> Riwayat Pengeluaran Shift Ini</h4>
+                {pengeluaranShiftIniList.length === 0 ? (
+                  <p className="text-xs text-slate-400 font-bold text-center py-4 bg-slate-50 rounded-xl border border-dashed">Belum ada pengeluaran dicatat.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {pengeluaranShiftIniList.map(p => (
+                      <div key={p.id} className="bg-rose-50 border border-rose-100 p-3 rounded-xl flex justify-between items-center">
+                        <div>
+                          <p className="font-bold text-slate-800 text-xs">{p.keterangan}</p>
+                          <p className="text-[9px] text-slate-500 mt-0.5">{new Date(p.tanggal).toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}</p>
+                        </div>
+                        <span className="font-black text-rose-600 text-sm">-Rp {formatRibuanHTML(p.nominal)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <h4 className="font-black text-slate-700 text-sm mb-3 flex items-center gap-2 border-b border-slate-200 pb-2"><span>🛍️</span> Riwayat Penjualan Shift Ini</h4>
+                {trxShiftIni.length === 0 ? (
+                  <p className="text-xs text-slate-400 font-bold text-center py-4 bg-slate-50 rounded-xl border border-dashed">Belum ada transaksi berhasil.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {trxShiftIni.map(trx => (
+                      <div key={trx.id} className="bg-white border border-slate-200 p-3 rounded-xl shadow-sm hover:border-indigo-300 transition-colors">
+                        <div className="flex justify-between items-start mb-2">
+                          <div>
+                            <p className="font-bold text-slate-800 text-xs leading-none">{trx.pelanggan || 'Umum'}</p>
+                            <p className="text-[9px] text-slate-400 mt-1">{new Date(trx.tanggal).toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}</p>
+                          </div>
+                          <button onClick={() => cetakStrukUlang(trx)} className="bg-indigo-50 text-indigo-600 hover:bg-indigo-100 text-[10px] font-bold px-2 py-1 rounded border border-indigo-100">🖨️ Cetak</button>
+                        </div>
+                        
+                        <div className="bg-slate-50 p-2 rounded-lg border border-slate-100 mt-2 space-y-1">
+                          <div className="flex justify-between items-center text-[10px] font-bold text-slate-500">
+                            <span>Metode:</span>
+                            <span className={trx.metode === 'Tunai' ? 'text-emerald-600' : 'text-indigo-600'}>{trx.metode}</span>
+                          </div>
+                          <div className="flex justify-between items-center text-xs font-black pt-1 border-t border-slate-200">
+                            <span className="text-slate-700">Total Omset:</span>
+                            <span className="text-slate-800">Rp {formatRibuanHTML(trx.omset)}</span>
+                          </div>
+                          {trx.metode === 'Campuran' && (
+                            <div className="flex justify-between items-center text-[9px] font-bold pt-1">
+                              <span className="text-emerald-600">Tunai: Rp {formatRibuanHTML(trx.omset_tunai)}</span>
+                              <span className="text-indigo-600">Non: Rp {formatRibuanHTML(trx.omset_non_tunai)}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="md:hidden flex bg-white p-2 border-b border-slate-200 gap-2 flex-shrink-0 z-10">
         <button onClick={() => setMobileView('produk')} className={`flex-1 py-2.5 rounded-xl font-bold text-sm shadow-sm ${mobileView === 'produk' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}`}>🛍️ Menu Produk</button>
         <button onClick={() => setMobileView('keranjang')} className={`flex-1 py-2.5 rounded-xl font-bold text-sm relative shadow-sm ${mobileView === 'keranjang' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
@@ -618,7 +734,6 @@ function POS() {
                       ${isHabis ? 'opacity-50 grayscale cursor-not-allowed border-slate-200' : isKritis ? 'border-red-300 shadow-md bg-red-50/30' : `hover:shadow-md hover:-translate-y-1 ${tema.border}`}`}
                   >
                     
-                    {/* UI MENAMPILKAN GAMBAR PRODUK */}
                     <div className="w-full h-24 sm:h-28 bg-slate-100 rounded-lg mb-2 overflow-hidden relative group-hover:opacity-90 transition-opacity">
                       {imgUrl ? (
                         <img src={imgUrl} alt={produk.nama} className="w-full h-full object-cover" />
@@ -687,7 +802,6 @@ function POS() {
                 <div key={item.id} className={`p-2.5 rounded-xl border flex flex-col gap-2 shadow-sm ${item.isBonus ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200'}`}>
                   <div className="flex gap-2 items-start">
                     
-                    {/* THUMBNAIL KECIL DI KERANJANG */}
                     <div className="w-10 h-10 rounded border border-slate-200 bg-slate-100 overflow-hidden shrink-0 flex items-center justify-center">
                       {(item.gambar || item.foto || item.image_url || item.logo_url) ? (
                         <img src={item.gambar || item.foto || item.image_url || item.logo_url} className="w-full h-full object-cover" />
@@ -747,6 +861,7 @@ function POS() {
         </div>
       </div>
 
+      {/* MODAL PENGELUARAN TOKO */}
       {showModalPengeluaranToko && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">
