@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc, deleteDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function Laporan() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Sales'
+  const userNama = localStorage.getItem('userNama') || 'Owner'
   
   const isInvestor = userRole === 'Investor'
   const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
@@ -17,6 +18,10 @@ function Laporan() {
   const [pengeluaranSalesList, setPengeluaranSalesList] = useState([])
   const [produkList, setProdukList] = useState([]) 
   
+  const [tarikanLabaList, setTarikanLabaList] = useState([])
+  const [showModalLaba, setShowModalLaba] = useState(false)
+  const [formLaba, setFormLaba] = useState({ nominal: '', keterangan: '', sumber_laba: 'Keseluruhan' })
+
   const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
   const [pengaturanKasir, setPengaturanKasir] = useState({ target_omset_bulanan: 15000000, bonus_omset_bulanan: 100000 })
   
@@ -79,7 +84,11 @@ function Laporan() {
       setProdukList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
 
-    return () => { unsubTrx(); unsubShift(); unsubPengToko(); unsubPengSales(); unsubProduk() }
+    const unsubLaba = onSnapshot(query(collection(db, 'tarikan_laba'), orderBy('tanggal', 'desc')), (snapshot) => {
+      setTarikanLabaList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+    })
+
+    return () => { unsubTrx(); unsubShift(); unsubPengToko(); unsubPengSales(); unsubProduk(); unsubLaba() }
   }, [])
 
   if (!isOwner && !isInvestor) {
@@ -94,6 +103,15 @@ function Laporan() {
       </div>
     )
   }
+
+  const formatRibuanHTML = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
+  
+  const formatRibuanInput = (angka) => {
+    if (!angka) return ''
+    const raw = angka.toString().replace(/\D/g, '')
+    return raw ? parseInt(raw, 10).toLocaleString('id-ID') : ''
+  }
+  const parseRibuan = (angkaString) => parseInt(String(angkaString).replace(/\D/g, ''), 10) || 0
 
   const getFilterSiklus = () => {
     const today = new Date()
@@ -132,10 +150,10 @@ function Laporan() {
   const shiftTampil = getFilteredData(logShift, 'waktu_tutup', 'waktu') 
   const pengeluaranTokoTampil = getFilteredData(pengeluaranTokoList, 'tanggal')
   const pengeluaranSalesTampil = getFilteredData(pengeluaranSalesList, 'tanggal')
+  const tarikanLabaTampil = getFilteredData(tarikanLabaList, 'tanggal')
   
   const dataToko = semuaDataTampil.filter(t => t.sumber && t.sumber.includes('Toko'))
   const dataLapangan = semuaDataTampil.filter(t => t.sumber === 'Kanvas (Lapangan)')
-
   const dataMetrik = tabAktif === 'Toko' ? dataToko : tabAktif === 'Lapangan' ? dataLapangan : semuaDataTampil
 
   const listKasirToko = [...new Set(dataToko.map(t => t.petugas || 'Umum'))]
@@ -184,6 +202,14 @@ function Laporan() {
   const totalPengeluaranLapangan = pengeluaranSalesTampil.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0)
   const totalPengeluaranGlobal = totalPengeluaranToko + totalPengeluaranLapangan
 
+  const totalLabaDitarikKeseluruhan = tarikanLabaTampil.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0)
+  const totalLabaDitarikToko = tarikanLabaTampil.filter(t => t.sumber_laba === 'Toko').reduce((sum, item) => sum + (Number(item.nominal) || 0), 0)
+  const totalLabaDitarikLapangan = tarikanLabaTampil.filter(t => t.sumber_laba === 'Lapangan').reduce((sum, item) => sum + (Number(item.nominal) || 0), 0)
+
+  const maxToko = hakOwner60Toko - totalPengeluaranToko - totalLabaDitarikToko
+  const maxLapangan = labaBersihLapanganGlobal - totalPengeluaranLapangan - totalLabaDitarikLapangan
+  const maxKeseluruhan = hakOwnerGlobalBruto - totalPengeluaranGlobal - totalLabaDitarikKeseluruhan
+
   const dataTabelTampil = dataMetrik.filter(trx => {
     let passPromo = true;
     if (filterPromo === 'Promo') {
@@ -202,24 +228,44 @@ function Laporan() {
       }
       passPromo = adaTeksBonus || adaBarangDiskon;
     }
-
     let passKasir = true;
-    if (tabAktif === 'Toko' && filterKasir !== 'Semua') {
-      passKasir = (trx.petugas || 'Umum') === filterKasir;
-    }
-
+    if (tabAktif === 'Toko' && filterKasir !== 'Semua') passKasir = (trx.petugas || 'Umum') === filterKasir;
     return passPromo && passKasir;
   })
 
   const shiftTampilFiltered = shiftTampil.filter(shift => {
-    if (tabAktif === 'Toko' && filterKasir !== 'Semua') {
-      const namaKasirShift = shift.petugas || shift.kasir || 'Umum'
-      return namaKasirShift === filterKasir
-    }
+    if (tabAktif === 'Toko' && filterKasir !== 'Semua') return (shift.petugas || shift.kasir || 'Umum') === filterKasir;
     return true
   })
 
   const apakahTembusTargetToko = totalOmsetTokoFisik >= pengaturanKasir.target_omset_bulanan;
+
+  const prosesTarikLaba = async () => {
+    const nom = parseRibuan(formLaba.nominal)
+    if (nom <= 0) return Swal.fire('Error', 'Nominal penarikan tidak valid.', 'error')
+    if (!formLaba.keterangan.trim()) return Swal.fire('Error', 'Keterangan/Keperluan wajib diisi.', 'error')
+    
+    const maksBisaDitarik = formLaba.sumber_laba === 'Toko' ? maxToko : formLaba.sumber_laba === 'Lapangan' ? maxLapangan : maxKeseluruhan;
+    
+    if (nom > maksBisaDitarik) {
+      return Swal.fire('Peringatan', `Nominal penarikan melebihi batas maksimal yang bisa ditarik dari Laba ${formLaba.sumber_laba}.`, 'warning')
+    }
+
+    Swal.showLoading()
+    try {
+      await addDoc(collection(db, 'tarikan_laba'), {
+        tanggal: new Date().toISOString(),
+        nominal: nom,
+        keterangan: formLaba.keterangan,
+        sumber_laba: formLaba.sumber_laba,
+        user: userNama
+      })
+      Swal.fire('Tersimpan', `Laba sebesar Rp ${nom.toLocaleString('id-ID')} berhasil ditarik ke rekening/kas Anda.`, 'success')
+      setFormLaba({ nominal: '', keterangan: '', sumber_laba: 'Keseluruhan' })
+    } catch (error) {
+      Swal.fire('Gagal', error.message, 'error')
+    }
+  }
 
   const handleRowClick = (trx) => {
     setSelectedTrx(trx)
@@ -228,22 +274,15 @@ function Laporan() {
 
   const hapusTransaksiSederhana = (idTransaksi) => {
     Swal.fire({
-      title: 'Hapus Nota Ini?',
-      text: 'Omset akan terhapus dari laporan ini. (Catatan: Stok & Saldo Titipan harus direvisi manual lewat menu Gudang & Outlet).',
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonColor: '#ef4444',
-      cancelButtonColor: '#94a3b8',
-      confirmButtonText: 'Ya, Hapus!'
+      title: 'Hapus Nota Ini?', text: 'Omset akan terhapus dari laporan ini. (Catatan: Stok & Saldo Titipan harus direvisi manual lewat menu Gudang & Outlet).', icon: 'warning',
+      showCancelButton: true, confirmButtonColor: '#ef4444', confirmButtonText: 'Ya, Hapus!'
     }).then(async (result) => {
       if (result.isConfirmed) {
         try {
           await deleteDoc(doc(db, 'transaksi', idTransaksi))
           setShowModalTrx(false)
           Swal.fire('Terhapus!', 'Nota transaksi berhasil dihapus dari laporan.', 'success')
-        } catch (error) {
-          Swal.fire('Gagal', 'Tidak dapat menghapus transaksi.', 'error')
-        }
+        } catch (error) { Swal.fire('Gagal', 'Tidak dapat menghapus transaksi.', 'error') }
       }
     })
   }
@@ -315,8 +354,6 @@ function Laporan() {
     setTimeout(() => { printWindow.print(); printWindow.close() }, 250)
   }
 
-  const formatRibuanHTML = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
-
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans overflow-hidden">
       
@@ -329,6 +366,15 @@ function Laporan() {
         </div>
         
         <div className="flex items-center gap-2">
+          {isOwner && (
+            <button 
+              onClick={() => setShowModalLaba(true)} 
+              className="bg-amber-500 hover:bg-amber-600 text-white px-4 py-1.5 rounded-lg text-xs md:text-sm font-bold shadow-md transition-all flex items-center gap-1 shrink-0"
+            >
+              <span>💰</span> Tarik Laba
+            </button>
+          )}
+
           <div className="flex bg-white/10 rounded-xl p-1 shadow-inner overflow-x-auto w-full sm:w-auto">
             {['Hari Ini', 'Bulan Ini (15-14)', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
               <button 
@@ -440,9 +486,16 @@ function Laporan() {
                 <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Hak Inv. (40%)</p>
                 <h2 className="text-lg font-black text-emerald-600">Rp {formatRibuanHTML(totalHakInvestor)}</h2>
               </div>
-              <div className="bg-indigo-50/80 p-3 rounded-2xl shadow-sm border-2 border-indigo-300 transform scale-105">
-                <p className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest mb-1">Hak Owner (60%)</p>
-                <h2 className="text-lg font-black text-indigo-700">Rp {formatRibuanHTML(hakOwner60Toko)}</h2>
+              
+              <div className="bg-indigo-50/80 p-3 rounded-2xl shadow-sm border-2 border-indigo-300 transform scale-105 flex flex-col justify-between">
+                <div>
+                  <p className="text-[9px] font-bold text-indigo-700 uppercase tracking-widest mb-1">Hak Owner (60%)</p>
+                  <h2 className="text-lg font-black text-indigo-700">Rp {formatRibuanHTML(hakOwner60Toko)}</h2>
+                </div>
+                <div className="mt-1 pt-1 border-t border-indigo-200/50 flex justify-between items-center text-[9px]">
+                  <span className="text-indigo-600">Ditarik:</span>
+                  <span className="font-bold text-indigo-800">Rp {formatRibuanHTML(totalLabaDitarikToko)}</span>
+                </div>
               </div>
             </div>
           )}
@@ -461,10 +514,15 @@ function Laporan() {
                 <p className="text-[9px] font-bold text-red-600 uppercase tracking-widest mb-1">Pengeluaran Lapangan</p>
                 <h2 className="text-xl font-black text-red-600">-Rp {formatRibuanHTML(totalPengeluaranLapangan)}</h2>
               </div>
-              <div className="bg-emerald-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-emerald-200 transform scale-105">
-                <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Hak Lapangan Bersih</p>
-                <h2 className="text-xl font-black text-emerald-600">Rp {formatRibuanHTML(totalLabaKotor - totalPengeluaranLapangan)}</h2>
-                <p className="text-[9px] text-emerald-700 mt-1">Laba Lapangan - Pengeluaran</p>
+              <div className="bg-emerald-50/50 p-4 md:p-5 rounded-2xl shadow-sm border border-emerald-200 transform scale-105 flex flex-col justify-between">
+                <div>
+                  <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Hak Lapangan Bersih</p>
+                  <h2 className="text-xl font-black text-emerald-600">Rp {formatRibuanHTML(totalLabaKotor - totalPengeluaranLapangan)}</h2>
+                </div>
+                <div className="mt-2 pt-1 border-t border-emerald-200/50 flex justify-between items-center text-[10px]">
+                  <span className="text-emerald-700">Ditarik:</span>
+                  <span className="font-bold text-emerald-900">Rp {formatRibuanHTML(totalLabaDitarikLapangan)}</span>
+                </div>
               </div>
             </div>
           )}
@@ -485,10 +543,16 @@ function Laporan() {
                 <h2 className="text-2xl font-black text-red-600">-Rp {formatRibuanHTML(totalPengeluaranGlobal)}</h2>
                 <p className="text-[10px] text-red-500 mt-1">Toko + Lapangan</p>
               </div>
-              <div className="bg-indigo-600 p-5 rounded-2xl shadow-xl border border-indigo-700 text-white transform scale-105">
-                <p className="text-[10px] font-bold text-indigo-200 uppercase tracking-widest mb-1">Laba Super Bersih</p>
-                <h2 className="text-2xl font-black text-white">Rp {formatRibuanHTML(hakOwnerGlobalBruto - totalPengeluaranGlobal)}</h2>
-                <p className="text-[10px] text-indigo-300 mt-1">Hak Bruto - Pengeluaran Global</p>
+              
+              <div className="bg-indigo-600 p-5 rounded-2xl shadow-xl border border-indigo-700 text-white transform scale-105 flex flex-col justify-between">
+                <div>
+                  <p className="text-[10px] font-bold text-indigo-200 uppercase tracking-widest mb-1">Laba Super Bersih</p>
+                  <h2 className="text-2xl font-black text-white">Rp {formatRibuanHTML(hakOwnerGlobalBruto - totalPengeluaranGlobal)}</h2>
+                </div>
+                <div className="mt-3 pt-2 border-t border-indigo-500/50 flex justify-between items-center text-[10px]">
+                  <span className="text-indigo-200">Total Ditarik (Gabungan):</span>
+                  <span className="font-bold text-white">Rp {formatRibuanHTML(totalLabaDitarikKeseluruhan)}</span>
+                </div>
               </div>
             </div>
           )}
@@ -712,6 +776,105 @@ function Laporan() {
         </div>
       </div>
 
+      {/* ================= MODAL TARIK LABA OWNER (DIPERBARUI) ================= */}
+      {showModalLaba && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[90vh]">
+            <div className="bg-amber-500 p-4 flex justify-between items-center text-white shrink-0">
+              <h3 className="font-bold text-lg flex items-center gap-2"><span>💰</span> Penarikan Laba Owner</h3>
+              <button onClick={() => setShowModalLaba(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold text-sm">X</button>
+            </div>
+            
+            <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
+              <div className="p-6 border-b md:border-b-0 md:border-r border-slate-200 md:w-1/2 flex flex-col gap-4 overflow-y-auto">
+                
+                <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl">
+                   <div className="flex justify-between items-center mb-2">
+                     <p className="text-[10px] font-bold text-amber-800 uppercase">Pilih Sumber Laba</p>
+                     <select 
+                       value={formLaba.sumber_laba}
+                       onChange={e => setFormLaba({...formLaba, sumber_laba: e.target.value})}
+                       className="text-xs font-bold text-amber-900 bg-white border border-amber-300 rounded px-2 py-1 outline-none cursor-pointer"
+                     >
+                       <option value="Keseluruhan">Total Gabungan</option>
+                       <option value="Toko">Laba Toko (60%)</option>
+                       <option value="Lapangan">Laba Lapangan</option>
+                     </select>
+                   </div>
+                   <div className="pt-2 border-t border-amber-200/50">
+                     <p className="text-[10px] font-bold text-amber-700 uppercase mb-1">Maksimal Bisa Ditarik</p>
+                     <h3 className="text-2xl font-black text-amber-600">
+                       Rp {formatRibuanHTML(formLaba.sumber_laba === 'Toko' ? maxToko : formLaba.sumber_laba === 'Lapangan' ? maxLapangan : maxKeseluruhan)}
+                     </h3>
+                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Nominal Ditarik (Rp)</label>
+                  <input 
+                    type="text" inputMode="numeric" 
+                    value={formLaba.nominal} 
+                    onChange={e => setFormLaba({...formLaba, nominal: formatRibuanInput(e.target.value)})} 
+                    placeholder="Contoh: 1.000.000" 
+                    className="w-full bg-slate-50 border border-slate-300 p-3 rounded-xl font-black text-2xl text-slate-800 outline-none focus:border-amber-500 shadow-inner" 
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Keterangan / Keperluan</label>
+                  <input 
+                    type="text" 
+                    value={formLaba.keterangan} 
+                    onChange={e => setFormLaba({...formLaba, keterangan: e.target.value})} 
+                    placeholder="Misal: Prive, Tabungan, dll..." 
+                    className="w-full bg-slate-50 border border-slate-300 p-3 rounded-xl font-bold text-sm outline-none focus:border-amber-500" 
+                  />
+                </div>
+                <button 
+                  onClick={prosesTarikLaba} 
+                  className="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3.5 rounded-xl shadow-md transition-colors text-base mt-auto"
+                >
+                  Simpan Penarikan ✅
+                </button>
+              </div>
+
+              <div className="p-0 bg-slate-50 md:w-1/2 flex flex-col h-64 md:h-auto">
+                <div className="p-4 border-b border-slate-200 bg-white shrink-0 flex justify-between items-center">
+                   <h4 className="font-bold text-slate-700 text-sm">Riwayat Penarikan</h4>
+                </div>
+                <div className="p-4 flex-1 overflow-y-auto space-y-3">
+                  {tarikanLabaTampil.length === 0 ? (
+                    <p className="text-center text-slate-400 font-bold py-10 text-xs">Belum ada riwayat penarikan laba pada periode ini.</p>
+                  ) : (
+                    tarikanLabaTampil.map(item => (
+                      <div key={item.id} className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm hover:border-amber-300 transition-colors">
+                        <div className="flex justify-between items-start mb-1">
+                          <div>
+                            <h5 className="font-bold text-slate-800 text-sm leading-snug">{item.keterangan}</h5>
+                            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 inline-block mt-1">
+                              {item.sumber_laba || 'Keseluruhan'}
+                            </span>
+                          </div>
+                          <span className="font-black text-rose-600 text-sm whitespace-nowrap">-Rp {formatRibuanHTML(item.nominal)}</span>
+                        </div>
+                        <div className="flex justify-between items-center mt-2 border-t border-slate-50 pt-2">
+                           <p className="text-[9px] font-bold text-slate-400">{new Date(item.tanggal).toLocaleString('id-ID')}</p>
+                           <button 
+                             onClick={() => hapusTarikLaba(item.id)} 
+                             className="text-[10px] bg-red-50 text-red-600 font-bold px-3 py-1 rounded-lg hover:bg-red-100 border border-red-100"
+                           >
+                             Batal
+                           </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showModalTrx && selectedTrx && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[90vh]">
@@ -769,7 +932,6 @@ function Laporan() {
                    <span className="text-slate-800 text-sm">Rp {formatRibuanHTML(selectedTrx.omset)}</span>
                  </div>
                  
-                 {/* PERBAIKAN: MENAMPILKAN DETAIL METODE PEMBAYARAN DI RINCIAN TRANSAKSI */}
                  <div className="bg-slate-100 p-2 rounded-lg border border-slate-200 mt-2 space-y-1">
                    {selectedTrx.metode === 'Campuran' ? (
                      <>
