@@ -11,7 +11,6 @@ function Kanvas() {
   const [outletList, setOutletList] = useState([])
   const [produkJadiList, setProdukJadiList] = useState([])
   
-  // PERBAIKAN: Ambil nama dari sumber yang sama persis dengan Gudang
   const [userAktif, setUserAktif] = useState(localStorage.getItem('userNama') || 'Owner')
   const userRole = localStorage.getItem('userRole') || 'Sales'
 
@@ -38,12 +37,13 @@ function Kanvas() {
   const [showModalPengeluaran, setShowModalPengeluaran] = useState(false)
   const [formPengeluaran, setFormPengeluaran] = useState({ nominal: '', keterangan: 'Bensin / Solar' })
 
-  // PEMBERSIH KARAKTER TERLARANG FIREBASE (SAFE REGEX)
+  // FITUR BARU: Loading state untuk Tas Sales
+  const [isMencariIsiTas, setIsMencariIsiTas] = useState(true)
+
   const amanUserAktif = userAktif.replace(/[\/~*\[\]]/g, '_')
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      // PERBAIKAN: Utamakan nama dari Memory Browser
       const namaDariMemory = localStorage.getItem('userNama')
       if (namaDariMemory) {
         setUserAktif(namaDariMemory)
@@ -74,7 +74,9 @@ function Kanvas() {
     
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
       const semua = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-      setProdukJadiList(semua.filter(p => p.kategori === 'Produk Jadi'))
+      setProdukJadiList(semua.filter(p => (p.kategori || '').trim() === 'Produk Jadi'))
+      // Matikan loading saat data produk sudah tiba dari server
+      setIsMencariIsiTas(false)
     })
     
     return () => { unsubOutlet(); unsubProduk(); unsubPengaturan(); unsubFitur(); unsubAuth() }
@@ -121,13 +123,16 @@ function Kanvas() {
   const maksimalSisaTitipan = dataTitipanOutlet ? dataTitipanOutlet.qty : 0
   const isInputTerkunci = !produkPilih || maksimalSisaTitipan === 0
 
+  // PERBAIKAN LOGIKA: Memastikan parsing angka stabil
   const getStokPribadi = (produk) => {
     if (!produk || !produk.stok_sales_detail) return 0
     const keyYangCocok = Object.keys(produk.stok_sales_detail).find(k => k.trim().toLowerCase() === amanUserAktif.trim().toLowerCase())
-    return keyYangCocok ? produk.stok_sales_detail[keyYangCocok] : 0
+    return keyYangCocok ? parseInt(produk.stok_sales_detail[keyYangCocok], 10) || 0 : 0
   }
 
-  const barangBawaanSales = produkJadiList.filter(p => getStokPribadi(p) > 0)
+  const barangBawaanSales = produkJadiList
+    .filter(p => getStokPribadi(p) > 0)
+    .sort((a, b) => a.nama.localeCompare(b.nama)) // Urutkan abjad agar rapi
 
   const tambahCatatan = () => {
     if (!produkPilih || (!qtyLaku && !qtyTitipBaru && !qtyRetur)) {
@@ -140,7 +145,7 @@ function Kanvas() {
     const returInt = parseInt(qtyRetur) || 0 
 
     const stokPribadi = getStokPribadi(produk)
-    const barangDiKeranjang = keranjangLaku.find(i => i.id === produk.id)
+    const barangDiKeranjang = keranjangLaku.find(i => i.id === produk.id && !i.isBonusCustom)
     const sudahDititipDiKeranjang = barangDiKeranjang ? barangDiKeranjang.titip_baru : 0
 
     if ((titipInt + sudahDititipDiKeranjang) > stokPribadi) {
@@ -155,7 +160,7 @@ function Kanvas() {
       })
     }
 
-    const keranjangBaru = keranjangLaku.filter(i => i.id !== produk.id)
+    const keranjangBaru = keranjangLaku.filter(i => i.id !== produk.id || i.isBonusCustom)
     keranjangBaru.push({
       ...produk, laku: lakuInt, titip_baru: titipInt, retur: returInt, subtotal: lakuInt * produk.jual
     })
@@ -164,6 +169,54 @@ function Kanvas() {
     setProdukPilih(''); setQtyLaku(''); setQtyTitipBaru(''); setQtyRetur('')
     const Toast = Swal.mixin({ toast: true, position: 'top-end', showConfirmButton: false, timer: 1000 })
     Toast.fire({ icon: 'success', title: 'Ditambahkan ke nota' })
+  }
+
+  const beriBonusCustom = async () => {
+    const sisaStokDiTas = {}
+    produkJadiList.forEach(p => { sisaStokDiTas[p.id] = getStokPribadi(p) })
+    
+    keranjangLaku.forEach(item => {
+      if (item.isBonusCustom) sisaStokDiTas[item.id] -= item.laku
+      else sisaStokDiTas[item.id] -= item.titip_baru
+    })
+
+    const opsiBonus = {}
+    produkJadiList.forEach(p => {
+      if (sisaStokDiTas[p.id] > 0) opsiBonus[p.id] = `${p.nama} (Sisa di Tas: ${sisaStokDiTas[p.id]})`
+    })
+
+    if (Object.keys(opsiBonus).length === 0) {
+      return Swal.fire({ icon: 'error', title: 'Tas Kosong', text: 'Tidak ada barang di tas Anda yang bisa dijadikan bonus.' })
+    }
+
+    const { value: selectedId } = await Swal.fire({
+      title: '🎁 Beri Bonus Bebas',
+      text: 'Pilih parfum dari tas Anda untuk diberikan gratis ke pelanggan/outlet ini:',
+      input: 'select',
+      inputOptions: opsiBonus,
+      inputPlaceholder: '-- Pilih Parfum --',
+      showCancelButton: true,
+      confirmButtonText: 'Berikan Gratis',
+      inputValidator: (val) => { if (!val) return 'Pilih parfum terlebih dahulu!' }
+    })
+
+    if (selectedId) {
+      const prodBonus = produkJadiList.find(p => p.id === selectedId)
+      
+      const keranjangBaru = [...keranjangLaku]
+      keranjangBaru.push({
+        ...prodBonus, 
+        nama: `🎁 BONUS: ${prodBonus.nama}`, 
+        laku: 1, 
+        titip_baru: 0, 
+        retur: 0, 
+        jual: 0, 
+        subtotal: 0,
+        isBonusCustom: true 
+      })
+      setKeranjangLaku(keranjangBaru)
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Bonus berhasil dimasukkan tagihan', showConfirmButton: false, timer: 1500 })
+    }
   }
 
   const tarikSemuaTitipan = () => {
@@ -193,7 +246,7 @@ function Kanvas() {
             });
             
             if (prodDb) {
-              const idxAda = keranjangBaru.findIndex(k => k.id === prodDb.id)
+              const idxAda = keranjangBaru.findIndex(k => k.id === prodDb.id && !k.isBonusCustom)
               if (idxAda >= 0) keranjangBaru.splice(idxAda, 1)
 
               keranjangBaru.push({
@@ -219,9 +272,10 @@ function Kanvas() {
   }
 
   const totalTagihan = keranjangLaku.reduce((sum, item) => sum + item.subtotal, 0)
-  const totalLakuPcs = keranjangLaku.reduce((sum, item) => sum + item.laku, 0)
+  
+  const totalLakuPcs = keranjangLaku.filter(i => !i.isBonusCustom).reduce((sum, item) => sum + item.laku, 0)
   const totalReturPcs = keranjangLaku.reduce((sum, item) => sum + item.retur, 0)
-  const totalLaba = keranjangLaku.reduce((sum, item) => sum + (item.laku * (item.jual - item.modal)), 0)
+  const totalLaba = keranjangLaku.reduce((sum, item) => sum + (item.laku * ((item.jual || 0) - (item.modal || 0))), 0)
 
   const formatRibuan = (angka) => {
     const raw = angka.toString().replace(/\D/g, '')
@@ -251,187 +305,237 @@ function Kanvas() {
   }
 
   const prosesPenagihan = async () => {
-    if (!outletData || keranjangLaku.length === 0) return
+    if (keranjangLaku.length === 0) return
+    
+    const hanyaBonusCustom = keranjangLaku.every(i => i.isBonusCustom)
+    if (!outletData && !hanyaBonusCustom) {
+      return Swal.fire('Error', 'Silakan pilih outlet terlebih dahulu (kecuali jika hanya memberikan Bonus Custom).', 'error')
+    }
 
-    let listBonusTerpilih = [] 
-    let namaBonusDiberikan = []
+    let listBonusTargetTerpilih = [] 
+    let namaSemuaBonus = []
     let dataUpdateOutlet = {} 
     
     let totalLakuRoll = 0
     let totalLakuSpray = 0
+    
     keranjangLaku.forEach(item => {
-      const nama = item.nama.toLowerCase()
-      if (nama.includes('roll')) totalLakuRoll += item.laku
-      else if (nama.includes('spray')) totalLakuSpray += item.laku
+      if (!item.isBonusCustom) {
+        const nama = item.nama.toLowerCase()
+        if (nama.includes('roll')) totalLakuRoll += item.laku
+        else if (nama.includes('spray')) totalLakuSpray += item.laku
+      } else {
+        namaSemuaBonus.push(item.nama)
+      }
     })
 
-    if (pengaturanBonus.mode === 'Global') {
-      const totalTerjualLama = outletData.total_terjual || 0
-      const hutangBonusLama = outletData.bonus_terhutang || 0
-      const totalBaru = totalTerjualLama + totalLakuPcs
-      
-      const bonusBaruTercipta = Math.floor(totalBaru / pengaturanBonus.targetGlobal) - Math.floor(totalTerjualLama / pengaturanBonus.targetGlobal)
-      
-      let totalPerluBonus = hutangBonusLama + bonusBaruTercipta
-      let sisaHutangBonus = totalPerluBonus
+    if (outletData) {
+      if (pengaturanBonus.mode === 'Global') {
+        const totalTerjualLama = outletData.total_terjual || 0
+        const hutangBonusLama = outletData.bonus_terhutang || 0
+        const totalBaru = totalTerjualLama + totalLakuPcs
+        
+        const bonusBaruTercipta = Math.floor(totalBaru / pengaturanBonus.targetGlobal) - Math.floor(totalTerjualLama / pengaturanBonus.targetGlobal)
+        
+        let totalPerluBonus = hutangBonusLama + bonusBaruTercipta
+        let sisaHutangBonus = totalPerluBonus
 
-      if (totalPerluBonus > 0) {
-        for (let i = 0; i < totalPerluBonus; i++) {
-          const sisaStokDiTas = {}
-          produkJadiList.forEach(p => { sisaStokDiTas[p.id] = getStokPribadi(p) })
-          keranjangLaku.forEach(item => { sisaStokDiTas[item.id] -= item.titip_baru })
-          listBonusTerpilih.forEach(bId => { sisaStokDiTas[bId] -= 1 })
+        if (totalPerluBonus > 0) {
+          for (let i = 0; i < totalPerluBonus; i++) {
+            const sisaStokDiTas = {}
+            produkJadiList.forEach(p => { sisaStokDiTas[p.id] = getStokPribadi(p) })
+            keranjangLaku.forEach(item => { 
+              if (item.isBonusCustom) sisaStokDiTas[item.id] -= item.laku
+              else sisaStokDiTas[item.id] -= item.titip_baru 
+            })
+            listBonusTargetTerpilih.forEach(b => { sisaStokDiTas[b.id] -= 1 })
 
-          const opsiBonus = {}
-          produkJadiList.forEach(p => {
-            if (sisaStokDiTas[p.id] > 0) opsiBonus[p.id] = `${p.nama} (Sisa: ${sisaStokDiTas[p.id]})`
-          })
+            const opsiBonus = {}
+            produkJadiList.forEach(p => {
+              if (sisaStokDiTas[p.id] > 0) opsiBonus[p.id] = `${p.nama} (Sisa: ${sisaStokDiTas[p.id]})`
+            })
 
-          if (Object.keys(opsiBonus).length === 0) {
-            await Swal.fire({ icon: 'info', title: 'Stok Tas Habis!', text: `Tidak ada sisa barang di tas Anda. Sisa ${sisaHutangBonus} bonus dicatat sebagai HUTANG BONUS.` })
-            break; 
-          }
-
-          const konfirmasi = await Swal.fire({
-            title: '🎁 PEMBERIAN BONUS BEBAS!',
-            html: `Pilih produk untuk <b>Bonus ke-${i+1}</b> dari total ${totalPerluBonus} bonus yang berhak dipilih Outlet:`,
-            icon: 'warning', input: 'select', inputOptions: opsiBonus, inputPlaceholder: '-- Pilih Produk Bonus --',
-            showCancelButton: true, confirmButtonText: 'Berikan Bonus', cancelButtonText: 'Nanti Saja (Hutang)',
-            inputValidator: (value) => { if (!value) return 'Pilih produk atau klik Nanti Saja' },
-            allowOutsideClick: false
-          })
-          
-          if (konfirmasi.isConfirmed && konfirmasi.value) {
-            listBonusTerpilih.push(konfirmasi.value)
-            namaBonusDiberikan.push(produkJadiList.find(p => p.id === konfirmasi.value).nama)
-            sisaHutangBonus-- 
-          } else {
-            await Swal.fire('Dicatat!', `Sisa ${sisaHutangBonus} bonus dicatat sebagai Hutang untuk kunjungan berikutnya.`, 'info')
-            break; 
-          }
-        }
-      }
-      dataUpdateOutlet = { total_terjual: totalBaru, bonus_terhutang: sisaHutangBonus }
-
-    } else {
-      const terjualRollLama = outletData.total_terjual_roll || 0
-      const hutangRollLama = outletData.bonus_terhutang_roll || 0
-      const totalBaruRoll = terjualRollLama + totalLakuRoll
-      
-      const terjualSprayLama = outletData.total_terjual_spray || 0
-      const hutangSprayLama = outletData.bonus_terhutang_spray || 0
-      const totalBaruSpray = terjualSprayLama + totalLakuSpray
-
-      const bonusBaruRoll = Math.floor(totalBaruRoll / pengaturanBonus.targetRoll) - Math.floor(terjualRollLama / pengaturanBonus.targetRoll)
-      const bonusBaruSpray = Math.floor(totalBaruSpray / pengaturanBonus.targetSpray) - Math.floor(terjualSprayLama / pengaturanBonus.targetSpray)
-      
-      let totalPerluBonusRoll = hutangRollLama + bonusBaruRoll
-      let totalPerluBonusSpray = hutangSprayLama + bonusBaruSpray
-      
-      let sisaHutangRoll = totalPerluBonusRoll
-      let sisaHutangSpray = totalPerluBonusSpray
-
-      const prosesBonusSpesifik = async (jenis, jumlahPerluBonus, sisaHutang, setterHutang) => {
-        for (let i = 0; i < jumlahPerluBonus; i++) {
-          const sisaStokDiTas = {}
-          produkJadiList.forEach(p => { sisaStokDiTas[p.id] = getStokPribadi(p) })
-          keranjangLaku.forEach(item => { sisaStokDiTas[item.id] -= item.titip_baru })
-          listBonusTerpilih.forEach(bId => { sisaStokDiTas[bId] -= 1 })
-
-          const opsiBonus = {}
-          produkJadiList.forEach(p => {
-            if (sisaStokDiTas[p.id] > 0 && p.nama.toLowerCase().includes(jenis)) {
-              opsiBonus[p.id] = `${p.nama} (Sisa: ${sisaStokDiTas[p.id]})`
+            if (Object.keys(opsiBonus).length === 0) {
+              await Swal.fire({ icon: 'info', title: 'Stok Tas Habis!', text: `Tidak ada sisa barang di tas Anda. Sisa ${sisaHutangBonus} bonus dicatat sebagai HUTANG BONUS.` })
+              break; 
             }
-          })
 
-          if (Object.keys(opsiBonus).length === 0) {
-            await Swal.fire({ icon: 'info', title: `Stok ${jenis.toUpperCase()} di Tas Habis!`, text: `Sisa ${sisaHutang} bonus dicatat sebagai HUTANG BONUS ${jenis.toUpperCase()}.` })
-            break; 
-          }
-
-          const konfirmasi = await Swal.fire({
-            title: `🎁 BONUS ${jenis.toUpperCase()}!`,
-            html: `Pilih produk untuk <b>Bonus ke-${i+1}</b> dari total ${jumlahPerluBonus} bonus ${jenis.toUpperCase()} yang didapat Outlet:`,
-            icon: 'warning', input: 'select', inputOptions: opsiBonus, inputPlaceholder: '-- Pilih Produk Bonus --',
-            showCancelButton: true, confirmButtonText: 'Berikan Bonus', cancelButtonText: 'Nanti Saja (Hutang)',
-            inputValidator: (value) => { if (!value) return 'Pilih produk atau klik Nanti Saja' },
-            allowOutsideClick: false
-          })
-          
-          if (konfirmasi.isConfirmed && konfirmasi.value) {
-            listBonusTerpilih.push(konfirmasi.value)
-            namaBonusDiberikan.push(produkJadiList.find(p => p.id === konfirmasi.value).nama)
-            sisaHutang-- 
-          } else {
-            await Swal.fire('Dicatat!', `Sisa ${sisaHutang} bonus dicatat sebagai Hutang ${jenis.toUpperCase()}.`, 'info')
-            break; 
+            const konfirmasi = await Swal.fire({
+              title: '🎁 PEMBERIAN BONUS TARGET!',
+              html: `Pilih produk untuk <b>Bonus ke-${i+1}</b> dari total pencapaian ${totalPerluBonus} bonus yang berhak dipilih Outlet:`,
+              icon: 'warning', input: 'select', inputOptions: opsiBonus, inputPlaceholder: '-- Pilih Produk Bonus --',
+              showCancelButton: true, confirmButtonText: 'Berikan Bonus', cancelButtonText: 'Nanti Saja (Hutang)',
+              inputValidator: (value) => { if (!value) return 'Pilih produk atau klik Nanti Saja' },
+              allowOutsideClick: false
+            })
+            
+            if (konfirmasi.isConfirmed && konfirmasi.value) {
+              const pId = konfirmasi.value
+              const pData = produkJadiList.find(p => p.id === pId)
+              listBonusTargetTerpilih.push(pData)
+              namaSemuaBonus.push(`🎁 BONUS: ${pData.nama}`)
+              sisaHutangBonus-- 
+            } else {
+              await Swal.fire('Dicatat!', `Sisa ${sisaHutangBonus} bonus dicatat sebagai Hutang untuk kunjungan berikutnya.`, 'info')
+              break; 
+            }
           }
         }
-        setterHutang(sisaHutang)
-      }
+        dataUpdateOutlet = { total_terjual: totalBaru, bonus_terhutang: sisaHutangBonus }
 
-      if (totalPerluBonusRoll > 0) {
-        await prosesBonusSpesifik('roll', totalPerluBonusRoll, sisaHutangRoll, (sisa) => sisaHutangRoll = sisa)
-      }
-      if (totalPerluBonusSpray > 0) {
-        await prosesBonusSpesifik('spray', totalPerluBonusSpray, sisaHutangSpray, (sisa) => sisaHutangSpray = sisa)
-      }
+      } else {
+        const terjualRollLama = outletData.total_terjual_roll || 0
+        const hutangRollLama = outletData.bonus_terhutang_roll || 0
+        const totalBaruRoll = terjualRollLama + totalLakuRoll
+        
+        const terjualSprayLama = outletData.total_terjual_spray || 0
+        const hutangSprayLama = outletData.bonus_terhutang_spray || 0
+        const totalBaruSpray = terjualSprayLama + totalLakuSpray
 
-      dataUpdateOutlet = {
-        total_terjual_roll: totalBaruRoll, bonus_terhutang_roll: sisaHutangRoll,
-        total_terjual_spray: totalBaruSpray, bonus_terhutang_spray: sisaHutangSpray,
-        total_terjual: (outletData.total_terjual || 0) + totalLakuPcs 
+        const bonusBaruRoll = Math.floor(totalBaruRoll / pengaturanBonus.targetRoll) - Math.floor(terjualRollLama / pengaturanBonus.targetRoll)
+        const bonusBaruSpray = Math.floor(totalBaruSpray / pengaturanBonus.targetSpray) - Math.floor(terjualSprayLama / pengaturanBonus.targetSpray)
+        
+        let totalPerluBonusRoll = hutangRollLama + bonusBaruRoll
+        let totalPerluBonusSpray = hutangSprayLama + bonusBaruSpray
+        
+        let sisaHutangRoll = totalPerluBonusRoll
+        let sisaHutangSpray = totalPerluBonusSpray
+
+        const prosesBonusSpesifik = async (jenis, jumlahPerluBonus, sisaHutang, setterHutang) => {
+          for (let i = 0; i < jumlahPerluBonus; i++) {
+            const sisaStokDiTas = {}
+            produkJadiList.forEach(p => { sisaStokDiTas[p.id] = getStokPribadi(p) })
+            keranjangLaku.forEach(item => { 
+              if (item.isBonusCustom) sisaStokDiTas[item.id] -= item.laku
+              else sisaStokDiTas[item.id] -= item.titip_baru 
+            })
+            listBonusTargetTerpilih.forEach(b => { sisaStokDiTas[b.id] -= 1 })
+
+            const opsiBonus = {}
+            produkJadiList.forEach(p => {
+              if (sisaStokDiTas[p.id] > 0 && p.nama.toLowerCase().includes(jenis)) {
+                opsiBonus[p.id] = `${p.nama} (Sisa: ${sisaStokDiTas[p.id]})`
+              }
+            })
+
+            if (Object.keys(opsiBonus).length === 0) {
+              await Swal.fire({ icon: 'info', title: `Stok ${jenis.toUpperCase()} di Tas Habis!`, text: `Sisa ${sisaHutang} bonus dicatat sebagai HUTANG BONUS ${jenis.toUpperCase()}.` })
+              break; 
+            }
+
+            const konfirmasi = await Swal.fire({
+              title: `🎁 BONUS ${jenis.toUpperCase()} TARGET!`,
+              html: `Pilih produk untuk <b>Bonus ke-${i+1}</b> dari total pencapaian ${jumlahPerluBonus} bonus ${jenis.toUpperCase()} yang didapat Outlet:`,
+              icon: 'warning', input: 'select', inputOptions: opsiBonus, inputPlaceholder: '-- Pilih Produk Bonus --',
+              showCancelButton: true, confirmButtonText: 'Berikan Bonus', cancelButtonText: 'Nanti Saja (Hutang)',
+              inputValidator: (value) => { if (!value) return 'Pilih produk atau klik Nanti Saja' },
+              allowOutsideClick: false
+            })
+            
+            if (konfirmasi.isConfirmed && konfirmasi.value) {
+              const pId = konfirmasi.value
+              const pData = produkJadiList.find(p => p.id === pId)
+              listBonusTargetTerpilih.push(pData)
+              namaSemuaBonus.push(`🎁 BONUS: ${pData.nama}`)
+              sisaHutang-- 
+            } else {
+              await Swal.fire('Dicatat!', `Sisa ${sisaHutang} bonus dicatat sebagai Hutang ${jenis.toUpperCase()}.`, 'info')
+              break; 
+            }
+          }
+          setterHutang(sisaHutang)
+        }
+
+        if (totalPerluBonusRoll > 0) {
+          await prosesBonusSpesifik('roll', totalPerluBonusRoll, sisaHutangRoll, (sisa) => sisaHutangRoll = sisa)
+        }
+        if (totalPerluBonusSpray > 0) {
+          await prosesBonusSpesifik('spray', totalPerluBonusSpray, sisaHutangSpray, (sisa) => sisaHutangSpray = sisa)
+        }
+
+        dataUpdateOutlet = {
+          total_terjual_roll: totalBaruRoll, bonus_terhutang_roll: sisaHutangRoll,
+          total_terjual_spray: totalBaruSpray, bonus_terhutang_spray: sisaHutangSpray,
+          total_terjual: (outletData.total_terjual || 0) + totalLakuPcs 
+        }
       }
     }
 
     try {
       Swal.fire({ title: 'Memproses Transaksi...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+      
+      let finalItemsLaporan = keranjangLaku.map(i => ({ 
+        nama: i.nama, qty: i.laku, retur: i.retur, titip_baru: i.titip_baru, 
+        kategori: 'Produk Jadi', jual: i.jual, modal: i.modal 
+      }))
+
+      let totalModalBonusTarget = 0
+      listBonusTargetTerpilih.forEach(b => {
+        totalModalBonusTarget += (b.modal || 0)
+        finalItemsLaporan.push({
+          nama: `🎁 BONUS: ${b.nama}`, qty: 1, retur: 0, titip_baru: 0, 
+          kategori: 'Produk Jadi', jual: 0, modal: b.modal
+        })
+      })
+
+      const finalLaba = totalLaba - totalModalBonusTarget
 
       await addDoc(collection(db, 'transaksi'), {
         tanggal: new Date().toISOString(), sumber: 'Kanvas (Lapangan)', petugas: userAktif, metode: 'Tunai',
-        omset: totalTagihan, laba: totalLaba, pelanggan: outletData.nama_toko, total_retur: totalReturPcs,
-        items: keranjangLaku.map(i => ({ nama: i.nama, qty: i.laku, retur: i.retur, titip_baru: i.titip_baru, kategori: 'Produk Jadi', jual: i.jual })),
-        bonus_diberikan: namaBonusDiberikan.length > 0 ? namaBonusDiberikan.join(', ') : '-'
+        omset: totalTagihan, laba: finalLaba, 
+        pelanggan: outletData ? outletData.nama_toko : 'Pelanggan Free (Bonus Custom)', 
+        total_retur: totalReturPcs,
+        items: finalItemsLaporan,
+        bonus_diberikan: namaSemuaBonus.length > 0 ? namaSemuaBonus.join(', ') : '-'
       })
 
-      let titipanBaru = [...(outletData.titipan_aktif || [])]
-      keranjangLaku.forEach(item => {
-        let idx = titipanBaru.findIndex(t => {
-          if (t.id === item.id) return true;
-          const tNama = (t.nama || '').toLowerCase();
-          const iNama = (item.nama || '').toLowerCase();
-          return tNama === iNama || (tNama.includes('roll') && iNama.includes('roll')) || (tNama.includes('spray') && iNama.includes('spray'));
-        });
+      if (outletData) {
+        let titipanBaru = [...(outletData.titipan_aktif || [])]
+        keranjangLaku.forEach(item => {
+          if (!item.isBonusCustom) {
+            let idx = titipanBaru.findIndex(t => {
+              if (t.id === item.id) return true;
+              const tNama = (t.nama || '').toLowerCase();
+              const iNama = (item.nama || '').toLowerCase();
+              return tNama === iNama || (tNama.includes('roll') && iNama.includes('roll')) || (tNama.includes('spray') && iNama.includes('spray'));
+            });
 
-        if (idx >= 0) {
-          titipanBaru[idx].qty = titipanBaru[idx].qty - item.laku - item.retur + item.titip_baru
-          titipanBaru[idx].id = item.id 
-          titipanBaru[idx].nama = item.nama 
-        } else {
-          if (item.titip_baru > 0) titipanBaru.push({ id: item.id, nama: item.nama, qty: item.titip_baru })
-        }
-      })
-      titipanBaru = titipanBaru.filter(t => t.qty > 0) 
-      dataUpdateOutlet.titipan_aktif = titipanBaru
-      
-      await updateDoc(doc(db, 'outlets', outletData.id), dataUpdateOutlet)
+            if (idx >= 0) {
+              titipanBaru[idx].qty = titipanBaru[idx].qty - item.laku - item.retur + item.titip_baru
+              titipanBaru[idx].id = item.id 
+              titipanBaru[idx].nama = item.nama 
+            } else {
+              if (item.titip_baru > 0) titipanBaru.push({ id: item.id, nama: item.nama, qty: item.titip_baru })
+            }
+          }
+        })
+        titipanBaru = titipanBaru.filter(t => t.qty > 0) 
+        dataUpdateOutlet.titipan_aktif = titipanBaru
+        
+        await updateDoc(doc(db, 'outlets', outletData.id), dataUpdateOutlet)
+      }
 
       const perubahanProduk = {}
       keranjangLaku.forEach(item => {
-        perubahanProduk[item.id] = { titip_baru: item.titip_baru, retur: item.retur, bonus: 0 }
+        if (!perubahanProduk[item.id]) perubahanProduk[item.id] = { titip_baru: 0, retur: 0, bonus: 0 }
+        
+        if (item.isBonusCustom) {
+          perubahanProduk[item.id].bonus += item.laku
+        } else {
+          perubahanProduk[item.id].titip_baru += item.titip_baru
+          perubahanProduk[item.id].retur += item.retur
+        }
       })
       
-      listBonusTerpilih.forEach(bId => {
-        if (!perubahanProduk[bId]) perubahanProduk[bId] = { titip_baru: 0, retur: 0, bonus: 0 }
-        perubahanProduk[bId].bonus += 1
+      listBonusTargetTerpilih.forEach(b => {
+        if (!perubahanProduk[b.id]) perubahanProduk[b.id] = { titip_baru: 0, retur: 0, bonus: 0 }
+        perubahanProduk[b.id].bonus += 1
       })
 
       for (const productId of Object.keys(perubahanProduk)) {
         const rekapan = perubahanProduk[productId]
         const dataAsli = produkJadiList.find(p => p.id === productId)
         
-        // PENCARIAN & UPDATE YANG SUDAH DIAMANKAN
         const amanNamaUserAktif = userAktif.replace(/[\/~*\[\]]/g, '_')
         const keySalesDb = Object.keys(dataAsli.stok_sales_detail || {}).find(k => k.trim().toLowerCase() === amanNamaUserAktif.trim().toLowerCase())
         const stokPribadiLama = keySalesDb ? dataAsli.stok_sales_detail[keySalesDb] : 0
@@ -464,7 +568,12 @@ function Kanvas() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button>
           <h1 className="text-xl font-bold text-indigo-900 tracking-wide hidden sm:block">Kunjungan Kanvas</h1>
         </div>
-        <div className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full font-bold text-xs border border-blue-200 shadow-sm">Mode Lapangan</div>
+        <div className="flex gap-2">
+          <button onClick={beriBonusCustom} className="bg-gradient-to-r from-amber-500 to-orange-500 text-white px-3 py-1 rounded-full font-bold text-xs shadow-sm flex items-center gap-1 hover:shadow-md transition-all active:scale-95">
+            <span>🎁</span> Bonus
+          </button>
+          <div className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full font-bold text-xs border border-blue-200 shadow-sm flex items-center">Mode Lapangan</div>
+        </div>
       </div>
 
       <div className="md:hidden flex bg-white p-2 border-b border-slate-200 gap-2 flex-shrink-0 z-10 shadow-sm">
@@ -490,7 +599,12 @@ function Kanvas() {
             <div className="mt-3 pt-3 border-t border-slate-100">
               <label className="block text-[10px] font-bold text-slate-400 mb-1.5 uppercase">📦 Rincian Isi Tas/Box:</label>
               <div className="flex gap-2 overflow-x-auto pb-1">
-                {barangBawaanSales.length === 0 ? (
+                {/* TAMPILAN LOADING ANIMASI ISI TAS */}
+                {isMencariIsiTas ? (
+                  <span className="text-xs font-bold text-slate-400 bg-slate-50 px-3 py-1 rounded border border-slate-200 flex items-center gap-2">
+                    <span className="animate-spin text-lg leading-none">⏳</span> Mengecek isi tas...
+                  </span>
+                ) : barangBawaanSales.length === 0 ? (
                   <span className="text-xs font-bold text-red-400 bg-red-50 px-2 py-1 rounded border border-red-100">Tas Kosong</span>
                 ) : (
                   barangBawaanSales.map(b => (
@@ -647,21 +761,28 @@ function Kanvas() {
               <p className="text-center text-slate-400 font-bold py-10 text-xs">Belum ada rincian tagihan.</p>
             ) : (
               keranjangLaku.map((item, index) => (
-                <div key={index} className="bg-white border border-slate-200 p-2.5 rounded-xl shadow-sm relative animate-in slide-in-from-right-2">
+                <div key={index} className={`bg-white border p-2.5 rounded-xl shadow-sm relative animate-in slide-in-from-right-2 ${item.isBonusCustom ? 'border-amber-300 bg-amber-50' : 'border-slate-200'}`}>
                   <button onClick={() => hapusCatatan(index)} className="absolute top-2 right-2 text-red-400 hover:text-red-600 font-black text-[10px] bg-red-50 px-1.5 py-0.5 rounded">X</button>
-                  <h4 className="font-bold text-slate-800 text-xs w-[85%] truncate mb-1.5">{item.nama}</h4>
+                  <h4 className={`font-bold text-xs w-[85%] truncate mb-1.5 ${item.isBonusCustom ? 'text-amber-800' : 'text-slate-800'}`}>{item.nama}</h4>
                   
-                  <div className="grid grid-cols-3 gap-1.5 text-[9px]">
-                    <div className="bg-blue-50 p-1 rounded text-blue-800 font-bold border border-blue-100 flex justify-between">
-                      <span>Laku:</span> <span>{item.laku}</span>
+                  {!item.isBonusCustom ? (
+                    <div className="grid grid-cols-3 gap-1.5 text-[9px]">
+                      <div className="bg-blue-50 p-1 rounded text-blue-800 font-bold border border-blue-100 flex justify-between">
+                        <span>Laku:</span> <span>{item.laku}</span>
+                      </div>
+                      <div className="bg-amber-50 p-1 rounded text-amber-800 font-bold border border-amber-100 flex justify-between">
+                        <span>Titip:</span> <span>{item.titip_baru}</span>
+                      </div>
+                      <div className="bg-red-50 p-1 rounded text-red-800 font-bold border border-red-100 flex justify-between">
+                        <span>Retur:</span> <span>{item.retur}</span>
+                      </div>
                     </div>
-                    <div className="bg-amber-50 p-1 rounded text-amber-800 font-bold border border-amber-100 flex justify-between">
-                      <span>Titip:</span> <span>{item.titip_baru}</span>
+                  ) : (
+                    <div className="text-[10px] font-bold text-amber-600 bg-amber-100/50 p-1 rounded text-center border border-amber-200">
+                      Free Item Dikeluarkan: {item.laku} pcs
                     </div>
-                    <div className="bg-red-50 p-1 rounded text-red-800 font-bold border border-red-100 flex justify-between">
-                      <span>Retur:</span> <span>{item.retur}</span>
-                    </div>
-                  </div>
+                  )}
+
                   <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex justify-between items-center">
                     <span className="text-[10px] text-slate-500 font-bold">Subtotal</span>
                     <span className="font-black text-indigo-700 text-xs">Rp {item.subtotal.toLocaleString('id-ID')}</span>
