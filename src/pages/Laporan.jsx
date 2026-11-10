@@ -113,6 +113,19 @@ function Laporan() {
   }
   const parseRibuan = (angkaString) => parseInt(String(angkaString).replace(/\D/g, ''), 10) || 0
 
+  // ================= FUNGSI MATA-MATA (CCTV) =================
+  const rekamAktivitas = async (aksi, detail) => {
+    try {
+      await addDoc(collection(db, 'log_aktivitas'), {
+        waktu: new Date().toISOString(),
+        user: userNama,
+        aksi: aksi,
+        detail: detail
+      })
+    } catch (error) { console.error("Gagal merekam CCTV:", error) }
+  }
+  // =========================================================
+
   const getFilterSiklus = () => {
     const today = new Date()
     let currentMonth = today.getMonth()
@@ -260,6 +273,10 @@ function Laporan() {
         sumber_laba: formLaba.sumber_laba,
         user: userNama
       })
+      
+      // CCTV: Rekam Tarik Laba
+      rekamAktivitas('Tarik Laba', `Owner menarik Laba ${formLaba.sumber_laba} sebesar Rp ${nom.toLocaleString('id-ID')} (${formLaba.keterangan})`)
+
       Swal.fire('Tersimpan', `Laba sebesar Rp ${nom.toLocaleString('id-ID')} berhasil ditarik ke rekening/kas Anda.`, 'success')
       setFormLaba({ nominal: '', keterangan: '', sumber_laba: 'Keseluruhan' })
     } catch (error) {
@@ -280,6 +297,10 @@ function Laporan() {
       if (result.isConfirmed) {
         try {
           await deleteDoc(doc(db, 'transaksi', idTransaksi))
+          
+          // CCTV: Rekam Hapus Transaksi
+          rekamAktivitas('Hapus Transaksi', `Menghapus nota transaksi ${selectedTrx?.pelanggan || 'Umum'} senilai Rp ${(selectedTrx?.omset||0).toLocaleString('id-ID')}`)
+          
           setShowModalTrx(false)
           Swal.fire('Terhapus!', 'Nota transaksi berhasil dihapus dari laporan.', 'success')
         } catch (error) { Swal.fire('Gagal', 'Tidak dapat menghapus transaksi.', 'error') }
@@ -396,7 +417,6 @@ function Laporan() {
         </div>
       </div>
 
-      {/* ================= PERBAIKAN: FORM PILIH TANGGAL (RESPONSIF & MENYAMPING DI HP) ================= */}
       {filterWaktu === 'Pilih Tanggal' && (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2 shrink-0 z-10 animate-in slide-in-from-top-2">
           <div className="flex flex-row justify-center items-center gap-2 sm:gap-4 max-w-2xl mx-auto">
@@ -876,6 +896,10 @@ function Laporan() {
                                }).then(async (result) => {
                                  if (result.isConfirmed) {
                                    await deleteDoc(doc(db, 'tarikan_laba', item.id))
+                                   
+                                   // CCTV: Batal Tarik Laba
+                                   rekamAktivitas('Batal Tarik Laba', `Owner membatalkan penarikan laba Rp ${item.nominal.toLocaleString('id-ID')} (${item.keterangan})`)
+                                   
                                    Swal.fire('Dihapus!', '', 'success')
                                  }
                                })

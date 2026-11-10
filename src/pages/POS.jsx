@@ -113,6 +113,17 @@ function POS() {
   }
   const parseRibuan = (angkaString) => parseInt(String(angkaString).replace(/\D/g, ''), 10) || 0
 
+  const rekamAktivitas = async (aksi, detail) => {
+    try {
+      await addDoc(collection(db, 'log_aktivitas'), {
+        waktu: new Date().toISOString(),
+        user: userNama,
+        aksi: aksi,
+        detail: detail
+      })
+    } catch (error) { console.error("Gagal merekam CCTV:", error) }
+  }
+
   let estimasiTunaiBaru = 0
   let pengeluaranShiftIni = 0
   
@@ -134,6 +145,7 @@ function POS() {
     if (modalAwal < 0 || modalLaciBaru === '') return Swal.fire('Error', 'Masukkan modal awal receh (Boleh 0).', 'error')
     try {
       await setDoc(doc(db, 'status_laci', 'sekarang'), { isOpen: true, modal_awal: modalAwal, petugas_buka: userNama, waktu_buka: new Date().toISOString() }, { merge: true }) 
+      rekamAktivitas('Buka Laci Kasir', `Memulai Shift dengan modal receh Rp ${modalAwal.toLocaleString('id-ID')}`)
       Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Laci Dibuka! Selamat berjualan.', showConfirmButton: false, timer: 2000 })
     } catch (err) { Swal.fire('Error', err.message, 'error') }
   }
@@ -165,11 +177,13 @@ function POS() {
         setoran_tunai: setoran, sisa_di_laci: sisa, pengeluaran_laci: pengeluaranShiftIni, total_qris: totalQRIS, total_transfer: totalTF,
         total_tunai_sistem: totalTunaiTrx, total_struk: trxShiftIni.length
       })
+      rekamAktivitas('Tutup Shift Kasir', `Menyetorkan tunai Rp ${setoran.toLocaleString('id-ID')} dan menyisakan laci Rp ${sisa.toLocaleString('id-ID')}`)
 
       for (let trx of trxShiftIni) await updateDoc(doc(db, 'transaksi', trx.id), { is_rekapan_shift: true })
       for (let p of pengeluaranShiftIniList) await updateDoc(doc(db, 'pengeluaran', p.id), { is_rekapan_shift: true })
 
       await setDoc(doc(db, 'status_laci', 'sekarang'), { isOpen: false, modal_awal: sisa, petugas_tutup_terakhir: userNama, waktu_tutup_terakhir: new Date().toISOString() })
+      rekamAktivitas('Pengeluaran Toko', `Mencatat kas keluar Rp ${nom.toLocaleString('id-ID')} untuk ${formPengeluaranToko.keterangan}`)
 
       Swal.fire({ icon: 'success', title: 'Shift Berakhir!', text: 'Laporan shift dan setoran tunai berhasil dikirim ke Owner.', confirmButtonText: 'Kembali ke Dashboard', allowOutsideClick: false })
       .then(() => { navigate('/dashboard') })

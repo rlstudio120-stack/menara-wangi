@@ -15,6 +15,19 @@ function Gudang() {
   // PERBAIKAN: Ambil nama dari sumber yang sama persis dengan Kanvas
   const [userAktif, setUserAktif] = useState(localStorage.getItem('userNama') || 'Owner')
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
+
+  // PASTE FUNGSI REKAM AKTIVITAS DI SINI:
+  const rekamAktivitas = async (aksi, detail) => {
+    try {
+      await addDoc(collection(db, 'log_aktivitas'), {
+        waktu: new Date().toISOString(),
+        user: localStorage.getItem('userNama') || 'Admin', // Sesuaikan pemanggil nama user di Gudang
+        aksi: aksi,
+        detail: detail
+      })
+    } catch (error) { console.error("Gagal merekam CCTV:", error) }
+  }
+
   const [pencarian, setPencarian] = useState('')
   const [viewMode, setViewMode] = useState('list') 
 
@@ -261,6 +274,7 @@ function Gudang() {
         stok_toko: finalStokToko,
         gambar: formBaru.gambar 
       })
+      rekamAktivitas('Edit Gudang', `Mengubah data/stok untuk barang: ${form.nama}`)
       Swal.fire('Berhasil', 'Profil & Stok Barang diperbarui!', 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
