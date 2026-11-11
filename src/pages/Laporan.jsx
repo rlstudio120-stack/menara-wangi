@@ -113,7 +113,6 @@ function Laporan() {
   }
   const parseRibuan = (angkaString) => parseInt(String(angkaString).replace(/\D/g, ''), 10) || 0
 
-  // ================= FUNGSI MATA-MATA (CCTV) =================
   const rekamAktivitas = async (aksi, detail) => {
     try {
       await addDoc(collection(db, 'log_aktivitas'), {
@@ -124,7 +123,6 @@ function Laporan() {
       })
     } catch (error) { console.error("Gagal merekam CCTV:", error) }
   }
-  // =========================================================
 
   const getFilterSiklus = () => {
     const today = new Date()
@@ -274,7 +272,6 @@ function Laporan() {
         user: userNama
       })
       
-      // CCTV: Rekam Tarik Laba
       rekamAktivitas('Tarik Laba', `Owner menarik Laba ${formLaba.sumber_laba} sebesar Rp ${nom.toLocaleString('id-ID')} (${formLaba.keterangan})`)
 
       Swal.fire('Tersimpan', `Laba sebesar Rp ${nom.toLocaleString('id-ID')} berhasil ditarik ke rekening/kas Anda.`, 'success')
@@ -298,7 +295,6 @@ function Laporan() {
         try {
           await deleteDoc(doc(db, 'transaksi', idTransaksi))
           
-          // CCTV: Rekam Hapus Transaksi
           rekamAktivitas('Hapus Transaksi', `Menghapus nota transaksi ${selectedTrx?.pelanggan || 'Umum'} senilai Rp ${(selectedTrx?.omset||0).toLocaleString('id-ID')}`)
           
           setShowModalTrx(false)
@@ -306,6 +302,135 @@ function Laporan() {
         } catch (error) { Swal.fire('Gagal', 'Tidak dapat menghapus transaksi.', 'error') }
       }
     })
+  }
+
+  // ================= PERBAIKAN FUNGSI CETAK LAPORAN PDF (BORDER KANAN) =================
+  const cetakLaporanPDF = () => {
+    const printWindow = window.open('', 'PRINT', 'height=800,width=1200')
+    const judulReport = tabAktif === 'Toko' ? 'Laporan Rincian Transaksi Toko' : tabAktif === 'Lapangan' ? 'Laporan Rincian Transaksi Lapangan' : 'Laporan Transaksi Keseluruhan'
+    const subJudulPeriode = filterWaktu === 'Pilih Tanggal' ? `${startDate} s/d ${endDate}` : filterWaktu
+
+    const htmlContent = `
+      <html>
+        <head>
+          <title>${judulReport} - ${pengaturanToko.nama_toko}</title>
+          <style>
+            @page { size: A4 landscape; margin: 10mm 15mm 10mm 15mm; }
+            body { 
+              font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; 
+              font-size: 11px; 
+              color: #333; 
+              margin: 0; 
+              padding: 0;
+            }
+            .container {
+              width: 100%;
+              max-width: 100%;
+              overflow: hidden;
+            }
+            .header-print { text-align: center; margin-bottom: 20px; border-bottom: 2px solid #cbd5e1; padding-bottom: 10px; }
+            h1 { margin: 0 0 5px 0; font-size: 24px; color: #0f172a; text-transform: uppercase; letter-spacing: 1px; }
+            .subtitle { font-size: 14px; color: #64748b; font-weight: bold; }
+            
+            table { 
+              width: 100%; 
+              border-collapse: collapse; 
+              margin-bottom: 20px; 
+              table-layout: fixed; 
+            }
+            th, td { 
+              border: 1px solid #cbd5e1; 
+              padding: 10px 8px; 
+              text-align: left; 
+              word-wrap: break-word;
+            }
+            th { background-color: #f8fafc; color: #475569; font-size: 10px; text-transform: uppercase; font-weight: bold; }
+            tr:nth-child(even) { background-color: #f8fafc; }
+            
+            .text-right { text-align: right; }
+            .text-center { text-align: center; }
+            .total-row { background-color: #e2e8f0 !important; font-weight: bold; font-size: 12px; }
+            .laba-minus { color: #dc2626; }
+            .laba-plus { color: #16a34a; }
+            
+            .item-list { margin: 0; padding-left: 15px; font-size: 9px; color: #64748b; }
+            .footer-info { font-size: 9px; color: #94a3b8; text-align: center; margin-top: 30px; }
+          </style>
+        </head>
+        <body>
+          <div class="container">
+            <div class="header-print">
+              <h1>${pengaturanToko.nama_toko}</h1>
+              <div class="subtitle">${judulReport} | Periode: ${subJudulPeriode}</div>
+            </div>
+            
+            <table>
+              <thead>
+                <tr>
+                  <th width="4%" class="text-center">No</th>
+                  <th width="14%">Waktu & Petugas</th>
+                  <th width="17%">Pelanggan (Sumber)</th>
+                  <th width="26%">Rincian Items</th>
+                  <th width="9%">Metode</th>
+                  <th width="10%" class="text-right">Omset (Rp)</th>
+                  <th width="10%" class="text-right">Modal (Rp)</th>
+                  <th width="10%" class="text-right">Laba (Rp)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${dataTabelTampil.map((trx, index) => {
+                  const modalAsli = getModalAkurat(trx);
+                  const labaKotor = (Number(trx.omset) || 0) - modalAsli;
+                  const isMinus = labaKotor < 0;
+                  
+                  return `
+                    <tr>
+                      <td class="text-center">${index + 1}</td>
+                      <td>
+                        <b>${new Date(trx.tanggal).toLocaleString('id-ID', {day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'})}</b><br/>
+                        <span style="color:#64748b; font-size:10px;">👤 ${trx.petugas || 'Umum'}</span>
+                      </td>
+                      <td>
+                        <b>${trx.pelanggan || 'Umum'}</b><br/>
+                        <span style="color:#64748b; font-size:10px;">${trx.sumber}</span>
+                      </td>
+                      <td>
+                        <ul class="item-list">
+                          ${trx.items?.map(i => `<li>${i.qty}x ${i.nama}</li>`).join('') || '<i>Tidak ada rincian</i>'}
+                        </ul>
+                      </td>
+                      <td><b>${trx.metode || 'Tunai'}</b></td>
+                      <td class="text-right font-bold">${(Number(trx.omset) || 0).toLocaleString('id-ID')}</td>
+                      <td class="text-right">${modalAsli.toLocaleString('id-ID')}</td>
+                      <td class="text-right font-bold ${isMinus ? 'laba-minus' : 'laba-plus'}">${labaKotor.toLocaleString('id-ID')}</td>
+                    </tr>
+                  `
+                }).join('')}
+              </tbody>
+              <tfoot>
+                <tr class="total-row">
+                  <td colspan="5" class="text-right">TOTAL AKUMULASI:</td>
+                  <td class="text-right">Rp ${dataTabelTampil.reduce((s,t) => s + (Number(t.omset)||0), 0).toLocaleString('id-ID')}</td>
+                  <td class="text-right">Rp ${dataTabelTampil.reduce((s,t) => s + getModalAkurat(t), 0).toLocaleString('id-ID')}</td>
+                  <td class="text-right">Rp ${dataTabelTampil.reduce((s,t) => s + ((Number(t.omset)||0) - getModalAkurat(t)), 0).toLocaleString('id-ID')}</td>
+                </tr>
+              </tfoot>
+            </table>
+            
+            <div class="footer-info">
+              Dicetak oleh sistem Hisyam Parfum pada: ${new Date().toLocaleString('id-ID')}
+            </div>
+          </div>
+        </body>
+      </html>
+    `
+    printWindow.document.write(htmlContent)
+    printWindow.document.close()
+    printWindow.focus()
+    setTimeout(() => { 
+      printWindow.print()
+      printWindow.close()
+    }, 500)
   }
 
   const cetakStrukUlang = (trx) => {
@@ -417,9 +542,9 @@ function Laporan() {
         </div>
       </div>
 
-      {filterWaktu === 'Pilih Tanggal' && (
-        <div className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2 shrink-0 z-10 animate-in slide-in-from-top-2">
-          <div className="flex flex-row justify-center items-center gap-2 sm:gap-4 max-w-2xl mx-auto">
+      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2 shrink-0 z-10 flex flex-col sm:flex-row justify-between items-center gap-2">
+        {filterWaktu === 'Pilih Tanggal' ? (
+          <div className="flex flex-row justify-center items-center gap-2 sm:gap-4 flex-1">
             <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-50 px-2 sm:px-3 py-1.5 rounded-lg border border-slate-200 w-full sm:w-auto">
               <span className="text-[10px] sm:text-xs font-bold text-slate-500 shrink-0">Dari:</span>
               <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full sm:w-auto text-[10px] sm:text-xs font-bold bg-white border border-slate-200 rounded px-1.5 sm:px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
@@ -431,8 +556,14 @@ function Laporan() {
               <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="w-full sm:w-auto text-[10px] sm:text-xs font-bold bg-white border border-slate-200 rounded px-1.5 sm:px-2 py-1 outline-none focus:border-indigo-500 text-slate-700 cursor-pointer" />
             </div>
           </div>
-        </div>
-      )}
+        ) : <div className="flex-1"></div>}
+        
+        {isOwner && (
+          <button onClick={cetakLaporanPDF} className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-4 py-1.5 rounded-lg font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 w-full sm:w-auto justify-center">
+            🖨️ Cetak PDF (Tabel)
+          </button>
+        )}
+      </div>
 
       {!isInvestor && (
         <div className="bg-white border-b border-slate-200 px-2 sm:px-4 py-2 shrink-0 z-10 flex justify-center gap-1 sm:gap-2 overflow-x-auto">

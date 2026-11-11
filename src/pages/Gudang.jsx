@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
 import { db, auth } from '../firebase'
 import Swal from 'sweetalert2'
+import * as XLSX from 'xlsx' 
 
 function Gudang() {
   const navigate = useNavigate()
@@ -12,16 +13,14 @@ function Gudang() {
   
   const userRole = localStorage.getItem('userRole') || 'Sales'
   
-  // PERBAIKAN: Ambil nama dari sumber yang sama persis dengan Kanvas
   const [userAktif, setUserAktif] = useState(localStorage.getItem('userNama') || 'Owner')
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
 
-  // PASTE FUNGSI REKAM AKTIVITAS DI SINI:
   const rekamAktivitas = async (aksi, detail) => {
     try {
       await addDoc(collection(db, 'log_aktivitas'), {
         waktu: new Date().toISOString(),
-        user: localStorage.getItem('userNama') || 'Admin', // Sesuaikan pemanggil nama user di Gudang
+        user: localStorage.getItem('userNama') || 'Admin',
         aksi: aksi,
         detail: detail
       })
@@ -34,9 +33,10 @@ function Gudang() {
   const isInvestor = userRole === 'Investor'
   const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
 
+  const fileInputRef = useRef(null) 
+
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
-      // PERBAIKAN: Utamakan nama dari Memory Browser
       const namaDariMemory = localStorage.getItem('userNama')
       if (namaDariMemory) {
         setUserAktif(namaDariMemory)
@@ -143,9 +143,10 @@ function Gudang() {
     setShowModal(true)
   }
 
-  const bukaModalEditTas = (item) => {
+  // PERBAIKAN: Modal Kelola Tas Sales (Gabungan Kirim & Revisi)
+  const bukaModalKelolaTas = (item) => {
     setActiveItem(item)
-    setModalType('edit_tas_sales')
+    setModalType('kelola_tas_sales')
     setNamaSalesTerpilih('')
     setInputAngka('')
     setShowModal(true)
@@ -192,6 +193,7 @@ function Gudang() {
         stok_toko: 0, stok_sales: 0, stok_sales_detail: {},
         gambar: formBaru.gambar 
       })
+      rekamAktivitas('Input Gudang', `Menambahkan barang baru: ${formBaru.nama}`)
       Swal.fire('Berhasil!', 'Barang ditambahkan.', 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
@@ -203,6 +205,7 @@ function Gudang() {
     try {
       const barangLama = produkGudang.find(p => p.id === selectedProductId)
       await updateDoc(doc(db, 'produk', selectedProductId), { stok_gudang: barangLama.stok_gudang + qtyTambah })
+      rekamAktivitas('Restock Gudang', `Menambah stok ${barangLama.nama} sebanyak ${qtyTambah} pcs`)
       Swal.fire('Berhasil', `Stok gudang bertambah ${qtyTambah} pcs.`, 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
@@ -215,45 +218,46 @@ function Gudang() {
 
     try {
       const produkRef = doc(db, 'produk', activeItem.id)
-      if (modalType === 'transfer') {
-        await updateDoc(produkRef, { stok_gudang: activeItem.stok_gudang - qty, stok_toko: activeItem.stok_toko + qty })
-        Swal.fire('Berhasil', `Terkirim ${qty} item ke Toko.`, 'success')
-      } else {
-        if (!namaSalesTerpilih) return Swal.fire('Error', 'Pilih nama penerima stok!', 'error')
-        
-        // PEMBERSIH KARAKTER (SAFE REGEX)
-        const amanNamaSales = namaSalesTerpilih.replace(/[\/~*\[\]]/g, '_')
-        const stokPribadiLama = activeItem.stok_sales_detail[amanNamaSales] || 0
-        
-        await updateDoc(produkRef, { 
-          stok_gudang: activeItem.stok_gudang - qty, 
-          stok_sales: activeItem.stok_sales + qty, 
-          [`stok_sales_detail.${amanNamaSales}`]: stokPribadiLama + qty 
-        })
-        Swal.fire('Berhasil', `Terkirim ${qty} item ke tas/box milik ${namaSalesTerpilih}.`, 'success')
-      }
+      await updateDoc(produkRef, { stok_gudang: activeItem.stok_gudang - qty, stok_toko: activeItem.stok_toko + qty })
+      rekamAktivitas('Transfer Stok', `Mengirim ${qty} ${activeItem.nama} dari Gudang ke Etalase Toko`)
+      Swal.fire('Berhasil', `Terkirim ${qty} item ke Toko.`, 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
   }
 
-  const handleProsesEditTas = async () => {
-    const qtyBaru = parseRibuan(inputAngka)
-    if (qtyBaru < 0 || inputAngka === '') return Swal.fire('Error', 'Masukkan angka yang valid!', 'error')
-    if (!namaSalesTerpilih) return Swal.fire('Error', 'Pilih Sales!', 'error')
+  // PERBAIKAN: Fungsi Kelola Tas Sales (Mencakup Tambah dari Gudang ATAU Edit Manual)
+  const handleProsesKelolaTas = async (mode) => {
+    const nilaiInput = parseRibuan(inputAngka)
+    if (nilaiInput < 0 || inputAngka === '') return Swal.fire('Error', 'Masukkan angka yang valid!', 'error')
+    if (!namaSalesTerpilih) return Swal.fire('Error', 'Pilih Sales terlebih dahulu!', 'error')
 
-    // PEMBERSIH KARAKTER (SAFE REGEX)
     const amanNamaSales = namaSalesTerpilih.replace(/[\/~*\[\]]/g, '_')
-    const stokLama = activeItem.stok_sales_detail[amanNamaSales] || 0
-    const selisih = qtyBaru - stokLama
+    const stokPribadiLama = activeItem.stok_sales_detail[amanNamaSales] || 0
+    const produkRef = doc(db, 'produk', activeItem.id)
 
     try {
-      const produkRef = doc(db, 'produk', activeItem.id)
-      await updateDoc(produkRef, {
-        stok_sales: activeItem.stok_sales + selisih,
-        [`stok_sales_detail.${amanNamaSales}`]: qtyBaru
-      })
-      await addDoc(collection(db, 'log_aktivitas'), { waktu: new Date().toISOString(), user: userAktif, aksi: 'Revisi Tas Manual', detail: `Owner mengubah stok ${activeItem.nama} di tas ${namaSalesTerpilih} menjadi ${qtyBaru}` })
-      Swal.fire('Berhasil', `Stok di tas ${namaSalesTerpilih} telah diperbaiki.`, 'success')
+      if (mode === 'tambah') {
+        if (nilaiInput <= 0) return Swal.fire('Error', 'Jumlah kirim harus lebih dari 0.', 'error')
+        if (nilaiInput > activeItem.stok_gudang) return Swal.fire('Error', 'Stok Gudang tidak mencukupi untuk dikirim!', 'error')
+        
+        await updateDoc(produkRef, { 
+          stok_gudang: activeItem.stok_gudang - nilaiInput, 
+          stok_sales: activeItem.stok_sales + nilaiInput, 
+          [`stok_sales_detail.${amanNamaSales}`]: stokPribadiLama + nilaiInput 
+        })
+        rekamAktivitas('Kirim ke Tas', `Mengirim ${nilaiInput} ${activeItem.nama} dari Gudang ke Tas ${namaSalesTerpilih}`)
+        Swal.fire('Berhasil', `Terkirim ${nilaiInput} item ke tas ${namaSalesTerpilih}.`, 'success')
+
+      } else if (mode === 'revisi') {
+        const selisih = nilaiInput - stokPribadiLama
+        
+        await updateDoc(produkRef, {
+          stok_sales: activeItem.stok_sales + selisih,
+          [`stok_sales_detail.${amanNamaSales}`]: nilaiInput
+        })
+        rekamAktivitas('Revisi Tas Manual', `Owner mengubah total stok ${activeItem.nama} di tas ${namaSalesTerpilih} menjadi ${nilaiInput}`)
+        Swal.fire('Berhasil', `Stok di tas ${namaSalesTerpilih} telah diperbarui paksa menjadi ${nilaiInput}.`, 'success')
+      }
       setShowModal(false)
     } catch (err) { Swal.fire('Gagal', err.message, 'error') }
   }
@@ -274,7 +278,7 @@ function Gudang() {
         stok_toko: finalStokToko,
         gambar: formBaru.gambar 
       })
-      rekamAktivitas('Edit Gudang', `Mengubah data/stok untuk barang: ${form.nama}`)
+      rekamAktivitas('Edit Gudang', `Mengubah profil/stok untuk barang: ${formBaru.nama}`)
       Swal.fire('Berhasil', 'Profil & Stok Barang diperbarui!', 'success')
       setShowModal(false)
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
@@ -286,11 +290,87 @@ function Gudang() {
       showCancelButton: true, confirmButtonColor: '#d33', confirmButtonText: 'Ya, Hapus!'
     }).then(async (result) => {
       if (result.isConfirmed) {
+        rekamAktivitas('Hapus Gudang', `Menghapus produk permanen: ${activeItem.nama}`)
         await deleteDoc(doc(db, 'produk', activeItem.id))
         setShowModal(false)
         Swal.fire('Terhapus', '', 'success')
       }
     })
+  }
+
+  const downloadTemplateExcel = () => {
+    const dataTemplate = [
+      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol/Produk Jadi)': 'Bibit', 'Harga Modal': 10000, 'Harga Up/Opr': 5000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
+      { 'Nama Barang': 'Botol B', 'Kategori (Bibit/Botol/Produk Jadi)': 'Botol', 'Harga Modal': 2000, 'Harga Up/Opr': 500, 'Harga Jual': 5000, 'Stok Gudang': 200 },
+      { 'Nama Barang': 'Baccarat Uji Coba', 'Kategori (Bibit/Botol/Produk Jadi)': 'Produk Jadi', 'Harga Modal': 3000, 'Harga Up/Opr': 0, 'Harga Jual': 5000, 'Stok Gudang': 50 },
+    ]
+    const ws = XLSX.utils.json_to_sheet(dataTemplate)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Template Gudang')
+    XLSX.writeFile(wb, 'Template_Gudang_Hisyam.xlsx')
+  }
+
+  const handleUploadExcel = (e) => {
+    const file = e.target.files[0]
+    if (!file) return
+
+    const reader = new FileReader()
+    reader.onload = async (event) => {
+      try {
+        const data = new Uint8Array(event.target.result)
+        const workbook = XLSX.read(data, { type: 'array' })
+        const sheetName = workbook.SheetNames[0]
+        const worksheet = workbook.Sheets[sheetName]
+        const json = XLSX.utils.sheet_to_json(worksheet)
+
+        if (json.length === 0) return Swal.fire('Error', 'File Excel kosong!', 'error')
+
+        Swal.fire({ title: 'Mengupload Data...', text: 'Mohon tunggu sebentar', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+
+        const batch = writeBatch(db)
+        let totalUpload = 0
+
+        json.forEach(row => {
+          const nama = row['Nama Barang'] || row['Nama']
+          const kategoriRaw = row['Kategori (Bibit/Botol/Produk Jadi)'] || row['Kategori']
+          const modal = parseInt(row['Harga Modal']) || 0
+          const up = parseInt(row['Harga Up/Opr']) || parseInt(row['Harga Up']) || 0
+          const jual = parseInt(row['Harga Jual']) || 0
+          const stok = parseInt(row['Stok Gudang']) || parseInt(row['Stok']) || 0
+          
+          if (nama && (kategoriRaw === 'Bibit' || kategoriRaw === 'Botol' || kategoriRaw === 'Produk Jadi')) {
+             const docRef = doc(collection(db, 'produk'))
+             batch.set(docRef, {
+               nama: String(nama),
+               kategori: String(kategoriRaw),
+               modal: modal,
+               up: kategoriRaw === 'Produk Jadi' ? 0 : up,
+               jual: jual,
+               stok_gudang: stok,
+               stok_toko: 0,
+               stok_sales: 0,
+               stok_sales_detail: {},
+               gambar: ''
+             })
+             totalUpload++
+          }
+        })
+
+        if (totalUpload > 0) {
+          await batch.commit()
+          rekamAktivitas('Upload Excel', `Mengunggah ${totalUpload} barang baru secara massal`)
+          Swal.fire('Berhasil!', `${totalUpload} Barang berhasil ditambahkan dari Excel.`, 'success')
+        } else {
+          Swal.fire('Error', 'Format tabel Excel tidak sesuai template, atau tidak ada data yang valid.', 'error')
+        }
+      } catch (error) {
+        console.error(error)
+        Swal.fire('Gagal', 'Terjadi kesalahan saat membaca file Excel.', 'error')
+      }
+      
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+    reader.readAsArrayBuffer(file)
   }
 
   const produkTampil = produkGudang.filter(p => {
@@ -304,22 +384,32 @@ function Gudang() {
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
       
-      <div className="bg-slate-900 text-white shadow-lg p-4 flex justify-between items-center z-10 flex-shrink-0">
+      <div className="bg-slate-900 text-white shadow-lg p-4 flex flex-col md:flex-row gap-3 justify-between md:items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm">
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm shrink-0">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold tracking-wide hidden sm:block">
+          <h1 className="text-xl font-bold tracking-wide">
             {isInvestor ? 'Transparansi Stok' : 'Stok Gudang Master'}
           </h1>
         </div>
-        <div className="flex gap-2">
+        
+        <div className="flex flex-wrap gap-2">
           {!isInvestor && (
             <>
-              <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-sm transition-all">
+              <button onClick={downloadTemplateExcel} className="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all flex items-center gap-1.5">
+                <span>📥</span> <span className="hidden sm:inline">Template</span> Excel
+              </button>
+              
+              <input type="file" accept=".xlsx, .xls" ref={fileInputRef} onChange={handleUploadExcel} className="hidden" />
+              <button onClick={() => fileInputRef.current.click()} className="bg-emerald-700 hover:bg-emerald-600 text-emerald-100 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all flex items-center gap-1.5">
+                <span>📤</span> Upload <span className="hidden sm:inline">Massal</span>
+              </button>
+
+              <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all ml-auto sm:ml-0">
                 + Tambah Stok
               </button>
-              <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-xs md:text-sm shadow-md transition-all">
+              <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-md transition-all">
                 + Barang Baru
               </button>
             </>
@@ -404,16 +494,11 @@ function Gudang() {
                                 <button onClick={() => bukaModalTransfer(item, 'transfer')} className="flex-[1.5] bg-indigo-50 text-indigo-700 font-bold py-2 rounded-lg text-xs border border-indigo-200 hover:bg-indigo-100">🏪 Kirim Toko</button>
                               )}
                               
+                              {/* PERBAIKAN: Tombol Disatukan */}
                               {item.kategori === 'Produk Jadi' && (
-                                <button onClick={() => bukaModalTransfer(item, 'transfer_sales')} className="flex-[1.5] bg-purple-50 text-purple-700 font-bold py-2 rounded-lg text-xs border border-purple-200 hover:bg-purple-100">🎒 Kirim Ke Tas</button>
+                                <button onClick={() => bukaModalKelolaTas(item)} className="flex-[1.5] bg-purple-50 text-purple-700 font-bold py-2 rounded-lg text-xs border border-purple-200 hover:bg-purple-100">🎒 Kelola Tas</button>
                               )}
                             </div>
-                            
-                            {item.kategori === 'Produk Jadi' && isOwner && (
-                               <button onClick={() => bukaModalEditTas(item)} className="w-full bg-amber-50 text-amber-700 font-bold py-2 rounded-lg text-xs border border-amber-200 hover:bg-amber-100 transition-colors shadow-sm">
-                                 ⚠️ Revisi Tas (Manual)
-                               </button>
-                            )}
                           </div>
                         )}
                       </div>
@@ -478,15 +563,10 @@ function Gudang() {
                             </button>
                           )}
                           
+                          {/* PERBAIKAN: Tombol Disatukan */}
                           {item.kategori === 'Produk Jadi' && (
-                            <button onClick={() => bukaModalTransfer(item, 'transfer_sales')} className="p-1.5 md:px-3 md:py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Tas Lapangan">
+                            <button onClick={() => bukaModalKelolaTas(item)} className="p-1.5 md:px-3 md:py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kelola Tas Lapangan">
                               <span className="text-xs">🎒 <span className="hidden lg:inline ml-1">Tas</span></span>
-                            </button>
-                          )}
-
-                          {item.kategori === 'Produk Jadi' && isOwner && (
-                            <button onClick={() => bukaModalEditTas(item)} className="p-1.5 md:px-3 md:py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Revisi Tas">
-                              <span className="text-xs">⚠️ <span className="hidden lg:inline ml-1">Revisi</span></span>
                             </button>
                           )}
                           
@@ -504,11 +584,10 @@ function Gudang() {
       {showModal && !isInvestor && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4 overflow-y-auto">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md my-auto overflow-hidden animate-in zoom-in duration-200">
-            <div className={`p-4 flex justify-between items-center text-white ${modalType === 'transfer' ? 'bg-indigo-600' : modalType === 'transfer_sales' ? 'bg-purple-600' : modalType === 'edit_tas_sales' ? 'bg-amber-500' : modalType === 'edit' ? 'bg-slate-800' : 'bg-emerald-600'}`}>
+            <div className={`p-4 flex justify-between items-center text-white ${modalType === 'transfer' ? 'bg-indigo-600' : modalType === 'kelola_tas_sales' ? 'bg-purple-600' : modalType === 'edit' ? 'bg-slate-800' : 'bg-emerald-600'}`}>
               <h3 className="font-bold text-lg">
                 {modalType === 'transfer' ? 'Kirim ke Etalase Toko' : 
-                 modalType === 'transfer_sales' ? 'Isi Tas Lapangan' : 
-                 modalType === 'edit_tas_sales' ? 'Revisi Tas Manual' : 
+                 modalType === 'kelola_tas_sales' ? 'Kelola Tas Sales' : 
                  modalType === 'edit' ? 'Ubah Profil & Stok' : 
                  modalType === 'restock_lama' ? 'Tambah Stok Gudang' : 'Barang Baru'}
               </h3>
@@ -517,32 +596,29 @@ function Gudang() {
             
             <div className="p-6">
               
-              {(modalType === 'transfer' || modalType === 'transfer_sales' || modalType === 'edit_tas_sales') && (
+              {(modalType === 'transfer' || modalType === 'kelola_tas_sales') && (
                 <>
                   <div className="text-center mb-6">
                     <h4 className="font-bold text-xl text-slate-800">{activeItem?.nama}</h4>
-                    {modalType !== 'edit_tas_sales' && (
-                      <p className="text-sm text-slate-500 mt-1">Sisa Gudang Utama: <span className="font-bold text-indigo-600">{activeItem?.stok_gudang?.toLocaleString('id-ID')}</span></p>
-                    )}
+                    <p className="text-sm text-slate-500 mt-1">Sisa Gudang Utama: <span className="font-bold text-indigo-600">{activeItem?.stok_gudang?.toLocaleString('id-ID')}</span></p>
                   </div>
 
-                  {(modalType === 'transfer_sales' || modalType === 'edit_tas_sales') && (
+                  {modalType === 'kelola_tas_sales' && (
                     <div className="mb-4">
                       <label className="block text-sm font-bold text-slate-600 mb-2">Pilih Tas / Nama Sales:</label>
                       <select 
                         value={namaSalesTerpilih} 
                         onChange={e => setNamaSalesTerpilih(e.target.value)}
-                        className={`w-full p-3 rounded-xl font-bold focus:outline-none focus:ring-2 ${modalType === 'edit_tas_sales' ? 'bg-amber-50 border-amber-200 text-amber-800 focus:ring-amber-500' : 'bg-purple-50 border-purple-200 text-purple-800 focus:ring-purple-500'}`}
+                        className="w-full p-3 rounded-xl font-bold bg-purple-50 border-purple-200 text-purple-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
                       >
                         <option value="" disabled>-- Klik Untuk Memilih --</option>
                         <option value={userAktif}>Saya Sendiri ({userAktif})</option>
                         {salesList.map(s => <option key={s.id} value={s.nama}>Sales: {s.nama}</option>)}
                       </select>
                       
-                      {modalType === 'edit_tas_sales' && namaSalesTerpilih && (
+                      {namaSalesTerpilih && (
                         <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg text-center animate-in zoom-in">
-                           <span className="text-xs font-bold text-slate-500">Stok Tas Saat Ini:</span>
-                           {/* PEMBERSIH KARAKTER UNTUK MENAMPILKAN ANGKA TAS YANG BENAR */}
+                           <span className="text-xs font-bold text-slate-500">Stok di Tas Saat Ini:</span>
                            <h3 className="text-3xl font-black text-slate-800 mt-1">{activeItem.stok_sales_detail[namaSalesTerpilih.replace(/[\/~*\[\]]/g, '_')] || 0}</h3>
                         </div>
                       )}
@@ -550,16 +626,20 @@ function Gudang() {
                   )}
 
                   <label className="block text-sm font-bold text-slate-600 mb-2 mt-4">
-                    {modalType === 'transfer' ? 'Jumlah Dikirim ke Etalase Toko' : 
-                     modalType === 'edit_tas_sales' ? 'Revisi MENJADI Angka Baru (Pcs)' : 'Jumlah Barang Bawaan'}
+                    {modalType === 'transfer' ? 'Jumlah Dikirim ke Etalase Toko' : 'Masukkan Nominal Angka (Pcs)'}
                   </label>
                   
                   <input type="text" inputMode="numeric" value={inputAngka} onChange={(e) => setInputAngka(formatRibuan(e.target.value))} placeholder="Ketik angka..." className="w-full bg-slate-50 border border-slate-200 p-4 rounded-xl font-black text-2xl text-center text-slate-800 mb-6 focus:border-indigo-500 outline-none shadow-inner" />
                   
-                  {modalType === 'edit_tas_sales' ? (
-                    <button onClick={handleProsesEditTas} className="w-full text-white py-4 rounded-xl font-bold text-lg shadow-md bg-amber-500 hover:bg-amber-600">Simpan Revisi Tas</button>
+                  {modalType === 'kelola_tas_sales' ? (
+                    <div className="flex gap-2">
+                      <button onClick={() => handleProsesKelolaTas('tambah')} className="flex-1 text-white py-4 rounded-xl font-bold shadow-md bg-purple-600 hover:bg-purple-700">Kirim Stok (+)</button>
+                      {isOwner && (
+                        <button onClick={() => handleProsesKelolaTas('revisi')} className="flex-1 text-white py-4 rounded-xl font-bold shadow-md bg-amber-500 hover:bg-amber-600">Revisi Total (=)</button>
+                      )}
+                    </div>
                   ) : (
-                    <button onClick={handleProsesTransfer} className={`w-full text-white py-4 rounded-xl font-bold text-lg shadow-md ${modalType === 'transfer' ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-purple-600 hover:bg-purple-700'}`}>Proses Pengiriman</button>
+                    <button onClick={handleProsesTransfer} className="w-full text-white py-4 rounded-xl font-bold text-lg shadow-md bg-indigo-600 hover:bg-indigo-700">Proses Pengiriman</button>
                   )}
                 </>
               )}
