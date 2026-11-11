@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, updateDoc, writeBatch } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
 import { db, auth } from '../firebase'
 import Swal from 'sweetalert2'
@@ -80,9 +80,27 @@ function Kanvas() {
     return () => { unsubOutlet(); unsubProduk(); unsubPengaturan(); unsubFitur(); unsubAuth() }
   }, [])
 
-  const listKabupatenUnik = [...new Set(outletList.map(o => o.kabupaten).filter(Boolean))]
-  const listKecamatanSesuaiKab = [...new Set(outletList.filter(o => o.kabupaten === filterKabupaten).map(o => o.kecamatan).filter(Boolean))]
-  const listOutletSesuaiKec = outletList.filter(o => o.kabupaten === filterKabupaten && o.kecamatan === filterKecamatan)
+  // FUNGSI PEMBERSIH TULISAN (Auto Kapital di Awal Kata)
+  const formatTeksRapi = (teks) => {
+    if (!teks) return '';
+    // Ubah jadi huruf kecil semua dulu, lalu kapitalkan huruf pertama setiap kata
+    return String(teks).toLowerCase().replace(/\b\w/g, huruf => huruf.toUpperCase());
+  }
+
+  // TERAPKAN FUNGSI KE DAFTAR PENCARIAN
+  const listKabupatenUnik = [...new Set(outletList.map(o => formatTeksRapi(o.kabupaten)).filter(Boolean))]
+  
+  const listKecamatanSesuaiKab = [...new Set(outletList
+    .filter(o => formatTeksRapi(o.kabupaten) === filterKabupaten)
+    .map(o => formatTeksRapi(o.kecamatan))
+    .filter(Boolean)
+  )]
+  
+  const listOutletSesuaiKec = outletList.filter(o => 
+    formatTeksRapi(o.kabupaten) === filterKabupaten && 
+    formatTeksRapi(o.kecamatan) === filterKecamatan
+  )
+
 
   const outletData = outletList.find(o => o.id === outletTerpilih)
   
