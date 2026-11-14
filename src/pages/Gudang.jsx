@@ -80,23 +80,53 @@ function Gudang() {
     )
   }
 
+  // ==================== PERBAIKAN: FORMAT ANGKA DESIMAL ====================
   const formatRibuan = (angka) => {
-    if (!angka) return ''
-    const raw = angka.toString().replace(/\D/g, '')
-    return raw ? parseInt(raw, 10).toLocaleString('id-ID') : ''
+    if (angka === null || angka === undefined || angka === '') return ''
+    
+    let str = angka.toString()
+    
+    // Jika input langsung dari database (tipe number, misal 93.5), jadikan koma dulu
+    if (typeof angka === 'number') {
+      str = str.replace('.', ',')
+    }
+
+    // Buang tanda titik (karena itu separator ribuan yang diketik user) dan karakter selain angka/koma
+    str = str.replace(/\./g, '').replace(/[^\d,]/g, '')
+    
+    // Pisahkan angka bulat dan koma
+    const parts = str.split(',')
+    let bulat = parts[0]
+    let desimal = parts[1]
+
+    // Format ulang angka bulat dengan titik ribuan
+    if (bulat) {
+      bulat = parseInt(bulat, 10).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+    } else if (str.startsWith(',')) {
+      bulat = '0'
+    }
+
+    // Jika ada koma, gabungkan kembali
+    if (parts.length > 1) {
+      return `${bulat},${desimal}`
+    }
+    return bulat
   }
 
   const parseRibuan = (angkaString) => {
     if (!angkaString) return 0
-    return parseInt(angkaString.toString().replace(/\./g, ''), 10) || 0
+    // Hapus titik ribuan, ubah koma jadi titik, lalu parse ke Float (Pecahan)
+    const raw = angkaString.toString().replace(/\./g, '').replace(',', '.')
+    return parseFloat(raw) || 0
   }
+  // =========================================================================
 
   const [showModal, setShowModal] = useState(false)
   const [modalType, setModalType] = useState('') 
   const [activeItem, setActiveItem] = useState(null)
   const [inputAngka, setInputAngka] = useState('')
   
-  const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '', stok_toko: '', gambar: '' })
+  const [formBaru, setFormBaru] = useState({ nama: '', kategori: 'Bibit', jenis: '', modal: '', up: '', jual: '', stok_gudang: '', stok_toko: '', gambar: '' })
   
   const [selectedProductId, setSelectedProductId] = useState('')
   const [pencarianRestock, setPencarianRestock] = useState('')
@@ -143,7 +173,6 @@ function Gudang() {
     setShowModal(true)
   }
 
-  // PERBAIKAN: Modal Kelola Tas Sales (Gabungan Kirim & Revisi)
   const bukaModalKelolaTas = (item) => {
     setActiveItem(item)
     setModalType('kelola_tas_sales')
@@ -155,7 +184,7 @@ function Gudang() {
   const bukaModalRestock = (jenis) => {
     setActiveItem(null)
     setModalType(jenis)
-    setFormBaru({ nama: '', kategori: 'Bibit', modal: '', up: '', jual: '', stok_gudang: '', stok_toko: '', gambar: '' })
+    setFormBaru({ nama: '', kategori: 'Bibit', jenis: '', modal: '', up: '', jual: '', stok_gudang: '', stok_toko: '', gambar: '' })
     setSelectedProductId('')
     setPencarianRestock('')
     setShowDropdownRestock(false)
@@ -168,7 +197,8 @@ function Gudang() {
     setModalType('edit')
     setFormBaru({ 
       nama: item.nama, 
-      kategori: item.kategori, 
+      kategori: item.kategori,
+      jenis: item.jenis || '',
       modal: formatRibuan(item.modal), 
       up: formatRibuan(item.up || 0),
       jual: formatRibuan(item.jual),
@@ -185,7 +215,8 @@ function Gudang() {
       const finalUp = formBaru.kategori === 'Produk Jadi' ? 0 : parseRibuan(formBaru.up)
       await addDoc(collection(db, 'produk'), {
         nama: formBaru.nama, 
-        kategori: formBaru.kategori, 
+        kategori: formBaru.kategori,
+        jenis: formBaru.jenis,
         modal: parseRibuan(formBaru.modal),
         up: finalUp,
         jual: parseRibuan(formBaru.jual), 
@@ -225,7 +256,6 @@ function Gudang() {
     } catch (error) { Swal.fire('Gagal', error.message, 'error') }
   }
 
-  // PERBAIKAN: Fungsi Kelola Tas Sales (Mencakup Tambah dari Gudang ATAU Edit Manual)
   const handleProsesKelolaTas = async (mode) => {
     const nilaiInput = parseRibuan(inputAngka)
     if (nilaiInput < 0 || inputAngka === '') return Swal.fire('Error', 'Masukkan angka yang valid!', 'error')
@@ -270,7 +300,8 @@ function Gudang() {
       
       await updateDoc(doc(db, 'produk', activeItem.id), {
         nama: formBaru.nama, 
-        kategori: formBaru.kategori, 
+        kategori: formBaru.kategori,
+        jenis: formBaru.jenis,
         modal: parseRibuan(formBaru.modal),
         up: finalUp,
         jual: parseRibuan(formBaru.jual),
@@ -300,9 +331,9 @@ function Gudang() {
 
   const downloadTemplateExcel = () => {
     const dataTemplate = [
-      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol/Produk Jadi)': 'Bibit', 'Harga Modal': 10000, 'Harga Up/Opr': 5000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
-      { 'Nama Barang': 'Botol B', 'Kategori (Bibit/Botol/Produk Jadi)': 'Botol', 'Harga Modal': 2000, 'Harga Up/Opr': 500, 'Harga Jual': 5000, 'Stok Gudang': 200 },
-      { 'Nama Barang': 'Baccarat Uji Coba', 'Kategori (Bibit/Botol/Produk Jadi)': 'Produk Jadi', 'Harga Modal': 3000, 'Harga Up/Opr': 0, 'Harga Jual': 5000, 'Stok Gudang': 50 },
+      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol/Produk Jadi)': 'Bibit', 'Jenis / Varian': 'Unisex', 'Harga Modal': 10000, 'Harga Up/Opr': 5000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
+      { 'Nama Barang': 'Botol B', 'Kategori (Bibit/Botol/Produk Jadi)': 'Botol', 'Jenis / Varian': 'Botol 30ml', 'Harga Modal': 2000, 'Harga Up/Opr': 500, 'Harga Jual': 5000, 'Stok Gudang': 200 },
+      { 'Nama Barang': 'Baccarat Uji Coba', 'Kategori (Bibit/Botol/Produk Jadi)': 'Produk Jadi', 'Jenis / Varian': 'Roll On', 'Harga Modal': 3000, 'Harga Up/Opr': 0, 'Harga Jual': 5000, 'Stok Gudang': 289.5 },
     ]
     const ws = XLSX.utils.json_to_sheet(dataTemplate)
     const wb = XLSX.utils.book_new()
@@ -333,16 +364,24 @@ function Gudang() {
         json.forEach(row => {
           const nama = row['Nama Barang'] || row['Nama']
           const kategoriRaw = row['Kategori (Bibit/Botol/Produk Jadi)'] || row['Kategori']
-          const modal = parseInt(row['Harga Modal']) || 0
-          const up = parseInt(row['Harga Up/Opr']) || parseInt(row['Harga Up']) || 0
-          const jual = parseInt(row['Harga Jual']) || 0
-          const stok = parseInt(row['Stok Gudang']) || parseInt(row['Stok']) || 0
+          const jenisRaw = row['Jenis / Varian'] || row['Jenis'] || ''
+          
+          const modalRaw = row['Harga Modal'] !== undefined ? row['Harga Modal'] : 0
+          const upRaw = row['Harga Up/Opr'] !== undefined ? row['Harga Up/Opr'] : (row['Harga Up'] !== undefined ? row['Harga Up'] : 0)
+          const jualRaw = row['Harga Jual'] !== undefined ? row['Harga Jual'] : 0
+          const stokRaw = row['Stok Gudang'] !== undefined ? row['Stok Gudang'] : (row['Stok'] !== undefined ? row['Stok'] : 0)
+          
+          const modal = parseFloat(String(modalRaw).replace(',', '.')) || 0
+          const up = parseFloat(String(upRaw).replace(',', '.')) || 0
+          const jual = parseFloat(String(jualRaw).replace(',', '.')) || 0
+          const stok = parseFloat(String(stokRaw).replace(',', '.')) || 0
           
           if (nama && (kategoriRaw === 'Bibit' || kategoriRaw === 'Botol' || kategoriRaw === 'Produk Jadi')) {
              const docRef = doc(collection(db, 'produk'))
              batch.set(docRef, {
                nama: String(nama),
                kategori: String(kategoriRaw),
+               jenis: String(jenisRaw),
                modal: modal,
                up: kategoriRaw === 'Produk Jadi' ? 0 : up,
                jual: jual,
@@ -376,7 +415,7 @@ function Gudang() {
   const produkTampil = produkGudang.filter(p => {
     if (isInvestor && p.kategori === 'Produk Jadi') return false; 
     const cocokKategori = kategoriAktif === 'Semua' ? true : p.kategori === kategoriAktif
-    const cocokPencarian = p.nama.toLowerCase().includes(pencarian.toLowerCase())
+    const cocokPencarian = p.nama.toLowerCase().includes(pencarian.toLowerCase()) || (p.jenis && p.jenis.toLowerCase().includes(pencarian.toLowerCase()))
     return cocokKategori && cocokPencarian
   })
   const listKategori = isInvestor ? ['Semua', 'Bibit', 'Botol'] : ['Semua', 'Bibit', 'Botol', 'Produk Jadi'];
@@ -425,7 +464,7 @@ function Gudang() {
         </div>
         
         <div className="flex flex-1 gap-2">
-          <input type="text" placeholder="🔍 Cari barang..." value={pencarian} onChange={e => setPencarian(e.target.value)} className="flex-1 bg-slate-50 border border-slate-200 px-4 py-2 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium text-sm w-full min-w-0" />
+          <input type="text" placeholder="🔍 Cari barang / jenis..." value={pencarian} onChange={e => setPencarian(e.target.value)} className="flex-1 bg-slate-50 border border-slate-200 px-4 py-2 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium text-sm w-full min-w-0" />
           <div className="flex bg-slate-100 p-1 rounded-xl shrink-0">
             <button onClick={() => setViewMode('card')} className={`p-2 rounded-lg text-sm transition-all ${viewMode === 'card' ? 'bg-white shadow text-indigo-600' : 'text-slate-500 hover:bg-slate-200'}`}>
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M5 3a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2V5a2 2 0 00-2-2H5zM5 11a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2v-2a2 2 0 00-2-2H5zM11 5a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V5zM11 13a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" /></svg>
@@ -457,12 +496,20 @@ function Gudang() {
                       </div>
 
                       <div>
-                        <div className="flex justify-between items-start mb-2">
-                          <h3 className="font-bold text-slate-800 text-lg leading-tight line-clamp-2">{item.nama}</h3>
+                        <div className="flex justify-between items-start mb-1">
+                          <h3 className="font-bold text-slate-800 text-lg leading-tight line-clamp-2 pr-1">{item.nama}</h3>
                           <span className={`text-[9px] px-2 py-1 rounded-md font-bold uppercase shrink-0 ${item.kategori === 'Produk Jadi' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>{item.kategori}</span>
                         </div>
                         
-                        <div className="flex gap-2 mb-4 mt-3 border-b border-slate-100 pb-3">
+                        {item.jenis ? (
+                          <span className="inline-block bg-slate-100 border border-slate-200 text-slate-500 text-[10px] font-bold px-2 py-0.5 rounded-md mb-2">
+                            {item.jenis}
+                          </span>
+                        ) : (
+                          <div className="h-4 mb-2"></div>
+                        )}
+                        
+                        <div className="flex gap-2 mb-4 mt-2 border-b border-slate-100 pb-3">
                           {!isInvestor && (
                             <>
                               <div className="flex-1"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
@@ -494,7 +541,6 @@ function Gudang() {
                                 <button onClick={() => bukaModalTransfer(item, 'transfer')} className="flex-[1.5] bg-indigo-50 text-indigo-700 font-bold py-2 rounded-lg text-xs border border-indigo-200 hover:bg-indigo-100">🏪 Kirim Toko</button>
                               )}
                               
-                              {/* PERBAIKAN: Tombol Disatukan */}
                               {item.kategori === 'Produk Jadi' && (
                                 <button onClick={() => bukaModalKelolaTas(item)} className="flex-[1.5] bg-purple-50 text-purple-700 font-bold py-2 rounded-lg text-xs border border-purple-200 hover:bg-purple-100">🎒 Kelola Tas</button>
                               )}
@@ -524,8 +570,15 @@ function Gudang() {
                               <span className="hidden sm:inline">{item.kategori}</span>
                             </span>
                             <h3 className="font-bold text-slate-800 text-xs md:text-sm truncate">{item.nama}</h3>
+                            
+                            {item.jenis && (
+                              <span className="text-[9px] text-slate-400 font-bold hidden sm:inline ml-1 border-l border-slate-300 pl-2">
+                                {item.jenis}
+                              </span>
+                            )}
                           </div>
-                          <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate">
+                          
+                          <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate mt-0.5">
                             {!isInvestor && (
                               <>
                                 <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
@@ -538,14 +591,14 @@ function Gudang() {
                       </div>
                       
                       <div className="flex gap-1 md:gap-3 bg-slate-50 p-1 md:px-3 md:py-1.5 rounded-lg border border-slate-100 shrink-0">
-                        <div className="text-center w-5 md:w-auto" title="Stok Gudang"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">G</p><p className="font-black text-[10px] md:text-sm text-slate-700">{item.stok_gudang}</p></div>
+                        <div className="text-center w-5 md:w-auto" title="Stok Gudang"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">G</p><p className="font-black text-[10px] md:text-sm text-slate-700">{item.stok_gudang?.toLocaleString('id-ID')}</p></div>
                         <div className="w-px bg-slate-200"></div>
-                        <div className="text-center w-5 md:w-auto" title="Stok Toko"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">T</p><p className="font-black text-[10px] md:text-sm text-indigo-600">{item.stok_toko}</p></div>
+                        <div className="text-center w-5 md:w-auto" title="Stok Toko"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">T</p><p className="font-black text-[10px] md:text-sm text-indigo-600">{item.stok_toko?.toLocaleString('id-ID')}</p></div>
                         
                         {!isInvestor && (
                           <>
                             <div className="w-px bg-slate-200"></div>
-                            <div className="text-center w-5 md:w-auto" title="Stok Lapangan (Total)"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">L</p><p className="font-black text-[10px] md:text-sm text-purple-600">{item.stok_sales}</p></div>
+                            <div className="text-center w-5 md:w-auto" title="Stok Lapangan (Total)"><p className="text-[7px] md:text-[8px] font-bold text-slate-400">L</p><p className="font-black text-[10px] md:text-sm text-purple-600">{item.stok_sales?.toLocaleString('id-ID')}</p></div>
                           </>
                         )}
                       </div>
@@ -563,7 +616,6 @@ function Gudang() {
                             </button>
                           )}
                           
-                          {/* PERBAIKAN: Tombol Disatukan */}
                           {item.kategori === 'Produk Jadi' && (
                             <button onClick={() => bukaModalKelolaTas(item)} className="p-1.5 md:px-3 md:py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kelola Tas Lapangan">
                               <span className="text-xs">🎒 <span className="hidden lg:inline ml-1">Tas</span></span>
@@ -719,13 +771,25 @@ function Gudang() {
                     <input type="text" value={formBaru.nama} onChange={e => setFormBaru({...formBaru, nama: e.target.value})} placeholder="Ketik nama produk..." className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none" />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 mb-1">Kategori Produk</label>
-                    <select value={formBaru.kategori} onChange={e => setFormBaru({...formBaru, kategori: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 outline-none">
-                      <option value="Bibit">Bibit Parfum</option>
-                      <option value="Botol">Botol</option>
-                      <option value="Produk Jadi">Produk Jadi (Lapangan)</option>
-                    </select>
+                  <div className="grid grid-cols-2 gap-3 mb-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Kategori Induk</label>
+                      <select value={formBaru.kategori} onChange={e => setFormBaru({...formBaru, kategori: e.target.value})} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 outline-none">
+                        <option value="Bibit">Bibit Parfum</option>
+                        <option value="Botol">Botol</option>
+                        <option value="Produk Jadi">Produk Jadi (Lapangan)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Jenis / Varian (Opsional)</label>
+                      <input 
+                        type="text" 
+                        value={formBaru.jenis} 
+                        onChange={e => setFormBaru({...formBaru, jenis: e.target.value})} 
+                        placeholder="Misal: Unisex, Botol 30ml..." 
+                        className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none" 
+                      />
+                    </div>
                   </div>
 
                   <div className={`grid ${formBaru.kategori === 'Produk Jadi' ? 'grid-cols-2' : 'grid-cols-3'} gap-3`}>
