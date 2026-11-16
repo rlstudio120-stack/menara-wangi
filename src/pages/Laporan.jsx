@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc, setDoc, addDoc, deleteDoc, updateDoc, writeBatch, increment, getDocs, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
@@ -24,6 +24,7 @@ function Laporan() {
 
   const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
   const [pengaturanKasir, setPengaturanKasir] = useState({ target_omset_bulanan: 15000000, bonus_omset_bulanan: 100000 })
+  const [pengaturanPoin, setPengaturanPoin] = useState({ kelipatan_poin_ml: 10 })
   
   const [filterWaktu, setFilterWaktu] = useState('Bulan Ini (15-14)')
   const [startDate, setStartDate] = useState('')
@@ -57,6 +58,10 @@ function Laporan() {
           target_omset_bulanan: docKasir.data().target_omset_bulanan || 15000000,
           bonus_omset_bulanan: docKasir.data().bonus_omset_bulanan || 100000
         })
+      }
+      const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
+      if (docPoin.exists()) {
+        setPengaturanPoin({ kelipatan_poin_ml: docPoin.data().kelipatan_poin_ml || 10 })
       }
     }
     fetchToko()
@@ -286,25 +291,88 @@ function Laporan() {
     setShowModalTrx(true)
   }
 
-  const hapusTransaksiSederhana = (idTransaksi) => {
+  // ================= PERBAIKAN: FITUR AUTO-REVERSAL =================
+  const hapusTransaksiSederhana = (trx) => {
     Swal.fire({
-      title: 'Hapus Nota Ini?', text: 'Omset akan terhapus dari laporan ini.', icon: 'warning',
-      showCancelButton: true, confirmButtonColor: '#ef4444', confirmButtonText: 'Ya, Hapus!'
+      title: 'Hapus & Pulihkan Nota?', 
+      html: '<div style="text-align:left; font-size:13px; line-height:1.5;"><b>Sistem Auto-Reversal Aktif:</b><br/>✔️ Stok barang akan dikembalikan ke Etalase/Tas.<br/>✔️ Poin yang didapat member akan ditarik kembali.<br/>✔️ Poin yang dipakai member akan dipulihkan utuh.</div>', 
+      icon: 'warning',
+      showCancelButton: true, confirmButtonColor: '#ef4444', confirmButtonText: 'Ya, Hapus & Pulihkan!'
     }).then(async (result) => {
       if (result.isConfirmed) {
         try {
-          await deleteDoc(doc(db, 'transaksi', idTransaksi))
+          Swal.fire({ title: 'Memulihkan Data...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
           
-          rekamAktivitas('Hapus Transaksi', `Menghapus nota transaksi ${selectedTrx?.pelanggan || 'Umum'} senilai Rp ${(selectedTrx?.omset||0).toLocaleString('id-ID')}`)
+          const batch = writeBatch(db);
+          const isKanvas = trx.sumber === 'Kanvas (Lapangan)';
+          const amanNamaSales = (trx.petugas || '').replace(/[\/~*\[\]]/g, '_');
+
+          // 1. REKAP PENGEMBALIAN STOK DARI NOTA INI
+          const stokUpdates = {};
+          (trx.items || []).forEach(item => {
+            const targetId = item.isBonus ? (item.real_id || item.id) : item.id;
+            // Gunakan Replace koma ke titik agar sistem paham angka pecahan
+            let targetQty = item.isBonus ? (item.qty_bibit || 10) : (Number(String(item.qty).replace(',','.')) || 0);
+            stokUpdates[targetId] = (stokUpdates[targetId] || 0) + targetQty;
+
+            // Jika ada botol bonus yang terlibat
+            if (item.isBonus && item.botol_id) {
+               stokUpdates[item.botol_id] = (stokUpdates[item.botol_id] || 0) + (item.qty_botol || 1);
+            }
+          });
+
+          // Tembakkan Update Stok ke Database Produk
+          for (const [id, qtyAdd] of Object.entries(stokUpdates)) {
+            if(id) {
+              const produkRef = doc(db, 'produk', id);
+              if (isKanvas) {
+                batch.update(produkRef, { 
+                  stok_sales: increment(qtyAdd),
+                  [`stok_sales_detail.${amanNamaSales}`]: increment(qtyAdd)
+                });
+              } else {
+                batch.update(produkRef, { stok_toko: increment(qtyAdd) });
+              }
+            }
+          }
+
+          // 2. PEMULIHAN POIN PELANGGAN (Khusus Toko)
+          if (!isKanvas && trx.pelanggan && trx.pelanggan !== 'Umum') {
+            const totalCairanBibit = (trx.items || []).filter(i => i.kategori === 'Bibit' && !i.isBonus).reduce((sum, i) => sum + (Number(String(i.qty).replace(',','.')) || 0), 0);
+            const poinDidapat = Math.floor(totalCairanBibit / (pengaturanPoin.kelipatan_poin_ml || 10));
+            const poinDipakai = trx.poin_dipakai || 0;
+
+            const qPelanggan = query(collection(db, 'pelanggan'), where('nama', '==', trx.pelanggan));
+            const pelSnap = await getDocs(qPelanggan);
+            
+            if (!pelSnap.empty) {
+              const pelId = pelSnap.docs[0].id;
+              const pelRef = doc(db, 'pelanggan', pelId);
+              batch.update(pelRef, { 
+                poin: increment(-poinDidapat + poinDipakai),
+                total_belanja: increment(-(trx.omset || 0))
+              });
+            }
+          }
+
+          // 3. HAPUS DOKUMEN TRANSAKSI INI
+          const trxRef = doc(db, 'transaksi', trx.id);
+          batch.delete(trxRef);
+
+          await batch.commit();
           
-          setShowModalTrx(false)
-          Swal.fire('Terhapus!', 'Nota transaksi berhasil dihapus dari laporan.', 'success')
-        } catch (error) { Swal.fire('Gagal', 'Tidak dapat menghapus transaksi.', 'error') }
+          rekamAktivitas('Hapus Transaksi (Auto-Reversal)', `Menghapus nota ${trx.pelanggan || 'Umum'} (Rp ${(trx.omset||0).toLocaleString('id-ID')}) dan memulihkan stok toko.`);
+          
+          setShowModalTrx(false);
+          Swal.fire('Selesai!', 'Nota dihapus! Stok toko & Poin Pelanggan telah dikembalikan otomatis.', 'success');
+        } catch (error) { 
+          console.error(error);
+          Swal.fire('Gagal', 'Terjadi kesalahan sistem saat pemulihan: ' + error.message, 'error'); 
+        }
       }
     })
   }
 
-  // ================= PERBAIKAN FUNGSI CETAK LAPORAN PDF (BORDER KANAN) =================
   const cetakLaporanPDF = () => {
     const printWindow = window.open('', 'PRINT', 'height=800,width=1200')
     const judulReport = tabAktif === 'Toko' ? 'Laporan Rincian Transaksi Toko' : tabAktif === 'Lapangan' ? 'Laporan Rincian Transaksi Lapangan' : 'Laporan Transaksi Keseluruhan'
@@ -396,7 +464,7 @@ function Laporan() {
                       </td>
                       <td>
                         <ul class="item-list">
-                          ${trx.items?.map(i => `<li>${i.qty}x ${i.nama}</li>`).join('') || '<i>Tidak ada rincian</i>'}
+                          ${trx.items?.map(i => `<li>${String(i.qty).replace('.', ',')}x ${i.nama}</li>`).join('') || '<i>Tidak ada rincian</i>'}
                         </ul>
                       </td>
                       <td><b>${trx.metode || 'Tunai'}</b></td>
@@ -466,7 +534,7 @@ function Laporan() {
             <div>
               <p class="item-name">${item.nama}</p>
               <div class="flex">
-                <span>${item.qty} x${(item.jual || 0).toLocaleString('id-ID')}</span>
+                <span>${String(item.qty).replace('.', ',')} x${(item.jual || 0).toLocaleString('id-ID')}</span>
                 <span>${((item.qty || 0) * (item.jual || 0)).toLocaleString('id-ID')}</span>
               </div>
             </div>
@@ -1089,7 +1157,7 @@ function Laporan() {
                          {isPromoBonus && <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded shadow-sm">🎁 BONUS/DISKON</span>}
                        </div>
                        <div className="grid grid-cols-3 gap-2 text-[10px] font-bold">
-                         <div className="text-slate-600 bg-slate-100 px-2 py-1.5 rounded text-center">Qty: {item.qty}</div>
+                         <div className="text-slate-600 bg-slate-100 px-2 py-1.5 rounded text-center">Qty: {String(item.qty).replace('.', ',')}</div>
                          <div className="text-red-600 bg-red-50 px-2 py-1.5 rounded text-center truncate">Modal: Rp {formatRibuanHTML(hModalTampil)}</div>
                          <div className="text-emerald-600 bg-emerald-50 px-2 py-1.5 rounded text-center truncate">Jual: Rp {formatRibuanHTML(hJual)}</div>
                        </div>
@@ -1148,10 +1216,10 @@ function Laporan() {
               
               {isOwner ? (
                  <button 
-                   onClick={() => hapusTransaksiSederhana(selectedTrx.id)} 
+                   onClick={() => hapusTransaksiSederhana(selectedTrx)} 
                    className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 font-bold py-3 rounded-xl transition-colors text-xs flex justify-center items-center gap-1 border border-red-200"
                  >
-                   🗑️ Hapus
+                   🗑️ Hapus & Pulihkan
                  </button>
               ) : (
                 <button 
