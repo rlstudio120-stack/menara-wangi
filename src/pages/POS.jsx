@@ -1,12 +1,15 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc, getDoc, increment, writeBatch, setDoc, query, orderBy } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, updateDoc, getDoc, setDoc, increment, writeBatch, query, orderBy } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
 function POS() {
   const navigate = useNavigate()
   const userNama = localStorage.getItem('userNama') || 'Kasir'
+  
+  const userRole = localStorage.getItem('userRole') || 'Sales'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
   
   const [produkList, setProdukList] = useState([])
   const [pelangganList, setPelangganList] = useState([])
@@ -15,7 +18,9 @@ function POS() {
   const [pengeluaranTokoList, setPengeluaranTokoList] = useState([])
   
   const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
-  const [pengaturanKasir, setPengaturanKasir] = useState({ limit_stok_kritis: 10, kelipatan_poin_ml: 10 })
+  const [pengaturanKasir, setPengaturanKasir] = useState({ limit_stok_kritis: 10 })
+  
+  const [pengaturanPoin, setPengaturanPoin] = useState({ kelipatan_poin_ml: 10, botol_bonus_id: '', botol_bonus_nama: '' })
   
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarianProduk, setPencarianProduk] = useState('')
@@ -66,13 +71,22 @@ function POS() {
         })
       }
       const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
-      const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
-      let limit = 10, kelipatan = 10
-      if (docKasir.exists() && docKasir.data().limit_stok_kritis) limit = docKasir.data().limit_stok_kritis
-      if (docPoin.exists() && docPoin.data().kelipatan_poin_ml) kelipatan = docPoin.data().kelipatan_poin_ml
-      setPengaturanKasir({ limit_stok_kritis: limit, kelipatan_poin_ml: kelipatan })
+      if (docKasir.exists() && docKasir.data().limit_stok_kritis) {
+        setPengaturanKasir({ limit_stok_kritis: docKasir.data().limit_stok_kritis })
+      }
     }
     fetchPengaturan()
+
+    const unsubPoin = onSnapshot(doc(db, 'pengaturan', 'poin'), (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data()
+        setPengaturanPoin({
+          kelipatan_poin_ml: data.kelipatan_poin_ml || 10,
+          botol_bonus_id: data.botol_bonus_id || '',
+          botol_bonus_nama: data.botol_bonus_nama || ''
+        })
+      }
+    })
 
     const unsubLaci = onSnapshot(doc(db, 'status_laci', 'sekarang'), (docSnap) => {
       if (docSnap.exists()) {
@@ -102,7 +116,7 @@ function POS() {
       setPengeluaranTokoList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
     })
     
-    return () => { unsubLaci(); unsubProduk(); unsubPelanggan(); unsubTrx(); unsubPengToko() }
+    return () => { unsubLaci(); unsubProduk(); unsubPelanggan(); unsubTrx(); unsubPengToko(); unsubPoin(); }
   }, [])
 
   const formatRibuanHTML = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
@@ -113,13 +127,10 @@ function POS() {
   }
   const parseRibuan = (angkaString) => parseInt(String(angkaString).replace(/\D/g, ''), 10) || 0
 
-  // ==================== PERBAIKAN: PARSER QTY DESIMAL ====================
   const parseQty = (qtyStr) => {
     if (!qtyStr) return 0;
-    // Ubah koma jadi titik agar terbaca sebagai desimal di sistem matematika JS
     return parseFloat(String(qtyStr).replace(',', '.')) || 0;
   }
-  // =======================================================================
 
   const rekamAktivitas = async (aksi, detail) => {
     try {
@@ -211,7 +222,6 @@ function POS() {
     } catch (err) { Swal.fire('Gagal', err.message, 'error') }
   }
 
-  // KALKULASI DENGAN PARSE QTY
   const subTotal = keranjang.reduce((total, item) => total + (item.jual * parseQty(item.qty)), 0)
   const totalModal = keranjang.reduce((total, item) => total + ((item.modal || 0) * parseQty(item.qty)), 0)
   const totalUp = keranjang.reduce((total, item) => total + ((item.up || 0) * parseQty(item.qty)), 0)
@@ -223,7 +233,7 @@ function POS() {
   const labaBersihFinal = labaKotor - totalUp 
 
   const totalCairanBibit = keranjang.filter(i => i.kategori === 'Bibit' && !i.isBonus).reduce((sum, i) => sum + parseQty(i.qty), 0)
-  const poinDidapat = Math.floor(totalCairanBibit / pengaturanKasir.kelipatan_poin_ml)
+  const poinDidapat = Math.floor(totalCairanBibit / pengaturanPoin.kelipatan_poin_ml)
   const poinTersedia = (pelangganTerpilih?.poin || 0) - poinDigunakan
 
   const tambahKeKeranjang = (produk) => {
@@ -238,8 +248,41 @@ function POS() {
   }
 
   const klaimBonus = (bibit) => {
-    setKeranjang([...keranjang, { id: 'bonus-' + Date.now(), real_id: bibit.id, nama: `🎁 BONUS: ${bibit.nama} 10ml + Botol 15ml`, kategori: 'Bonus', jual: 0, modal: ((bibit.modal || 0) * 10) + ((bibit.up || 0) * 10), up: 0, qty: 1, qty_bibit: 10, isBonus: true, gambar: bibit.gambar || bibit.foto || bibit.image_url || '' }])
-    setPoinDigunakan(prev => prev + 10); setShowModalBonus(false); setPencarianBonus('')
+    if (!pengaturanPoin.botol_bonus_id) {
+      return Swal.fire('Peringatan!', 'Botol bonus belum diatur! Harap minta Owner untuk memilih botol bonus di Pengaturan.', 'warning');
+    }
+    
+    const botol = produkList.find(p => p.id === pengaturanPoin.botol_bonus_id);
+    if (!botol) {
+       return Swal.fire('Error', 'Botol bonus yang diatur Owner tidak ditemukan di data stok!', 'error');
+    }
+    
+    if (botol.stok_toko < 1) {
+       return Swal.fire('Stok Habis', `Stok botol bonus (${botol.nama}) sedang kosong di etalase toko!`, 'error');
+    }
+
+    const modalBibit = ((bibit.modal || 0) * 10) + ((bibit.up || 0) * 10);
+    const modalBotol = Number(botol.modal) || 0;
+    const totalModal = modalBibit + modalBotol;
+
+    setKeranjang([...keranjang, { 
+      id: 'bonus-' + Date.now(), 
+      real_id: bibit.id,        
+      botol_id: botol.id,       
+      nama: `🎁 BONUS: ${bibit.nama} 10ml + ${botol.nama}`, 
+      kategori: 'Bonus', 
+      jual: 0, 
+      modal: totalModal,        
+      up: 0, 
+      qty: 1, 
+      qty_bibit: 10,            
+      qty_botol: 1,             
+      isBonus: true, 
+      gambar: bibit.gambar || bibit.foto || bibit.image_url || '' 
+    }])
+    setPoinDigunakan(prev => prev + 10); 
+    setShowModalBonus(false); 
+    setPencarianBonus('')
   }
 
   const hapusItem = (item) => {
@@ -247,9 +290,7 @@ function POS() {
     setKeranjang(keranjang.filter(i => i.id !== item.id))
   }
   
-  // PERBAIKAN: Fungsi Input Desimal Keranjang
   const ubahQtyItem = (id, newQty) => {
-    // Izinkan hanya ketik angka, koma, dan titik
     const inputBersih = newQty.replace(/[^0-9.,]/g, ''); 
     const numVal = parseQty(inputBersih);
     
@@ -258,7 +299,6 @@ function POS() {
       return Swal.fire({ icon: 'warning', title: 'Limit', text: `Stok sisa ${itemTarget.stok_toko}.` });
     }
     
-    // Simpan sebagai string sementara agar kasir bisa mengetik "1," sebelum menambahkan "5"
     setKeranjang(keranjang.map(item => item.id === id ? { ...item, qty: inputBersih } : item));
   }
 
@@ -429,7 +469,6 @@ function POS() {
         else omset_transfer = omset_non_tunai
       }
 
-      // PERBAIKAN: MENGUBAH STRING KOMA KE FLOAT MURNI SEBELUM DISIMPAN KE DB
       const keranjangFinal = keranjang.map(item => ({
         ...item,
         qty: parseQty(item.qty)
@@ -457,6 +496,10 @@ function POS() {
         const targetId = item.isBonus ? item.real_id : item.id
         const targetQty = item.isBonus ? item.qty_bibit : item.qty
         stokUpdates[targetId] = (stokUpdates[targetId] || 0) + targetQty
+
+        if (item.isBonus && item.botol_id) {
+           stokUpdates[item.botol_id] = (stokUpdates[item.botol_id] || 0) + (item.qty_botol || 1);
+        }
       })
 
       for (const [id, qtyDeduct] of Object.entries(stokUpdates)) {
@@ -906,7 +949,6 @@ function POS() {
                   {!item.isBonus ? (
                     <div className="flex justify-between items-center bg-slate-50 p-1.5 rounded-lg border border-slate-100">
                       <div className="flex items-center gap-1.5">
-                        {/* PERBAIKAN: Type text dengan inputMode decimal untuk memunculkan keyboard angka dengan koma di HP */}
                         <input type="text" inputMode="decimal" value={item.qty} onChange={(e) => ubahQtyItem(item.id, e.target.value)} className="w-12 text-center bg-white border border-slate-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-md text-xs font-bold py-1 outline-none" />
                         <span className="text-[10px] font-bold text-slate-500">{item.kategori === 'Botol' ? 'pcs' : 'ml'}</span>
                       </div>
@@ -1076,6 +1118,7 @@ function POS() {
               <h3 className="font-bold text-lg flex items-center gap-2">🎁 Pilih Parfum Bonus</h3>
               <button onClick={() => {setShowModalBonus(false); setPencarianBonus('')}} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
+            
             <div className="p-4 border-b border-slate-100 bg-white shrink-0">
               <input type="text" placeholder="🔍 Ketik nama parfum..." value={pencarianBonus} onChange={(e) => setPencarianBonus(e.target.value)} className="w-full bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-amber-500 font-medium text-sm outline-none" />
             </div>
