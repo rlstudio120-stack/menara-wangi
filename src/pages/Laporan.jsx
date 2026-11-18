@@ -33,6 +33,12 @@ function Laporan() {
   const [tabAktif, setTabAktif] = useState('Toko') 
   const [filterPromo, setFilterPromo] = useState('Semua') 
   const [filterKasir, setFilterKasir] = useState('Semua')
+  
+  // ================= PERBAIKAN: STATE FILTER PRODUK =================
+  const [filterProdukToko, setFilterProdukToko] = useState('')
+  const [filterJenisLapangan, setFilterJenisLapangan] = useState('Semua')
+  // ==================================================================
+  
   const [loading, setLoading] = useState(true)
 
   const [showModalTrx, setShowModalTrx] = useState(false)
@@ -226,6 +232,7 @@ function Laporan() {
   const maxLapangan = labaBersihLapanganGlobal - totalPengeluaranLapangan - totalLabaDitarikLapangan
   const maxKeseluruhan = hakOwnerGlobalBruto - totalPengeluaranGlobal - totalLabaDitarikKeseluruhan
 
+  // ================= PERBAIKAN: LOGIKA FILTER PRODUK =================
   const dataTabelTampil = dataMetrik.filter(trx => {
     let passPromo = true;
     if (filterPromo === 'Promo') {
@@ -244,10 +251,26 @@ function Laporan() {
       }
       passPromo = adaTeksBonus || adaBarangDiskon;
     }
+    
     let passKasir = true;
     if (tabAktif === 'Toko' && filterKasir !== 'Semua') passKasir = (trx.petugas || 'Umum') === filterKasir;
-    return passPromo && passKasir;
+
+    let passProduk = true;
+    if (trx.items && Array.isArray(trx.items)) {
+       if (tabAktif === 'Toko' && filterProdukToko.trim() !== '') {
+          passProduk = trx.items.some(item => (item.nama || '').toLowerCase().includes(filterProdukToko.toLowerCase()));
+       } else if (tabAktif === 'Lapangan' && filterJenisLapangan !== 'Semua') {
+          passProduk = trx.items.some(item => (item.nama || '').toLowerCase().includes(filterJenisLapangan.toLowerCase()));
+       }
+    } else {
+       if ((tabAktif === 'Toko' && filterProdukToko.trim() !== '') || (tabAktif === 'Lapangan' && filterJenisLapangan !== 'Semua')) {
+          passProduk = false;
+       }
+    }
+
+    return passPromo && passKasir && passProduk;
   })
+  // ===================================================================
 
   const shiftTampilFiltered = shiftTampil.filter(shift => {
     if (tabAktif === 'Toko' && filterKasir !== 'Semua') return (shift.petugas || shift.kasir || 'Umum') === filterKasir;
@@ -291,7 +314,6 @@ function Laporan() {
     setShowModalTrx(true)
   }
 
-  // ================= PERBAIKAN: FITUR AUTO-REVERSAL =================
   const hapusTransaksiSederhana = (trx) => {
     Swal.fire({
       title: 'Hapus & Pulihkan Nota?', 
@@ -307,21 +329,17 @@ function Laporan() {
           const isKanvas = trx.sumber === 'Kanvas (Lapangan)';
           const amanNamaSales = (trx.petugas || '').replace(/[\/~*\[\]]/g, '_');
 
-          // 1. REKAP PENGEMBALIAN STOK DARI NOTA INI
           const stokUpdates = {};
           (trx.items || []).forEach(item => {
             const targetId = item.isBonus ? (item.real_id || item.id) : item.id;
-            // Gunakan Replace koma ke titik agar sistem paham angka pecahan
             let targetQty = item.isBonus ? (item.qty_bibit || 10) : (Number(String(item.qty).replace(',','.')) || 0);
             stokUpdates[targetId] = (stokUpdates[targetId] || 0) + targetQty;
 
-            // Jika ada botol bonus yang terlibat
             if (item.isBonus && item.botol_id) {
                stokUpdates[item.botol_id] = (stokUpdates[item.botol_id] || 0) + (item.qty_botol || 1);
             }
           });
 
-          // Tembakkan Update Stok ke Database Produk
           for (const [id, qtyAdd] of Object.entries(stokUpdates)) {
             if(id) {
               const produkRef = doc(db, 'produk', id);
@@ -336,7 +354,6 @@ function Laporan() {
             }
           }
 
-          // 2. PEMULIHAN POIN PELANGGAN (Khusus Toko)
           if (!isKanvas && trx.pelanggan && trx.pelanggan !== 'Umum') {
             const totalCairanBibit = (trx.items || []).filter(i => i.kategori === 'Bibit' && !i.isBonus).reduce((sum, i) => sum + (Number(String(i.qty).replace(',','.')) || 0), 0);
             const poinDidapat = Math.floor(totalCairanBibit / (pengaturanPoin.kelipatan_poin_ml || 10));
@@ -355,13 +372,12 @@ function Laporan() {
             }
           }
 
-          // 3. HAPUS DOKUMEN TRANSAKSI INI
           const trxRef = doc(db, 'transaksi', trx.id);
           batch.delete(trxRef);
 
           await batch.commit();
           
-          rekamAktivitas('Hapus Transaksi (Auto-Reversal)', `Menghapus nota ${trx.pelanggan || 'Umum'} (Rp ${(trx.omset||0).toLocaleString('id-ID')}) dan memulihkan stok toko.`);
+          rekamAktivitas('Hapus Transaksi (Auto-Reversal)', `Menghapus nota ${trx.pelanggan || 'Umum'} (Rp ${(trx.omset||0).toLocaleString('id-ID')}) dan memulihkan stok.`);
           
           setShowModalTrx(false);
           Swal.fire('Selesai!', 'Nota dihapus! Stok toko & Poin Pelanggan telah dikembalikan otomatis.', 'success');
@@ -627,7 +643,7 @@ function Laporan() {
         ) : <div className="flex-1"></div>}
         
         {isOwner && (
-          <button onClick={cetakLaporanPDF} className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-4 py-1.5 rounded-lg font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 w-full sm:w-auto justify-center">
+          <button onClick={cetakLaporanPDF} className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-4 py-1.5 rounded-lg font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 w-full sm:w-auto justify-center mt-2 sm:mt-0">
             🖨️ Cetak PDF (Tabel)
           </button>
         )}
@@ -791,21 +807,31 @@ function Laporan() {
               <div className="flex-[2] bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[500px]">
                 
                 <div className="p-3 sm:p-4 border-b border-slate-100 bg-slate-50 flex flex-col md:flex-row md:justify-between md:items-center gap-3 shrink-0">
-                  <h3 className="font-bold text-slate-800 flex items-center gap-2"><span>🧾</span> Rincian Transaksi Toko ({dataTabelTampil.length})</h3>
-                  <div className="flex items-center gap-2 w-full md:w-auto">
+                  <h3 className="font-bold text-slate-800 flex items-center gap-2 whitespace-nowrap"><span>🧾</span> Rincian Transaksi ({dataTabelTampil.length})</h3>
+                  
+                  {/* PENGATURAN FILTER TOKO */}
+                  <div className="flex items-center gap-2 w-full md:w-auto flex-wrap sm:flex-nowrap">
+                    <input 
+                      type="text" 
+                      placeholder="🔍 Cari Produk..." 
+                      value={filterProdukToko}
+                      onChange={(e) => setFilterProdukToko(e.target.value)}
+                      className="flex-1 min-w-[120px] text-xs font-bold bg-white border border-slate-200 text-slate-700 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm"
+                    />
+                    
                     <select 
                       value={filterPromo}
                       onChange={(e) => setFilterPromo(e.target.value)}
-                      className="flex-1 md:w-auto text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
+                      className="w-full sm:flex-1 min-w-[120px] text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
                     >
-                      <option value="Semua">Semua Transaksi</option>
-                      <option value="Promo">🎁 Bonus/Diskon</option>
+                      <option value="Semua">Semua TRX</option>
+                      <option value="Promo">🎁 Promo/Bonus</option>
                     </select>
                     
                     <select 
                       value={filterKasir}
                       onChange={(e) => setFilterKasir(e.target.value)}
-                      className="flex-1 md:w-auto text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
+                      className="w-full sm:flex-1 min-w-[120px] text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
                     >
                       <option value="Semua">Semua Kasir</option>
                       {listKasirToko.map(kasir => (
@@ -945,17 +971,35 @@ function Laporan() {
             </div>
           ) : (
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden animate-in slide-in-from-bottom-4">
+              
+              {/* PENGATURAN FILTER LAPANGAN & KEDUANYA */}
               <div className="p-3 sm:p-4 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row justify-between items-center gap-2">
-                <h3 className="font-bold text-slate-800 flex items-center gap-2"><span>🧾</span> Rincian Transaksi ({dataTabelTampil.length})</h3>
-                <select 
-                  value={filterPromo}
-                  onChange={(e) => setFilterPromo(e.target.value)}
-                  className="w-full sm:w-auto text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
-                >
-                  <option value="Semua">Semua Transaksi</option>
-                  <option value="Promo">🎁 Hanya Bonus/Diskon</option>
-                </select>
+                <h3 className="font-bold text-slate-800 flex items-center gap-2 whitespace-nowrap"><span>🧾</span> Rincian Transaksi ({dataTabelTampil.length})</h3>
+                <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap sm:flex-nowrap">
+                  
+                  {tabAktif === 'Lapangan' && (
+                    <select 
+                      value={filterJenisLapangan}
+                      onChange={(e) => setFilterJenisLapangan(e.target.value)}
+                      className="flex-1 sm:w-auto min-w-[110px] text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
+                    >
+                      <option value="Semua">Semua Produk</option>
+                      <option value="roll">Roll On</option>
+                      <option value="spray">Spray</option>
+                    </select>
+                  )}
+
+                  <select 
+                    value={filterPromo}
+                    onChange={(e) => setFilterPromo(e.target.value)}
+                    className="flex-1 sm:w-auto min-w-[130px] text-xs font-bold bg-white border border-slate-200 text-slate-600 rounded-lg px-2 py-1.5 outline-none focus:border-indigo-500 shadow-sm cursor-pointer"
+                  >
+                    <option value="Semua">Semua Transaksi</option>
+                    <option value="Promo">🎁 Hanya Promo/Bonus</option>
+                  </select>
+                </div>
               </div>
+
               <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
                 <table className="w-full text-left text-sm whitespace-nowrap">
                   <thead className="bg-white border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold tracking-wider sticky top-0 z-10">
@@ -1096,7 +1140,6 @@ function Laporan() {
                                  if (result.isConfirmed) {
                                    await deleteDoc(doc(db, 'tarikan_laba', item.id))
                                    
-                                   // CCTV: Batal Tarik Laba
                                    rekamAktivitas('Batal Tarik Laba', `Owner membatalkan penarikan laba Rp ${item.nominal.toLocaleString('id-ID')} (${item.keterangan})`)
                                    
                                    Swal.fire('Dihapus!', '', 'success')
