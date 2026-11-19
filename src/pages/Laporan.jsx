@@ -272,6 +272,60 @@ function Laporan() {
   })
   // ===================================================================
 
+  // ================= REKAP KHUSUS FILTER PRODUK LAPANGAN (ROLL / SPRAY) =================
+  const rekapProdukLapangan = (() => {
+    if (tabAktif !== 'Lapangan' || filterJenisLapangan === 'Semua') return null;
+
+    let qtyTerjual = 0;
+    let omsetTerjual = 0;
+    let qtyBonus = 0;
+    let perkiraanOmsetBonus = 0;
+    let modalBonus = 0;
+
+    const kataKunci = filterJenisLapangan.toLowerCase();
+
+    dataTabelTampil.forEach(trx => {
+      (trx.items || []).forEach(item => {
+        const namaItem = (item.nama || '').toLowerCase();
+        if (!namaItem.includes(kataKunci)) return;
+
+        const qty = Number(String(item.qty).replace(',', '.')) || 0;
+        if (qty <= 0) return;
+
+        const jual = Number(item.jual) || 0;
+        const isBonusItem = item.isBonus || namaItem.includes('bonus') || jual === 0;
+
+        if (isBonusItem) {
+          qtyBonus += qty;
+          // Cari harga jual normal dari daftar produk untuk perkiraan omset bonus
+          const namaBersih = namaItem
+            .replace('🎁', '')
+            .replace('bonus target:', '')
+            .replace('bonus custom:', '')
+            .replace('bonus:', '')
+            .trim();
+
+          const prodCocok =
+            produkList.find(p => p.nama.toLowerCase() === namaBersih) ||
+            produkList.find(p => p.nama.toLowerCase().includes(kataKunci) && p.kategori === 'Produk Jadi') ||
+            produkList.find(p => p.nama.toLowerCase().includes(kataKunci));
+
+          const hargaJualNormal = prodCocok ? (Number(prodCocok.jual) || 0) : 0;
+          const hargaModal = Number(item.modal) || (prodCocok ? (Number(prodCocok.modal) || 0) : 0);
+
+          perkiraanOmsetBonus += qty * hargaJualNormal;
+          modalBonus += qty * hargaModal;
+        } else {
+          qtyTerjual += qty;
+          omsetTerjual += qty * jual;
+        }
+      });
+    });
+
+    return { qtyTerjual, omsetTerjual, qtyBonus, perkiraanOmsetBonus, modalBonus };
+  })();
+  // ======================================================================================
+
   const shiftTampilFiltered = shiftTampil.filter(shift => {
     if (tabAktif === 'Toko' && filterKasir !== 'Semua') return (shift.petugas || shift.kasir || 'Umum') === filterKasir;
     return true
@@ -999,6 +1053,50 @@ function Laporan() {
                   </select>
                 </div>
               </div>
+
+              {/* RINGKASAN KHUSUS FILTER ROLL ON / SPRAY */}
+              {tabAktif === 'Lapangan' && filterJenisLapangan !== 'Semua' && rekapProdukLapangan && (
+                <div className="p-3 sm:p-4 bg-indigo-50/60 border-b border-indigo-100 grid grid-cols-2 lg:grid-cols-4 gap-2.5 animate-in fade-in">
+                  <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
+                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                      Total {filterJenisLapangan === 'roll' ? 'Roll On' : 'Spray'} Terjual
+                    </p>
+                    <p className="text-lg font-black text-slate-800 mt-0.5">
+                      {rekapProdukLapangan.qtyTerjual.toLocaleString('id-ID')} <span className="text-xs font-bold text-slate-500">pcs</span>
+                    </p>
+                  </div>
+
+                  <div className="bg-white p-3 rounded-xl border border-emerald-200 shadow-sm">
+                    <p className="text-[9px] font-bold text-emerald-600 uppercase tracking-wider">
+                      Omset {filterJenisLapangan === 'roll' ? 'Roll On' : 'Spray'}
+                    </p>
+                    <p className="text-lg font-black text-emerald-700 mt-0.5 truncate">
+                      Rp {formatRibuanHTML(rekapProdukLapangan.omsetTerjual)}
+                    </p>
+                  </div>
+
+                  <div className="bg-white p-3 rounded-xl border border-amber-200 shadow-sm">
+                    <p className="text-[9px] font-bold text-amber-600 uppercase tracking-wider">
+                      Total Diberikan Bonus
+                    </p>
+                    <p className="text-lg font-black text-amber-600 mt-0.5">
+                      {rekapProdukLapangan.qtyBonus.toLocaleString('id-ID')} <span className="text-xs font-bold text-amber-500">pcs</span>
+                    </p>
+                  </div>
+
+                  <div className="bg-rose-50 p-3 rounded-xl border border-rose-200 shadow-sm">
+                    <p className="text-[9px] font-bold text-rose-600 uppercase tracking-wider">
+                      Perkiraan Omset Bonus
+                    </p>
+                    <p className="text-lg font-black text-rose-600 mt-0.5 truncate">
+                      -Rp {formatRibuanHTML(rekapProdukLapangan.perkiraanOmsetBonus)}
+                    </p>
+                    <p className="text-[9px] font-bold text-rose-400 mt-0.5">
+                      Modal Bonus: -Rp {formatRibuanHTML(rekapProdukLapangan.modalBonus)}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
                 <table className="w-full text-left text-sm whitespace-nowrap">
