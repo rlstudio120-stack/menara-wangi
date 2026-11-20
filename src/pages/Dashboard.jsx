@@ -44,6 +44,7 @@ function Dashboard() {
   const [statusAbsenHariIni, setStatusAbsenHariIni] = useState(null)
   
   const [omsetSalesBulanIni, setOmsetSalesBulanIni] = useState(0)
+  const [omsetTokoSiklusIni, setOmsetTokoSiklusIni] = useState(0)
   const [tampilModePegawai, setTampilModePegawai] = useState(false)
   
   const [viewLaba, setViewLaba] = useState(false)
@@ -152,6 +153,14 @@ function Dashboard() {
             return tglTrx >= targetRange.startDate && tglTrx <= targetRange.endDate
           })
           setOmsetSalesBulanIni(trxSayaSiklusIni.reduce((sum, t) => sum + (t.omset || 0), 0))
+          // Total omzet gabungan seluruh kasir (Toko) pada siklus 15-14
+          const trxTokoSiklusIni = semua.filter(t => {
+            if (!t.sumber || !t.sumber.includes('Toko')) return false;
+            if (!t.tanggal) return false;
+            const tglTrx = new Date(t.tanggal)
+            return tglTrx >= rangeKasir.startDate && tglTrx <= rangeKasir.endDate
+          })
+          setOmsetTokoSiklusIni(trxTokoSiklusIni.reduce((sum, t) => sum + (Number(t.omset) || 0), 0))
         }
       })
 
@@ -216,7 +225,7 @@ function Dashboard() {
 
   const porsiGajiPokokKasir = (hariMasuk / totalHariKerja) * pengaturanKasir.gaji_pokok_kasir
   const uangMakanTerkumpulKasir = hariMasuk * pengaturanKasir.uang_makan_harian
-  const dptBonusOmsetKasir = omsetSalesBulanIni >= pengaturanKasir.target_omset_bulanan
+  const dptBonusOmsetKasir = omsetTokoSiklusIni >= pengaturanKasir.target_omset_bulanan
   const bonusOmsetNominalKasir = dptBonusOmsetKasir ? pengaturanKasir.bonus_omset_bulanan : 0
   const estimasiTotalGajiKasir = porsiGajiPokokKasir + uangMakanTerkumpulKasir + bonusOmsetNominalKasir
 
@@ -544,10 +553,10 @@ function Dashboard() {
               <div className="p-6 md:p-8 flex-1 bg-slate-50 relative overflow-hidden flex flex-col justify-center">
                 <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Siklus Ini</h2>
                 <div className="space-y-3 mb-4 relative z-10">
-                  <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Gaji Pokok ({hariMasuk}/{totalHariKerja} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(estimasiTotalGajiKasir - uangMakanTerkumpulKasir - bonusOmsetNominalKasir)}</span></div>
+                  <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Gaji Pokok ({hariMasuk}/{totalHariKerja} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(porsiGajiPokokKasir)}</span></div>
                   <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Uang Makan ({hariMasuk} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(uangMakanTerkumpulKasir)}</span></div>
                   <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-3">
-                    <span className="font-bold text-slate-600 flex flex-col">Bonus Omzet <span className="text-[9px] text-slate-400 font-medium">Target: Rp {formatRupiah(pengaturanKasir.target_omset_bulanan)}</span></span>
+                    <span className="font-bold text-slate-600 flex flex-col">Bonus Omzet Toko <span className="text-[9px] text-slate-400 font-medium">Target Gabungan Kasir: Rp {formatRupiah(pengaturanKasir.target_omset_bulanan)}</span></span>
                     <span className={`font-black ${dptBonusOmsetKasir ? 'text-emerald-600' : 'text-slate-400'}`}>{dptBonusOmsetKasir ? `+Rp ${formatRupiah(bonusOmsetNominalKasir)}` : 'Rp 0'}</span>
                   </div>
                 </div>
@@ -555,7 +564,15 @@ function Dashboard() {
                   <span className="font-black text-slate-800">TOTAL DITERIMA</span>
                   <span className="font-black text-3xl text-indigo-700">Rp {formatRupiah(estimasiTotalGajiKasir)}</span>
                 </div>
-                {!dptBonusOmsetKasir && <div className="mt-3 bg-blue-100 text-blue-700 text-[10px] p-2 rounded-lg font-bold border border-blue-200">Omzet Terkumpul: Rp {formatRupiah(omsetSalesBulanIni)}. Kurang Rp {formatRupiah(pengaturanKasir.target_omset_bulanan - omsetSalesBulanIni)} lagi untuk cairkan Bonus!</div>}
+                {dptBonusOmsetKasir ? (
+                  <div className="mt-3 bg-emerald-100 text-emerald-700 text-[10px] p-2 rounded-lg font-bold border border-emerald-200">
+                    🎉 Target Toko Tercapai! Total Omzet Semua Kasir: Rp {formatRupiah(omsetTokoSiklusIni)}.
+                  </div>
+                ) : (
+                  <div className="mt-3 bg-blue-100 text-blue-700 text-[10px] p-2 rounded-lg font-bold border border-blue-200">
+                    Total Omzet Toko (Semua Kasir): Rp {formatRupiah(omsetTokoSiklusIni)}. Kurang Rp {formatRupiah(pengaturanKasir.target_omset_bulanan - omsetTokoSiklusIni)} lagi untuk cairkan Bonus!
+                  </div>
+                )}
               </div>
             </div>
 

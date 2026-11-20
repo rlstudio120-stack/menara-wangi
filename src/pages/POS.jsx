@@ -557,7 +557,14 @@ function POS() {
       return a.stok_toko - b.stok_toko
     })
   
-  const pelangganTampil = pelangganList.filter(p => p.nama.toLowerCase().includes(pencarianPelanggan.toLowerCase()) || p.no_hp.includes(pencarianPelanggan))
+  const pelangganTampil = pelangganList.filter(p => {
+    const kataKunci = pencarianPelanggan.toLowerCase()
+    return (
+      (p.nama || '').toLowerCase().includes(kataKunci) ||
+      (p.no_hp || '').toLowerCase().includes(kataKunci) ||
+      (p.alamat || '').toLowerCase().includes(kataKunci)
+    )
+  })
   const bibitUntukBonus = produkList.filter(p => p.kategori === 'Bibit' && p.stok_toko >= 10 && p.nama.toLowerCase().includes(pencarianBonus.toLowerCase()))
 
   return (
@@ -1175,19 +1182,28 @@ function POS() {
               <button onClick={() => setShowModalPelanggan(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
             <div className="p-4 border-b">
-              <input type="text" value={pencarianPelanggan} onChange={e => setPencarianPelanggan(e.target.value)} placeholder="Cari nama / no HP..." className="w-full bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium outline-none" />
+              <input
+                type="text"
+                value={pencarianPelanggan}
+                onChange={e => setPencarianPelanggan(e.target.value)}
+                placeholder="Cari nama / no HP / alamat..."
+                className="w-full bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium outline-none"
+              />
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               <div onClick={() => { setPelangganTerpilih(null); setShowModalPelanggan(false); }} className="bg-slate-50 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-400 text-center font-bold text-slate-500">
                 Kosongkan (Tamu Umum)
               </div>
               {pelangganTampil.map(p => (
-                <div key={p.id} onClick={() => { setPelangganTerpilih(p); setShowModalPelanggan(false); }} className="bg-white p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-500 hover:bg-indigo-50 transition-colors flex justify-between items-center">
-                  <div>
-                    <h4 className="font-bold text-slate-800">{p.nama}</h4>
-                    <p className="text-xs text-slate-500">{p.no_hp}</p>
+                <div key={p.id} onClick={() => { setPelangganTerpilih(p); setShowModalPelanggan(false); }} className="bg-white p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-500 hover:bg-indigo-50 transition-colors flex justify-between items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h4 className="font-bold text-slate-800 truncate">{p.nama}</h4>
+                    <p className="text-xs text-slate-500">📞 {p.no_hp || '-'}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                      📍 {p.alamat || 'Alamat belum diisi'}
+                    </p>
                   </div>
-                  <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-md text-xs font-bold">{p.poin} Poin</span>
+                  <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-md text-xs font-bold shrink-0">{p.poin || 0} Poin</span>
                 </div>
               ))}
             </div>
