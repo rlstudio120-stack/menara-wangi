@@ -208,6 +208,7 @@ function Dashboard() {
   
   const isUangMakanCairHariIni = omsetSaleskuHariIni >= pengaturanSalesHRD.syarat_um_sales_harian
   const hariMasuk = absensiBulanIni.length
+  const hariUangMakanCair = absensiBulanIni.filter(a => a.uang_makan_cair === true).length
   
   const uangMakanTerkumpulSales = hariMasuk * pengaturanSalesHRD.uang_makan_sales
   const porsiGajiPokokSales = (hariMasuk / totalHariKerja) * pengaturanSalesHRD.gaji_pokok_sales
@@ -224,7 +225,7 @@ function Dashboard() {
   const estimasiTotalGajiSales = porsiGajiPokokSales + uangMakanTerkumpulSales + bonusSalesNominal
 
   const porsiGajiPokokKasir = (hariMasuk / totalHariKerja) * pengaturanKasir.gaji_pokok_kasir
-  const uangMakanTerkumpulKasir = hariMasuk * pengaturanKasir.uang_makan_harian
+  const uangMakanTerkumpulKasir = hariUangMakanCair * pengaturanKasir.uang_makan_harian
   const dptBonusOmsetKasir = omsetTokoSiklusIni >= pengaturanKasir.target_omset_bulanan
   const bonusOmsetNominalKasir = dptBonusOmsetKasir ? pengaturanKasir.bonus_omset_bulanan : 0
   const estimasiTotalGajiKasir = porsiGajiPokokKasir + uangMakanTerkumpulKasir + bonusOmsetNominalKasir
@@ -256,42 +257,121 @@ function Dashboard() {
     } else if (!statusAbsenHariIni.waktu_pulang) {
       const isPegawaiLapangan = userRole === 'Sales' || isOwner;
       let dapatUangMakan = false;
-      let pesan = 'Jam kerja hari ini telah selesai.';
-      
+      let judulPopup = 'Konfirmasi Absen Pulang';
+      let ikonPopup = 'question';
+      let warnaTombol = '#10b981';
+      let teksTombolYa = 'Ya, Absen Pulang';
+      let teksTombolBatal = 'Batal';
+      let isiHtml = '';
+
       if (isPegawaiLapangan) {
         dapatUangMakan = isUangMakanCairHariIni;
-        pesan += dapatUangMakan ? `\n\nSelamat! Target harian tercapai, Uang Makan cair.` : `\n\nMaaf, target harian (Rp ${formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian)}) tidak tercapai, Uang Makan tidak cair.`;
+        ikonPopup = dapatUangMakan ? 'question' : 'warning';
+        warnaTombol = dapatUangMakan ? '#10b981' : '#f59e0b';
+        isiHtml = `
+          <div style="text-align:left; font-size:13px; line-height:1.6;">
+            <p style="margin-bottom:10px;">Jam kerja lapangan hari ini telah selesai.</p>
+            ${
+              dapatUangMakan
+                ? `<div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; padding:12px; border-radius:12px; font-weight:bold;">
+                     ✅ Target omzet harian tercapai.<br/>Uang Makan Rp ${formatRupiah(pengaturanSalesHRD.uang_makan_sales)} CAIR.
+                   </div>`
+                : `<div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px; border-radius:12px; font-weight:bold;">
+                     ❌ Target omzet harian (Rp ${formatRupiah(pengaturanSalesHRD.syarat_um_sales_harian)}) tidak terpenuhi.<br/>
+                     Uang Makan TIDAK cair. Apakah Anda yakin ingin absen pulang sekarang?
+                   </div>`
+            }
+          </div>
+        `;
       } else {
-        const rawMasuk = statusAbsenHariIni.waktu_masuk.replace(/\./g, ':').split(':');
-        const timeMasuk = new Date();
-        timeMasuk.setHours(parseInt(rawMasuk[0], 10), parseInt(rawMasuk[1], 10), parseInt(rawMasuk[2] || 0, 10), 0);
-        
-        const timeSekarang = new Date();
-        const durasiKerja = (timeSekarang - timeMasuk) / (1000 * 60 * 60); 
-        const batasMinimal = Number(pengaturanKasir.min_jam_kerja_kasir) || 8;
+        // Hitung durasi kerja kasir (jam & menit) agar sinkron dengan Absensi.jsx
+        const rawMasuk = (statusAbsenHariIni.waktu_masuk || '00:00').replace(/\./g, ':').split(':');
+        const jamMasuk = parseInt(rawMasuk[0], 10) || 0;
+        const menitMasuk = parseInt(rawMasuk[1], 10) || 0;
 
-        if (durasiKerja >= batasMinimal) {
-          dapatUangMakan = true;
-          pesan += `\n\nDurasi kerja terpenuhi (${durasiKerja.toFixed(1)} jam). Uang Makan cair.`;
+        const timeSekarang = new Date();
+        const jamPulangPreview = timeSekarang.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+        let totalMenitKerja = ((timeSekarang.getHours() * 60) + timeSekarang.getMinutes()) - ((jamMasuk * 60) + menitMasuk);
+        if (totalMenitKerja < 0) totalMenitKerja += 24 * 60;
+
+        const jamKerja = Math.floor(totalMenitKerja / 60);
+        const menitKerja = totalMenitKerja % 60;
+        const labelDurasi = `${jamKerja} jam ${menitKerja} menit`;
+
+        const batasMinimalJam = Number(pengaturanKasir.min_jam_kerja_kasir) || 8;
+        const batasMinimalMenit = batasMinimalJam * 60;
+
+        dapatUangMakan = totalMenitKerja >= batasMinimalMenit;
+
+        if (dapatUangMakan) {
+          judulPopup = 'Konfirmasi Absen Pulang';
+          ikonPopup = 'question';
+          warnaTombol = '#10b981';
+          teksTombolYa = 'Ya, Absen Pulang';
+          isiHtml = `
+            <div style="text-align:left; font-size:13px; line-height:1.6;">
+              <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:12px; border-radius:12px; margin-bottom:12px;">
+                <div style="display:flex; justify-content:space-between;"><span>Jam Masuk:</span><b>${statusAbsenHariIni.waktu_masuk}</b></div>
+                <div style="display:flex; justify-content:space-between;"><span>Jam Pulang:</span><b>${jamPulangPreview}</b></div>
+                <div style="display:flex; justify-content:space-between; border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;">
+                  <span>Durasi Kerja:</span><b style="color:#4f46e5;">⏱️ ${labelDurasi}</b>
+                </div>
+              </div>
+              <div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; padding:12px; border-radius:12px; font-weight:bold;">
+                ✅ Target minimal (${batasMinimalJam} jam) terpenuhi!<br/>
+                Anda MENDAPATKAN Uang Makan Rp ${formatRupiah(pengaturanKasir.uang_makan_harian)}.
+              </div>
+            </div>
+          `;
         } else {
-          dapatUangMakan = false;
-          pesan += `\n\nPerhatian: Durasi kerja Anda baru ${durasiKerja.toFixed(1)} jam. (Syarat minimal ${batasMinimal} jam).\nJika Anda pulang sekarang, Uang Makan TIDAK akan cair.`;
+          const kurangMenit = Math.max(0, batasMinimalMenit - totalMenitKerja);
+          const kurangJam = Math.floor(kurangMenit / 60);
+          const sisaKurangMenit = kurangMenit % 60;
+          const labelKurang = `${kurangJam > 0 ? `${kurangJam} jam ` : ''}${sisaKurangMenit} menit`;
+
+          judulPopup = 'Perhatian! Jam Kerja Kurang';
+          ikonPopup = 'warning';
+          warnaTombol = '#ef4444';
+          teksTombolYa = 'Ya, Tetap Pulang';
+          teksTombolBatal = 'Batal, Lanjut Kerja';
+          isiHtml = `
+            <div style="text-align:left; font-size:13px; line-height:1.6;">
+              <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:12px; border-radius:12px; margin-bottom:12px;">
+                <div style="display:flex; justify-content:space-between;"><span>Jam Masuk:</span><b>${statusAbsenHariIni.waktu_masuk}</b></div>
+                <div style="display:flex; justify-content:space-between;"><span>Jam Pulang:</span><b>${jamPulangPreview}</b></div>
+                <div style="display:flex; justify-content:space-between; border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;">
+                  <span>Durasi Kerja:</span><b style="color:#d97706;">⏱️ ${labelDurasi}</b>
+                </div>
+                <div style="display:flex; justify-content:space-between; font-size:11px; color:#64748b; margin-top:2px;">
+                  <span>Syarat Minimal:</span><b>${batasMinimalJam} jam (kurang ${labelKurang})</b>
+                </div>
+              </div>
+              <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px; border-radius:12px; font-weight:bold;">
+                ❌ Target mendapatkan uang makan tidak terpenuhi.<br/>
+                Jika Anda pulang sekarang, Uang Makan TIDAK cair. Apakah Anda yakin?
+              </div>
+            </div>
+          `;
         }
       }
 
-      Swal.fire({ 
-        title: 'Akhiri Jam Kerja?', 
-        text: pesan, 
-        icon: 'question', 
-        showCancelButton: true, 
-        confirmButtonColor: '#f59e0b', 
-        cancelButtonColor: '#94a3b8', 
-        confirmButtonText: 'Ya, Absen Pulang', 
-        cancelButtonText: 'Batal' 
+      Swal.fire({
+        title: judulPopup,
+        html: isiHtml,
+        icon: ikonPopup,
+        showCancelButton: true,
+        confirmButtonColor: warnaTombol,
+        cancelButtonColor: '#94a3b8',
+        confirmButtonText: teksTombolYa,
+        cancelButtonText: teksTombolBatal
       }).then(async (result) => {
         if (result.isConfirmed) {
-          await updateDoc(doc(db, 'absensi', statusAbsenHariIni.id), { waktu_pulang: new Date().toLocaleTimeString('id-ID'), uang_makan_cair: dapatUangMakan })
-          Swal.fire('Selamat Istirahat!', 'Tugas selesai direkam.', 'success')
+          await updateDoc(doc(db, 'absensi', statusAbsenHariIni.id), {
+            waktu_pulang: new Date().toLocaleTimeString('id-ID'),
+            uang_makan_cair: dapatUangMakan
+          })
+          Swal.fire('Selamat Istirahat!', 'Absen pulang berhasil direkam.', 'success')
         }
       })
     }
@@ -554,7 +634,7 @@ function Dashboard() {
                 <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4">Estimasi Gaji Siklus Ini</h2>
                 <div className="space-y-3 mb-4 relative z-10">
                   <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Gaji Pokok ({hariMasuk}/{totalHariKerja} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(porsiGajiPokokKasir)}</span></div>
-                  <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Uang Makan ({hariMasuk} hr)</span><span className="font-black text-slate-800">Rp {formatRupiah(uangMakanTerkumpulKasir)}</span></div>
+                  <div className="flex justify-between items-center text-xs"><span className="font-bold text-slate-600">Uang Makan ({hariUangMakanCair}/{hariMasuk} hr cair)</span><span className="font-black text-slate-800">Rp {formatRupiah(uangMakanTerkumpulKasir)}</span></div>
                   <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-3">
                     <span className="font-bold text-slate-600 flex flex-col">Bonus Omzet Toko <span className="text-[9px] text-slate-400 font-medium">Target Gabungan Kasir: Rp {formatRupiah(pengaturanKasir.target_omset_bulanan)}</span></span>
                     <span className={`font-black ${dptBonusOmsetKasir ? 'text-emerald-600' : 'text-slate-400'}`}>{dptBonusOmsetKasir ? `+Rp ${formatRupiah(bonusOmsetNominalKasir)}` : 'Rp 0'}</span>
