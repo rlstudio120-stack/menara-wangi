@@ -41,6 +41,12 @@ function POS() {
   const [showModalPelanggan, setShowModalPelanggan] = useState(false)
   const [showModalHold, setShowModalHold] = useState(false)
   const [showModalBonus, setShowModalBonus] = useState(false) 
+
+  // ==================== STATE TAMBAH PELANGGAN BARU DI POS ====================
+  const [modeTambahPelanggan, setModeTambahPelanggan] = useState(false)
+  const [formPelangganBaru, setFormPelangganBaru] = useState({ nama: '', no_hp: '', alamat: '' })
+  const [menyimpanPelanggan, setMenyimpanPelanggan] = useState(false)
+  // ============================================================================
   
   const [showModalRiwayatShift, setShowModalRiwayatShift] = useState(false)
   
@@ -142,6 +148,100 @@ function POS() {
       })
     } catch (error) { console.error("Gagal merekam CCTV:", error) }
   }
+
+  // ==================== FUNGSI TAMBAH PELANGGAN BARU DI POS ====================
+  const bukaFormTambahPelanggan = (teksAwal = '') => {
+    const teksBersih = teksAwal.trim()
+    const apakahNomorHp = /^[0-9+\-\s]{6,}$/.test(teksBersih)
+    setFormPelangganBaru({
+      nama: apakahNomorHp ? '' : teksBersih,
+      no_hp: apakahNomorHp ? teksBersih : '',
+      alamat: ''
+    })
+    setModeTambahPelanggan(true)
+  }
+
+  const tutupModalPelanggan = () => {
+    setShowModalPelanggan(false)
+    setModeTambahPelanggan(false)
+    setFormPelangganBaru({ nama: '', no_hp: '', alamat: '' })
+  }
+
+  const simpanPelangganBaruPOS = async (e) => {
+    e.preventDefault()
+    const namaBersih = formPelangganBaru.nama.trim()
+    const hpBersih = formPelangganBaru.no_hp.trim()
+    const alamatBersih = formPelangganBaru.alamat.trim()
+
+    if (!namaBersih) {
+      return Swal.fire('Nama Wajib Diisi', 'Silakan masukkan nama pelanggan terlebih dahulu.', 'warning')
+    }
+
+    // Validasi anti-duplikat No HP
+    if (hpBersih) {
+      const hpDuplikat = pelangganList.find(
+        p => (p.no_hp || '').replace(/\D/g, '') !== '' &&
+             (p.no_hp || '').replace(/\D/g, '') === hpBersih.replace(/\D/g, '')
+      )
+      if (hpDuplikat) {
+        return Swal.fire({
+          icon: 'warning',
+          title: 'No. HP Sudah Terdaftar!',
+          html: `Nomor <b>${hpBersih}</b> sudah dipakai oleh member <b>${hpDuplikat.nama}</b>.<br/>Silakan pilih member tersebut dari daftar.`
+        })
+      }
+    }
+
+    // Validasi anti-duplikat Nama (Penting agar sinkron dengan Auto-Reversal di Laporan)
+    const namaDuplikat = pelangganList.find(
+      p => (p.nama || '').trim().toLowerCase() === namaBersih.toLowerCase()
+    )
+    if (namaDuplikat) {
+      return Swal.fire({
+        icon: 'warning',
+        title: 'Nama Sudah Ada!',
+        html: `Member bernama <b>${namaDuplikat.nama}</b> sudah terdaftar (${namaDuplikat.alamat || namaDuplikat.no_hp || 'tanpa info tambahan'}).<br/><br/>Tambahkan pembeda di belakang nama (misal: <i>${namaBersih} - Alamat</i>) agar poin tidak tertukar.`
+      })
+    }
+
+    setMenyimpanPelanggan(true)
+    try {
+      const dataBaru = {
+        nama: namaBersih,
+        no_hp: hpBersih,
+        alamat: alamatBersih,
+        poin: 0,
+        total_belanja: 0,
+        tanggal_daftar: new Date().toISOString()
+      }
+
+      const docRef = await addDoc(collection(db, 'pelanggan'), dataBaru)
+
+      rekamAktivitas(
+        'Tambah Pelanggan (POS)',
+        `Mendaftarkan member baru dari Kasir: ${namaBersih} (${hpBersih || 'Tanpa HP'})`
+      )
+
+      // Langsung pilih member baru ini tanpa menghapus keranjang
+      setPelangganTerpilih({ id: docRef.id, ...dataBaru })
+      setPencarianPelanggan('')
+      tutupModalPelanggan()
+
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `${namaBersih} berhasil didaftarkan & dipilih!`,
+        showConfirmButton: false,
+        timer: 2200
+      })
+    } catch (error) {
+      Swal.fire('Gagal Menyimpan', error.message, 'error')
+    } finally {
+      setMenyimpanPelanggan(false)
+    }
+  }
+  // =============================================================================
 
   let estimasiTunaiBaru = 0
   let pengeluaranShiftIni = 0
@@ -509,7 +609,7 @@ function POS() {
 
       let poinAkhirKalkulasi = 0
       if (pelangganTerpilih) {
-        poinAkhirKalkulasi = pelangganTerpilih.poin + poinDidapat - poinDigunakan
+        poinAkhirKalkulasi = (pelangganTerpilih.poin || 0) + poinDidapat - poinDigunakan
         const pelangganRef = doc(db, 'pelanggan', pelangganTerpilih.id)
         batch.update(pelangganRef, { 
           poin: increment(poinDidapat - poinDigunakan),
@@ -908,9 +1008,9 @@ function POS() {
               <h2 className="font-bold text-indigo-900 text-sm">Nota Transaksi</h2>
               <span className="bg-indigo-600 text-white text-[10px] font-bold px-2 py-1 rounded-lg">{keranjang.length} Item</span>
             </div>
-            <button onClick={() => setShowModalPelanggan(true)} className={`w-full py-2 px-3 rounded-lg border-2 border-dashed font-bold text-xs flex justify-between items-center transition-all ${pelangganTerpilih ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-white border-indigo-300 text-indigo-600 hover:bg-indigo-100'}`}>
+            <button onClick={() => { setModeTambahPelanggan(false); setShowModalPelanggan(true) }} className={`w-full py-2 px-3 rounded-lg border-2 border-dashed font-bold text-xs flex justify-between items-center transition-all ${pelangganTerpilih ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-white border-indigo-300 text-indigo-600 hover:bg-indigo-100'}`}>
               <span>{pelangganTerpilih ? `👥 ${pelangganTerpilih.nama}` : '+ Pilih Pelanggan Member'}</span>
-              {pelangganTerpilih && <span className="bg-emerald-600 text-white text-[9px] px-2 py-0.5 rounded-full">{pelangganTerpilih.poin} Poin</span>}
+              {pelangganTerpilih && <span className="bg-emerald-600 text-white text-[9px] px-2 py-0.5 rounded-full">{pelangganTerpilih.poin || 0} Poin</span>}
             </button>
             
             {pelangganTerpilih && (
@@ -1174,39 +1274,136 @@ function POS() {
         </div>
       )}
 
+      {/* ==================== MODAL PILIH & TAMBAH PELANGGAN BARU ==================== */}
       {showModalPelanggan && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
-          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col h-[80vh]">
-            <div className="bg-indigo-600 p-4 flex justify-between items-center text-white">
-              <h3 className="font-bold text-lg">Pilih Pelanggan</h3>
-              <button onClick={() => setShowModalPelanggan(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col h-[82vh] animate-in zoom-in duration-200">
+            
+            <div className={`p-4 flex justify-between items-center text-white shrink-0 ${modeTambahPelanggan ? 'bg-emerald-600' : 'bg-indigo-600'}`}>
+              <h3 className="font-bold text-lg">
+                {modeTambahPelanggan ? '➕ Tambah Pelanggan Baru' : 'Pilih Pelanggan'}
+              </h3>
+              <button onClick={tutupModalPelanggan} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
-            <div className="p-4 border-b">
-              <input
-                type="text"
-                value={pencarianPelanggan}
-                onChange={e => setPencarianPelanggan(e.target.value)}
-                placeholder="Cari nama / no HP / alamat..."
-                className="w-full bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium outline-none"
-              />
-            </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-2">
-              <div onClick={() => { setPelangganTerpilih(null); setShowModalPelanggan(false); }} className="bg-slate-50 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-400 text-center font-bold text-slate-500">
-                Kosongkan (Tamu Umum)
-              </div>
-              {pelangganTampil.map(p => (
-                <div key={p.id} onClick={() => { setPelangganTerpilih(p); setShowModalPelanggan(false); }} className="bg-white p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-500 hover:bg-indigo-50 transition-colors flex justify-between items-start gap-2">
-                  <div className="min-w-0 flex-1">
-                    <h4 className="font-bold text-slate-800 truncate">{p.nama}</h4>
-                    <p className="text-xs text-slate-500">📞 {p.no_hp || '-'}</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
-                      📍 {p.alamat || 'Alamat belum diisi'}
-                    </p>
-                  </div>
-                  <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-md text-xs font-bold shrink-0">{p.poin || 0} Poin</span>
+
+            {modeTambahPelanggan ? (
+              <form onSubmit={simpanPelangganBaruPOS} className="flex-1 overflow-y-auto p-5 space-y-4 flex flex-col">
+                <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl text-[11px] font-bold text-emerald-800 leading-relaxed">
+                  💡 Keranjang belanja Anda tetap aman. Setelah disimpan, member baru ini otomatis terpilih untuk transaksi ini.
                 </div>
-              ))}
-            </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Nama Pelanggan <span className="text-red-500">*</span></label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={formPelangganBaru.nama}
+                    onChange={e => setFormPelangganBaru({ ...formPelangganBaru, nama: e.target.value })}
+                    placeholder="Contoh: Ibu Siti / Mas Rudi..."
+                    className="w-full bg-slate-50 border border-slate-300 p-3 rounded-xl font-bold text-sm text-slate-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">No. HP / WhatsApp</label>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={formPelangganBaru.no_hp}
+                    onChange={e => setFormPelangganBaru({ ...formPelangganBaru, no_hp: e.target.value })}
+                    placeholder="Contoh: 081234567890"
+                    className="w-full bg-slate-50 border border-slate-300 p-3 rounded-xl font-bold text-sm text-slate-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Alamat Lengkap / Desa</label>
+                  <textarea
+                    rows="3"
+                    value={formPelangganBaru.alamat}
+                    onChange={e => setFormPelangganBaru({ ...formPelangganBaru, alamat: e.target.value })}
+                    placeholder="Contoh: Jl. Jokotole, Pamekasan (memudahkan pencarian jika lupa No. HP)..."
+                    className="w-full bg-slate-50 border border-slate-300 p-3 rounded-xl font-bold text-sm text-slate-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 resize-none"
+                  />
+                </div>
+
+                <div className="flex gap-2 pt-3 mt-auto border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setModeTambahPelanggan(false)}
+                    disabled={menyimpanPelanggan}
+                    className="w-1/3 py-3 rounded-xl font-bold text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200"
+                  >
+                    ← Kembali
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={menyimpanPelanggan}
+                    className="w-2/3 py-3 rounded-xl font-bold text-sm bg-emerald-600 hover:bg-emerald-700 text-white shadow-md disabled:opacity-50 transition-colors"
+                  >
+                    {menyimpanPelanggan ? 'Menyimpan...' : 'Simpan & Pilih Member ✅'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="p-4 border-b space-y-2.5 shrink-0">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={pencarianPelanggan}
+                      onChange={e => setPencarianPelanggan(e.target.value)}
+                      placeholder="🔍 Cari nama / no HP / alamat..."
+                      className="flex-1 bg-slate-100 border-none p-3 rounded-xl focus:ring-2 focus:ring-indigo-500 font-medium text-sm outline-none"
+                    />
+                    <button
+                      onClick={() => bukaFormTambahPelanggan(pencarianPelanggan)}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs shadow-sm transition-colors shrink-0 flex items-center gap-1"
+                      title="Daftarkan pelanggan baru"
+                    >
+                      <span>➕</span> Baru
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                  <div onClick={() => { setPelangganTerpilih(null); tutupModalPelanggan(); }} className="bg-slate-50 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-400 text-center font-bold text-slate-500 text-xs">
+                    Kosongkan (Tamu Umum)
+                  </div>
+
+                  {pelangganTampil.length === 0 ? (
+                    <div className="text-center py-8 px-4 bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200 space-y-3">
+                      <p className="text-xs font-bold text-slate-500">
+                        {pencarianPelanggan.trim()
+                          ? `Pelanggan "${pencarianPelanggan}" belum terdaftar.`
+                          : 'Belum ada data pelanggan.'}
+                      </p>
+                      <button
+                        onClick={() => bukaFormTambahPelanggan(pencarianPelanggan)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-md transition-colors"
+                      >
+                        ➕ Daftarkan {pencarianPelanggan.trim() ? `"${pencarianPelanggan.trim()}"` : 'Pelanggan Baru'}
+                      </button>
+                    </div>
+                  ) : (
+                    pelangganTampil.map(p => (
+                      <div key={p.id} onClick={() => { setPelangganTerpilih(p); tutupModalPelanggan(); }} className="bg-white p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-500 hover:bg-indigo-50 transition-colors flex justify-between items-start gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h4 className="font-bold text-slate-800 truncate">{p.nama}</h4>
+                          <p className="text-xs text-slate-500">📞 {p.no_hp || '-'}</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                            📍 {p.alamat || 'Alamat belum diisi'}
+                          </p>
+                        </div>
+                        <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-md text-xs font-bold shrink-0">{p.poin || 0} Poin</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+
           </div>
         </div>
       )}

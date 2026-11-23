@@ -43,6 +43,12 @@ function Laporan() {
 
   const [showModalTrx, setShowModalTrx] = useState(false)
   const [selectedTrx, setSelectedTrx] = useState(null)
+  // ================= STATE POP-UP PERINGKAT PRODUK TOKO =================
+  const [showModalPeringkat, setShowModalPeringkat] = useState(false)
+  const [kategoriPeringkat, setKategoriPeringkat] = useState('Bibit') // 'Bibit' | 'Botol' | 'Semua'
+  const [urutanPeringkat, setUrutanPeringkat] = useState('terlaris') // 'terlaris' | 'terendah' | 'tidak_laku'
+  const [cariPeringkat, setCariPeringkat] = useState('')
+  // ======================================================================
 
   useEffect(() => {
     if (isInvestor) setTabAktif('Toko')
@@ -325,6 +331,100 @@ function Laporan() {
     return { qtyTerjual, omsetTerjual, qtyBonus, perkiraanOmsetBonus, modalBonus };
   })();
   // ======================================================================================
+  // ================= REKAP PERINGKAT PRODUK TOKO (TERLARIS - TIDAK LAKU) =================
+  const dataPeringkatToko = (() => {
+    const mapProduk = {}
+
+    // 1. Masukkan semua produk Toko (Bibit & Botol) dengan nilai awal 0 agar yang tidak laku tetap muncul
+    produkList
+      .filter(p => p.kategori !== 'Produk Jadi' && p.kategori !== 'Campuran')
+      .forEach(p => {
+        mapProduk[p.id] = {
+          id: p.id,
+          nama: p.nama || 'Tanpa Nama',
+          kategori: p.kategori || 'Bibit',
+          jenis: p.jenis || '',
+          stok_toko: Number(p.stok_toko) || 0,
+          qtyTerjual: 0,
+          omset: 0,
+          jumlahTrx: 0,
+          terhapus: false
+        }
+      })
+
+    // 2. Hitung akumulasi penjualan berbayar dari seluruh transaksi Toko di periode terpilih
+    dataToko.forEach(trx => {
+      (trx.items || []).forEach(item => {
+        if (item.isBonus || item.kategori === 'Bonus') return
+
+        const qty = Number(String(item.qty).replace(',', '.')) || 0
+        if (qty <= 0) return
+
+        const omsetItem = qty * (Number(item.jual) || 0)
+        const namaLower = (item.nama || '').trim().toLowerCase()
+
+        let targetKey = item.id && mapProduk[item.id] ? item.id : null
+        if (!targetKey) {
+          const cocokNama = Object.values(mapProduk).find(
+            p => p.nama.trim().toLowerCase() === namaLower
+          )
+          if (cocokNama) targetKey = cocokNama.id
+        }
+
+        if (targetKey) {
+          mapProduk[targetKey].qtyTerjual += qty
+          mapProduk[targetKey].omset += omsetItem
+          mapProduk[targetKey].jumlahTrx += 1
+        } else {
+          // Antisipasi produk lama yang pernah terjual tapi sudah dihapus dari master gudang
+          const keyLama = `deleted-${namaLower}`
+          if (!mapProduk[keyLama]) {
+            mapProduk[keyLama] = {
+              id: keyLama,
+              nama: item.nama || 'Produk Lama',
+              kategori: item.kategori || 'Bibit',
+              jenis: '',
+              stok_toko: 0,
+              qtyTerjual: 0,
+              omset: 0,
+              jumlahTrx: 0,
+              terhapus: true
+            }
+          }
+          mapProduk[keyLama].qtyTerjual += qty
+          mapProduk[keyLama].omset += omsetItem
+          mapProduk[keyLama].jumlahTrx += 1
+        }
+      })
+    })
+
+    // 3. Filter berdasarkan Tab Kategori (Bibit / Botol / Semua)
+    const listKategori = Object.values(mapProduk).filter(p =>
+      kategoriPeringkat === 'Semua' ? true : p.kategori === kategoriPeringkat
+    )
+
+    const totalProduk = listKategori.length
+    const jumlahLaku = listKategori.filter(p => p.qtyTerjual > 0).length
+    const jumlahTidakLaku = listKategori.filter(p => p.qtyTerjual === 0).length
+
+    // 4. Filter pencarian & mode urutan
+    let hasil = listKategori.filter(p => {
+      if (!cariPeringkat.trim()) return true
+      const q = cariPeringkat.toLowerCase()
+      return p.nama.toLowerCase().includes(q) || p.jenis.toLowerCase().includes(q)
+    })
+
+    if (urutanPeringkat === 'tidak_laku') {
+      hasil = hasil.filter(p => p.qtyTerjual === 0).sort((a, b) => a.nama.localeCompare(b.nama))
+    } else if (urutanPeringkat === 'terendah') {
+      hasil.sort((a, b) => a.qtyTerjual - b.qtyTerjual || a.omset - b.omset || a.nama.localeCompare(b.nama))
+    } else {
+      hasil.sort((a, b) => b.qtyTerjual - a.qtyTerjual || b.omset - a.omset || a.nama.localeCompare(b.nama))
+    }
+
+    return { hasil, totalProduk, jumlahLaku, jumlahTidakLaku }
+  })()
+  // =======================================================================================
 
   const shiftTampilFiltered = shiftTampil.filter(shift => {
     if (tabAktif === 'Toko' && filterKasir !== 'Semua') return (shift.petugas || shift.kasir || 'Umum') === filterKasir;
@@ -697,9 +797,19 @@ function Laporan() {
         ) : <div className="flex-1"></div>}
         
         {isOwner && (
-          <button onClick={cetakLaporanPDF} className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-4 py-1.5 rounded-lg font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 w-full sm:w-auto justify-center mt-2 sm:mt-0">
-            🖨️ Cetak PDF (Tabel)
-          </button>
+          <div className="flex items-center gap-2 w-full sm:w-auto mt-2 sm:mt-0">
+            {tabAktif === 'Toko' && (
+              <button
+                onClick={() => setShowModalPeringkat(true)}
+                className="flex-1 sm:flex-none bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-4 py-1.5 rounded-lg font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 justify-center"
+              >
+                🏆 Peringkat Produk
+              </button>
+            )}
+            <button onClick={cetakLaporanPDF} className="flex-1 sm:flex-none bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-4 py-1.5 rounded-lg font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 justify-center">
+              🖨️ Cetak PDF (Tabel)
+            </button>
+          </div>
         )}
       </div>
 
@@ -1369,6 +1479,177 @@ function Laporan() {
                 >
                   Tutup Rincian
                 </button>
+              )}
+            </div>
+
+          </div>
+        </div>
+      )}
+      {/* ================= MODAL PERINGKAT PRODUK TOKO ================= */}
+      {showModalPeringkat && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-3 sm:p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in duration-200 flex flex-col h-[88vh]">
+
+            {/* Header */}
+            <div className="bg-slate-900 p-4 flex justify-between items-center text-white shrink-0">
+              <div>
+                <h3 className="font-black text-base sm:text-lg flex items-center gap-2">
+                  <span>🏆</span> Peringkat Produk Toko
+                </h3>
+                <p className="text-[10px] font-bold text-slate-300 mt-0.5">
+                  Periode: {filterWaktu === 'Pilih Tanggal' ? `${startDate || '...'} s/d ${endDate || '...'}` : filterWaktu}
+                </p>
+              </div>
+              <button
+                onClick={() => setShowModalPeringkat(false)}
+                className="bg-white/10 hover:bg-white/20 rounded-full w-8 h-8 font-bold text-sm flex items-center justify-center"
+              >
+                X
+              </button>
+            </div>
+
+            {/* Tab Kategori + Ringkasan + Filter Urutan */}
+            <div className="p-3 sm:p-4 bg-slate-50 border-b border-slate-200 space-y-3 shrink-0">
+              {/* Tab Bibit / Botol / Semua */}
+              <div className="grid grid-cols-3 gap-1.5 bg-slate-200/70 p-1 rounded-xl">
+                {[
+                  { id: 'Bibit', label: '💧 Bibit (ml)' },
+                  { id: 'Botol', label: '🧪 Botol (pcs)' },
+                  { id: 'Semua', label: '📦 Semua' }
+                ].map(kat => (
+                  <button
+                    key={kat.id}
+                    onClick={() => setKategoriPeringkat(kat.id)}
+                    className={`py-2 rounded-lg text-xs font-black transition-all ${
+                      kategoriPeringkat === kat.id
+                        ? 'bg-white text-indigo-700 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-800'
+                    }`}
+                  >
+                    {kat.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Strip Ringkasan */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-white p-2 rounded-xl border border-slate-200">
+                  <p className="text-[9px] font-bold text-slate-400 uppercase">Total Produk</p>
+                  <p className="text-sm font-black text-slate-800">{dataPeringkatToko.totalProduk}</p>
+                </div>
+                <div className="bg-emerald-50 p-2 rounded-xl border border-emerald-200">
+                  <p className="text-[9px] font-bold text-emerald-600 uppercase">Terjual</p>
+                  <p className="text-sm font-black text-emerald-700">{dataPeringkatToko.jumlahLaku}</p>
+                </div>
+                <div className="bg-rose-50 p-2 rounded-xl border border-rose-200">
+                  <p className="text-[9px] font-bold text-rose-600 uppercase">Tidak Laku (0)</p>
+                  <p className="text-sm font-black text-rose-600">{dataPeringkatToko.jumlahTidakLaku}</p>
+                </div>
+              </div>
+
+              {/* Pencarian & Mode Urutan */}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={cariPeringkat}
+                  onChange={e => setCariPeringkat(e.target.value)}
+                  placeholder="🔍 Cari nama parfum / botol..."
+                  className="flex-1 bg-white border border-slate-200 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 outline-none focus:border-indigo-500"
+                />
+                <div className="flex gap-1.5">
+                  {[
+                    { id: 'terlaris', label: '🔥 Paling Laku' },
+                    { id: 'terendah', label: '📉 Sedikit' },
+                    { id: 'tidak_laku', label: '❄️ Belum Laku' }
+                  ].map(mode => (
+                    <button
+                      key={mode.id}
+                      onClick={() => setUrutanPeringkat(mode.id)}
+                      className={`flex-1 sm:flex-none px-2.5 py-2 rounded-xl text-[10px] sm:text-xs font-bold border transition-all whitespace-nowrap ${
+                        urutanPeringkat === mode.id
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Daftar Peringkat Produk */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2 bg-slate-50/40">
+              {dataPeringkatToko.hasil.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 font-bold text-xs border-2 border-dashed border-slate-200 rounded-2xl bg-white">
+                  Tidak ada produk yang cocok dengan filter ini.
+                </div>
+              ) : (
+                dataPeringkatToko.hasil.map((item, idx) => {
+                  const satuan = item.kategori === 'Botol' ? 'pcs' : 'ml'
+                  const qtyRapi = Number(item.qtyTerjual.toFixed(2)).toLocaleString('id-ID')
+                  const stokRapi = Number(item.stok_toko.toFixed(2)).toLocaleString('id-ID')
+                  const isTidakLaku = item.qtyTerjual === 0
+                  const isTop3 = urutanPeringkat === 'terlaris' && !isTidakLaku && idx < 3
+
+                  let badgeRank = `#${idx + 1}`
+                  let badgeStyle = 'bg-slate-100 text-slate-600 border-slate-200'
+                  if (isTidakLaku) {
+                    badgeRank = '0'
+                    badgeStyle = 'bg-rose-100 text-rose-600 border-rose-200'
+                  } else if (isTop3) {
+                    badgeRank = idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'
+                    badgeStyle = 'bg-amber-50 text-amber-700 border-amber-200 text-base'
+                  }
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 shadow-sm ${
+                        isTidakLaku ? 'bg-rose-50/40 border-rose-100' : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className={`w-9 h-9 rounded-xl border font-black text-xs flex items-center justify-center shrink-0 ${badgeStyle}`}>
+                          {badgeRank}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="font-extrabold text-slate-800 text-xs sm:text-sm truncate">
+                              {item.nama}
+                            </h4>
+                            {item.terhapus && (
+                              <span className="text-[8px] font-bold bg-slate-200 text-slate-500 px-1.5 py-0.5 rounded shrink-0">
+                                Arsip
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold text-slate-500 mt-0.5">
+                            <span className={item.kategori === 'Botol' ? 'text-blue-600' : 'text-amber-600'}>
+                              {item.kategori}
+                            </span>
+                            {item.jenis && <span>• {item.jenis}</span>}
+                            <span>
+                              • Stok Toko:{' '}
+                              <b className={item.stok_toko <= 10 ? 'text-red-500' : 'text-slate-700'}>
+                                {stokRapi} {satuan}
+                              </b>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className={`text-sm sm:text-base font-black ${isTidakLaku ? 'text-rose-500' : 'text-indigo-700'}`}>
+                          {qtyRapi} <span className="text-[10px] font-bold">{satuan}</span>
+                        </p>
+                        <p className="text-[10px] font-bold text-slate-500">
+                          {isTidakLaku ? 'Belum ada transaksi' : `Rp ${formatRibuanHTML(item.omset)} • ${item.jumlahTrx}x`}
+                        </p>
+                      </div>
+                    </div>
+                  )
+                })
               )}
             </div>
 
