@@ -331,11 +331,11 @@ function Laporan() {
     return { qtyTerjual, omsetTerjual, qtyBonus, perkiraanOmsetBonus, modalBonus };
   })();
   // ======================================================================================
-  // ================= REKAP PERINGKAT PRODUK TOKO (TERLARIS - TIDAK LAKU) =================
+  // ================= REKAP PERINGKAT PRODUK TOKO =================
   const dataPeringkatToko = (() => {
     const mapProduk = {}
 
-    // 1. Masukkan semua produk Toko (Bibit & Botol) dengan nilai awal 0 agar yang tidak laku tetap muncul
+    // 1. Masukkan semua produk Toko (Bibit & Botol) dengan nilai awal 0
     produkList
       .filter(p => p.kategori !== 'Produk Jadi' && p.kategori !== 'Campuran')
       .forEach(p => {
@@ -376,7 +376,6 @@ function Laporan() {
           mapProduk[targetKey].omset += omsetItem
           mapProduk[targetKey].jumlahTrx += 1
         } else {
-          // Antisipasi produk lama yang pernah terjual tapi sudah dihapus dari master gudang
           const keyLama = `deleted-${namaLower}`
           if (!mapProduk[keyLama]) {
             mapProduk[keyLama] = {
@@ -403,27 +402,37 @@ function Laporan() {
       kategoriPeringkat === 'Semua' ? true : p.kategori === kategoriPeringkat
     )
 
-    const totalProduk = listKategori.length
+    const totalProduk = listKategori.filter(p => !p.terhapus).length
     const jumlahLaku = listKategori.filter(p => p.qtyTerjual > 0).length
-    const jumlahTidakLaku = listKategori.filter(p => p.qtyTerjual === 0).length
+    const jumlahStokKosong = listKategori.filter(p => !p.terhapus && p.stok_toko <= 0).length
 
-    // 4. Filter pencarian & mode urutan
+    // 4. Filter pencarian & mode urutan sesuai ketentuan baru
     let hasil = listKategori.filter(p => {
       if (!cariPeringkat.trim()) return true
       const q = cariPeringkat.toLowerCase()
       return p.nama.toLowerCase().includes(q) || p.jenis.toLowerCase().includes(q)
     })
 
-    if (urutanPeringkat === 'tidak_laku') {
-      hasil = hasil.filter(p => p.qtyTerjual === 0).sort((a, b) => a.nama.localeCompare(b.nama))
+    if (urutanPeringkat === 'stok_kosong') {
+      // Tab Stok Kosong: tampilkan produk dengan stok toko 0 (atau kurang)
+      hasil = hasil
+        .filter(p => !p.terhapus && p.stok_toko <= 0)
+        .sort((a, b) => a.qtyTerjual - b.qtyTerjual || a.nama.localeCompare(b.nama))
     } else if (urutanPeringkat === 'terendah') {
-      hasil.sort((a, b) => a.qtyTerjual - b.qtyTerjual || a.omset - b.omset || a.nama.localeCompare(b.nama))
+      // Tab Lakunya Sedikit: stok masih ada (> 0) dan ada penjualan (> 0), urut dari paling sedikit
+      hasil = hasil
+        .filter(p => p.stok_toko > 0 && p.qtyTerjual > 0)
+        .sort((a, b) => a.qtyTerjual - b.qtyTerjual || a.omset - b.omset || a.nama.localeCompare(b.nama))
     } else {
-      hasil.sort((a, b) => b.qtyTerjual - a.qtyTerjual || b.omset - a.omset || a.nama.localeCompare(b.nama))
+      // Tab Paling Laku: hanya produk yang laku (> 0), urut dari terbanyak
+      hasil = hasil
+        .filter(p => p.qtyTerjual > 0)
+        .sort((a, b) => b.qtyTerjual - a.qtyTerjual || b.omset - a.omset || a.nama.localeCompare(b.nama))
     }
 
-    return { hasil, totalProduk, jumlahLaku, jumlahTidakLaku }
+    return { hasil, totalProduk, jumlahLaku, jumlahStokKosong }
   })()
+  // ================================================================
   // =======================================================================================
 
   const shiftTampilFiltered = shiftTampil.filter(shift => {
@@ -1510,7 +1519,6 @@ function Laporan() {
 
             {/* Tab Kategori + Ringkasan + Filter Urutan */}
             <div className="p-3 sm:p-4 bg-slate-50 border-b border-slate-200 space-y-3 shrink-0">
-              {/* Tab Bibit / Botol / Semua */}
               <div className="grid grid-cols-3 gap-1.5 bg-slate-200/70 p-1 rounded-xl">
                 {[
                   { id: 'Bibit', label: '💧 Bibit (ml)' },
@@ -1542,8 +1550,8 @@ function Laporan() {
                   <p className="text-sm font-black text-emerald-700">{dataPeringkatToko.jumlahLaku}</p>
                 </div>
                 <div className="bg-rose-50 p-2 rounded-xl border border-rose-200">
-                  <p className="text-[9px] font-bold text-rose-600 uppercase">Tidak Laku (0)</p>
-                  <p className="text-sm font-black text-rose-600">{dataPeringkatToko.jumlahTidakLaku}</p>
+                  <p className="text-[9px] font-bold text-rose-600 uppercase">Stok Kosong</p>
+                  <p className="text-sm font-black text-rose-600">{dataPeringkatToko.jumlahStokKosong}</p>
                 </div>
               </div>
 
@@ -1560,7 +1568,7 @@ function Laporan() {
                   {[
                     { id: 'terlaris', label: '🔥 Paling Laku' },
                     { id: 'terendah', label: '📉 Sedikit' },
-                    { id: 'tidak_laku', label: '❄️ Belum Laku' }
+                    { id: 'stok_kosong', label: '📦 Stok Kosong' }
                   ].map(mode => (
                     <button
                       key={mode.id}
@@ -1582,31 +1590,35 @@ function Laporan() {
             <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2 bg-slate-50/40">
               {dataPeringkatToko.hasil.length === 0 ? (
                 <div className="text-center py-12 text-slate-400 font-bold text-xs border-2 border-dashed border-slate-200 rounded-2xl bg-white">
-                  Tidak ada produk yang cocok dengan filter ini.
+                  {urutanPeringkat === 'stok_kosong'
+                    ? 'Semua produk masih memiliki stok di toko.'
+                    : 'Belum ada produk terjual yang cocok dengan filter ini.'}
                 </div>
               ) : (
                 dataPeringkatToko.hasil.map((item, idx) => {
                   const satuan = item.kategori === 'Botol' ? 'pcs' : 'ml'
                   const qtyRapi = Number(item.qtyTerjual.toFixed(2)).toLocaleString('id-ID')
                   const stokRapi = Number(item.stok_toko.toFixed(2)).toLocaleString('id-ID')
-                  const isTidakLaku = item.qtyTerjual === 0
-                  const isTop3 = urutanPeringkat === 'terlaris' && !isTidakLaku && idx < 3
+                  const isModeStokKosong = urutanPeringkat === 'stok_kosong'
+                  const isTop3 = urutanPeringkat === 'terlaris' && idx < 3
 
                   let badgeRank = `#${idx + 1}`
                   let badgeStyle = 'bg-slate-100 text-slate-600 border-slate-200'
-                  if (isTidakLaku) {
+                  if (isModeStokKosong) {
                     badgeRank = '0'
                     badgeStyle = 'bg-rose-100 text-rose-600 border-rose-200'
                   } else if (isTop3) {
                     badgeRank = idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'
                     badgeStyle = 'bg-amber-50 text-amber-700 border-amber-200 text-base'
+                  } else if (urutanPeringkat === 'terendah') {
+                    badgeStyle = 'bg-amber-50 text-amber-700 border-amber-200'
                   }
 
                   return (
                     <div
                       key={item.id}
                       className={`p-3 rounded-xl border flex items-center justify-between gap-3 shadow-sm ${
-                        isTidakLaku ? 'bg-rose-50/40 border-rose-100' : 'bg-white border-slate-200'
+                        isModeStokKosong ? 'bg-rose-50/40 border-rose-100' : 'bg-white border-slate-200'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1640,12 +1652,27 @@ function Laporan() {
                       </div>
 
                       <div className="text-right shrink-0">
-                        <p className={`text-sm sm:text-base font-black ${isTidakLaku ? 'text-rose-500' : 'text-indigo-700'}`}>
-                          {qtyRapi} <span className="text-[10px] font-bold">{satuan}</span>
-                        </p>
-                        <p className="text-[10px] font-bold text-slate-500">
-                          {isTidakLaku ? 'Belum ada transaksi' : `Rp ${formatRibuanHTML(item.omset)} • ${item.jumlahTrx}x`}
-                        </p>
+                        {isModeStokKosong ? (
+                          <>
+                            <p className="text-xs sm:text-sm font-black text-rose-600">
+                              Stok Habis
+                            </p>
+                            <p className="text-[10px] font-bold text-slate-500">
+                              {item.qtyTerjual > 0
+                                ? `Terjual ${qtyRapi} ${satuan} (${item.jumlahTrx}x)`
+                                : 'Belum terjual'}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-sm sm:text-base font-black text-indigo-700">
+                              {qtyRapi} <span className="text-[10px] font-bold">{satuan}</span>
+                            </p>
+                            <p className="text-[10px] font-bold text-slate-500">
+                              Rp {formatRibuanHTML(item.omset)} • {item.jumlahTrx}x
+                            </p>
+                          </>
+                        )}
                       </div>
                     </div>
                   )
