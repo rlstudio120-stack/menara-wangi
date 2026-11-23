@@ -4,6 +4,7 @@ import { collection, onSnapshot, addDoc, doc, updateDoc, writeBatch } from 'fire
 import { onAuthStateChanged } from 'firebase/auth'
 import { db, auth } from '../firebase'
 import Swal from 'sweetalert2'
+import { KECAMATAN_MADURA } from '../data/kecamatanMadura'
 
 function Kanvas() {
   const navigate = useNavigate()
@@ -88,18 +89,26 @@ function Kanvas() {
   }
 
   // TERAPKAN FUNGSI KE DAFTAR PENCARIAN
-  const listKabupatenUnik = [...new Set(outletList.map(o => formatTeksRapi(o.kabupaten)).filter(Boolean))]
-  
-  const listKecamatanSesuaiKab = [...new Set(outletList
-    .filter(o => formatTeksRapi(o.kabupaten) === filterKabupaten)
-    .map(o => formatTeksRapi(o.kecamatan))
-    .filter(Boolean)
-  )]
-  
-  const listOutletSesuaiKec = outletList.filter(o => 
-    formatTeksRapi(o.kabupaten) === filterKabupaten && 
-    formatTeksRapi(o.kecamatan) === filterKecamatan
-  )
+  const listKabupatenUnik = Object.keys(KECAMATAN_MADURA)
+
+  const listKecamatanSesuaiKab = filterKabupaten
+    ? (KECAMATAN_MADURA[filterKabupaten] || [])
+    : []
+
+  const normalisasiWilayah = (teks) => {
+    return String(teks || '')
+      .toLowerCase()
+      .replace(/^(kabupaten|kab\.?|kecamatan|kec\.?)\s*/i, '')
+      .replace(/[\s-]+/g, '')
+      .trim()
+  }
+
+  const listOutletSesuaiKec = outletList
+    .filter(o =>
+      normalisasiWilayah(o.kabupaten) === normalisasiWilayah(filterKabupaten) &&
+      normalisasiWilayah(o.kecamatan) === normalisasiWilayah(filterKecamatan)
+    )
+    .sort((a, b) => (a.nama_toko || '').localeCompare(b.nama_toko || ''))
 
 
   const outletData = outletList.find(o => o.id === outletTerpilih)

@@ -46,7 +46,7 @@ export const KECAMATAN_MADURA = {
     'Guluk-Guluk',
     'Kalianget',
     'Kangayan',
-    'Kota Sumenep',
+    'Sumenep',
     'Lenteng',
     'Manding',
     'Masalembu',
