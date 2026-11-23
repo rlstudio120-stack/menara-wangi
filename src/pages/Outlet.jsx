@@ -4,13 +4,8 @@ import { collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc } from 'fireb
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import * as XLSX from 'xlsx'
+import { KECAMATAN_MADURA } from '../data/kecamatanMadura'
 
-const DATA_WILAYAH = {
-  "Pamekasan": ["Batumarmar", "Galis", "Kadur", "Larangan", "Pademawu", "Pakong", "Pamekasan", "Pasean", "Pegantenan", "Proppo", "Tlanakan", "Waru"],
-  "Sumenep": ["Ambunten", "Arjasa", "Batang Batang", "Batuan", "Batuputih", "Bluto", "Dasuk", "Dungkek", "Ganding", "Gapura", "Gayam", "Giligenting", "Guluk-Guluk", "Kalianget", "Kangayan", "Kota Sumenep", "Lenteng", "Manding", "Masalembu", "Nonggunong", "Pasongsongan", "Pragaan", "Raas", "Rubaru", "Sapeken", "Saronggi", "Talango"],
-  "Sampang": ["Banyuates", "Camplong", "Jrengik", "Karang Penang", "Kedungdung", "Ketapang", "Omben", "Pangarengan", "Robatal", "Sampang", "Sokobanah", "Sreseh", "Tambelangan", "Torjun"],
-  "Bangkalan": ["Arosbaya", "Bangkalan", "Blega", "Burneh", "Galis", "Geger", "Kamal", "Klampis", "Kokop", "Konang", "Kwanyar", "Labang", "Modung", "Sepulu", "Socah", "Tanah Merah", "Tanjung Bumi", "Tragah"]
-}
 
 function Outlet() {
   const navigate = useNavigate()
@@ -331,9 +326,9 @@ function Outlet() {
     return { ...outlet, statusToko, selisihHari, tglTerakhirStr }
   })
 
-  const listKecamatanSesuaiKab = filterKab === 'Semua' 
-    ? [] 
-    : [...new Set(outletDenganStatus.filter(o => String(o.kabupaten || '').toLowerCase() === filterKab.toLowerCase()).map(o => o.kecamatan).filter(Boolean))]
+  const listKecamatanSesuaiKab = filterKab === 'Semua'
+    ? []
+    : (KECAMATAN_MADURA[filterKab] || [])
 
   const dataTampil = outletDenganStatus.filter(o => {
     const stringNama = String(o.nama_toko || '').toLowerCase()
@@ -761,7 +756,7 @@ function Outlet() {
                     className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="" disabled>-- Pilih --</option>
-                    {Object.keys(DATA_WILAYAH).map(kab => (
+                    {Object.keys(KECAMATAN_MADURA).map(kab => (
                       <option key={kab} value={kab}>{kab}</option>
                     ))}
                   </select>
@@ -775,7 +770,7 @@ function Outlet() {
                     className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-sm outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                   >
                     <option value="" disabled>-- Pilih --</option>
-                    {form.kabupaten && DATA_WILAYAH[form.kabupaten].map(kec => (
+                    {(KECAMATAN_MADURA[form.kabupaten] || []).map(kec => (
                       <option key={kec} value={kec}>{kec}</option>
                     ))}
                   </select>
