@@ -419,6 +419,34 @@ function Gudang() {
     return cocokKategori && cocokPencarian
   })
   const listKategori = isInvestor ? ['Semua', 'Bibit', 'Botol'] : ['Semua', 'Bibit', 'Botol', 'Produk Jadi'];
+  // ==================== HITUNG TOTAL ASET ETALASE TOKO ====================
+  const formatRupiah = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
+
+  const asetToko = produkGudang.reduce(
+    (acc, item) => {
+      const stok = Number(item.stok_toko) || 0
+      if (stok <= 0) return acc
+
+      const modalAsli = Number(item.modal) || 0
+      const modalInvestor = modalAsli + (Number(item.up) || 0)
+
+      if (item.kategori === 'Bibit') {
+        acc.qtyBibit += stok
+        acc.bibitAsli += stok * modalAsli
+        acc.bibitInvestor += stok * modalInvestor
+      } else if (item.kategori === 'Botol') {
+        acc.qtyBotol += stok
+        acc.botolAsli += stok * modalAsli
+        acc.botolInvestor += stok * modalInvestor
+      }
+      return acc
+    },
+    { qtyBibit: 0, bibitAsli: 0, bibitInvestor: 0, qtyBotol: 0, botolAsli: 0, botolInvestor: 0 }
+  )
+
+  const totalAsetAsli = asetToko.bibitAsli + asetToko.botolAsli
+  const totalAsetInvestor = asetToko.bibitInvestor + asetToko.botolInvestor
+  // ========================================================================
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -478,6 +506,94 @@ function Gudang() {
 
       <div className="flex-1 overflow-y-auto p-2 md:p-6 bg-slate-50/50">
         <div className="max-w-6xl mx-auto">
+          {/* KARTU TRANSPARANSI TOTAL ASET TOKO */}
+          <div className="mb-4 grid grid-cols-1 md:grid-cols-3 gap-3 animate-in fade-in">
+            {/* Total Keseluruhan */}
+            <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-md border border-indigo-800/50 flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider">
+                💰 Total Aset Etalase Toko
+              </p>
+              {isInvestor ? (
+                <div className="mt-2">
+                  <p className="text-2xl font-black tracking-tight">
+                    Rp {formatRupiah(totalAsetInvestor)}
+                  </p>
+                  <p className="text-[10px] text-slate-300 mt-1 font-medium">
+                    Akumulasi nilai stok Bibit & Botol di toko
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-2 space-y-1.5">
+                  <div>
+                    <p className="text-[9px] font-bold text-slate-400 uppercase">Modal Asli</p>
+                    <p className="text-xl font-black text-white leading-tight">
+                      Rp {formatRupiah(totalAsetAsli)}
+                    </p>
+                  </div>
+                  <div className="pt-1.5 border-t border-white/10 flex justify-between items-center text-[11px]">
+                    <span className="text-amber-300 font-bold">Versi Investor (M+Up):</span>
+                    <span className="font-black text-amber-300">Rp {formatRupiah(totalAsetInvestor)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Aset Bibit */}
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+              <div className="flex justify-between items-center">
+                <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">
+                  💧 Aset Bibit Toko
+                </p>
+                <span className="text-[10px] font-black bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200">
+                  {Number(asetToko.qtyBibit.toFixed(2)).toLocaleString('id-ID')} ml
+                </span>
+              </div>
+              {isInvestor ? (
+                <p className="text-xl font-black text-slate-800 mt-2">
+                  Rp {formatRupiah(asetToko.bibitInvestor)}
+                </p>
+              ) : (
+                <div className="mt-2 space-y-1">
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-[10px] font-bold text-slate-400">Asli:</span>
+                    <span className="text-lg font-black text-slate-800">Rp {formatRupiah(asetToko.bibitAsli)}</span>
+                  </div>
+                  <div className="flex justify-between items-baseline pt-1 border-t border-slate-100">
+                    <span className="text-[10px] font-bold text-amber-600">Investor:</span>
+                    <span className="text-xs font-black text-amber-600">Rp {formatRupiah(asetToko.bibitInvestor)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Aset Botol */}
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+              <div className="flex justify-between items-center">
+                <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">
+                  🧪 Aset Botol Toko
+                </p>
+                <span className="text-[10px] font-black bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full border border-blue-200">
+                  {Number(asetToko.qtyBotol.toFixed(2)).toLocaleString('id-ID')} pcs
+                </span>
+              </div>
+              {isInvestor ? (
+                <p className="text-xl font-black text-slate-800 mt-2">
+                  Rp {formatRupiah(asetToko.botolInvestor)}
+                </p>
+              ) : (
+                <div className="mt-2 space-y-1">
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-[10px] font-bold text-slate-400">Asli:</span>
+                    <span className="text-lg font-black text-slate-800">Rp {formatRupiah(asetToko.botolAsli)}</span>
+                  </div>
+                  <div className="flex justify-between items-baseline pt-1 border-t border-slate-100">
+                    <span className="text-[10px] font-bold text-blue-600">Investor:</span>
+                    <span className="text-xs font-black text-blue-600">Rp {formatRupiah(asetToko.botolInvestor)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
           {produkTampil.length === 0 ? (
             <div className="text-center py-10 bg-white rounded-2xl border-dashed shadow-sm">Barang tidak ditemukan.</div>
           ) : (
@@ -510,13 +626,20 @@ function Gudang() {
                         )}
                         
                         <div className="flex gap-2 mb-4 mt-2 border-b border-slate-100 pb-3">
-                          {!isInvestor && (
+                          {isInvestor ? (
+                            <div className="flex-1">
+                              <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p>
+                              <p className="text-xs font-extrabold text-red-500">
+                                Rp {((Number(item.modal) || 0) + (Number(item.up) || 0)).toLocaleString('id-ID')}
+                              </p>
+                            </div>
+                          ) : (
                             <>
                               <div className="flex-1"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
                               <div className="flex-1 border-l border-slate-100 pl-2"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Up</p><p className="text-xs font-extrabold text-amber-500">Rp {item.up?.toLocaleString('id-ID') || 0}</p></div>
                             </>
                           )}
-                          <div className={`flex-1 ${!isInvestor ? 'border-l border-slate-100 pl-2' : ''}`}>
+                          <div className="flex-1 border-l border-slate-100 pl-2">
                             <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Harga Jual</p>
                             <p className="text-xs font-extrabold text-emerald-600">Rp {item.jual?.toLocaleString('id-ID')}</p>
                           </div>
@@ -579,7 +702,9 @@ function Gudang() {
                           </div>
                           
                           <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate mt-0.5">
-                            {!isInvestor && (
+                            {isInvestor ? (
+                              <span>M: <b className="text-red-500">{((Number(item.modal) || 0) + (Number(item.up) || 0)).toLocaleString('id-ID')}</b></span>
+                            ) : (
                               <>
                                 <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
                                 <span>U: <b className="text-amber-500">{item.up?.toLocaleString('id-ID') || 0}</b></span>
