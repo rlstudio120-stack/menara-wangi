@@ -322,9 +322,9 @@ function POS() {
     } catch (err) { Swal.fire('Gagal', err.message, 'error') }
   }
 
-  const subTotal = keranjang.reduce((total, item) => total + (item.jual * parseQty(item.qty)), 0)
-  const totalModal = keranjang.reduce((total, item) => total + ((item.modal || 0) * parseQty(item.qty)), 0)
-  const totalUp = keranjang.reduce((total, item) => total + ((item.up || 0) * parseQty(item.qty)), 0)
+  const subTotal = Math.round(keranjang.reduce((total, item) => total + (item.jual * parseQty(item.qty)), 0))
+  const totalModal = Math.round(keranjang.reduce((total, item) => total + ((item.modal || 0) * parseQty(item.qty)), 0))
+  const totalUp = Math.round(keranjang.reduce((total, item) => total + ((item.up || 0) * parseQty(item.qty)), 0))
 
   const persenAktif = Number(diskonPersen) || 0
   const nominalDiskon = Math.round((subTotal * persenAktif) / 100)
@@ -743,23 +743,23 @@ function POS() {
               <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
                 <div className="flex justify-between items-center border-b border-slate-200 pb-2 mb-2">
                    <span className="text-[10px] font-bold text-slate-500 uppercase">Modal Laci Tadi</span>
-                   <span className="font-black text-slate-700">Rp {formatRibuan(statusLaci.modal_awal)}</span>
+                   <span className="font-black text-slate-700">Rp {formatRibuanHTML(statusLaci.modal_awal)}</span>
                 </div>
                 
                 <div className="flex justify-between items-center mb-1">
                    <span className="text-[10px] font-bold text-slate-500 uppercase">Tunai Masuk (Penjualan)</span>
-                   <span className="font-black text-emerald-600">+ Rp {formatRibuan(estimasiTunaiBaru)}</span>
+                   <span className="font-black text-emerald-600">+ Rp {formatRibuanHTML(estimasiTunaiBaru)}</span>
                 </div>
 
                 <div className="flex justify-between items-center mb-1 border-b border-slate-200 pb-2">
                    <span className="text-[10px] font-bold text-slate-500 uppercase">Pengeluaran Laci (Toko)</span>
-                   <span className="font-black text-rose-600">- Rp {formatRibuan(pengeluaranShiftIni)}</span>
+                   <span className="font-black text-rose-600">- Rp {formatRibuanHTML(pengeluaranShiftIni)}</span>
                 </div>
 
                 <div className="flex justify-between items-center mt-2">
                    <span className="text-[10px] font-black text-indigo-800 uppercase">TOTAL FISIK SEHARUSNYA:</span>
                    <span className="font-black text-indigo-700 text-lg">
-                     Rp {formatRibuan((statusLaci.modal_awal || 0) + estimasiTunaiBaru - pengeluaranShiftIni)}
+                     Rp {formatRibuanHTML((statusLaci.modal_awal || 0) + estimasiTunaiBaru - pengeluaranShiftIni)}
                    </span>
                 </div>
               </div>
