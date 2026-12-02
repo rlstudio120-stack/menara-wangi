@@ -5,14 +5,13 @@ import { getAuth } from "firebase/auth";
 
 // PERHATIAN: JANGAN UBAH BAGIAN INI, TETAP GUNAKAN KODE API KEY MILIK ANDA
 const firebaseConfig = {
-  apiKey: "AIzaSyATA4MgppSL-KttW88OLPP6WOpaPQ6xDNY",
-  authDomain: "hisyam-parfum-v2.firebaseapp.com",
-  projectId: "hisyam-parfum-v2",
-  storageBucket: "hisyam-parfum-v2.firebasestorage.app",
-  messagingSenderId: "141411283944",
-  appId: "1:141411283944:web:717d4e764a328a3e656a5d"
+  apiKey: "AIzaSyAz0ycsxW9AmDzlsod9w4VEinswqGuEzYY",
+  authDomain: "menara-wangi.firebaseapp.com",
+  projectId: "menara-wangi",
+  storageBucket: "menara-wangi.firebasestorage.app",
+  messagingSenderId: "721785155661",
+  appId: "1:721785155661:web:6f5623195cb6d3ba426c04"
 };
-
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);

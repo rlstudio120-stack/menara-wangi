@@ -21,14 +21,14 @@ function ManajemenAkun() {
     username: '',
     password: '',
     nama_lengkap: '',
-    no_hp: '', 
+    no_hp: '',
     role: 'Kasir',
     status: 'Aktif'
   })
 
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'users'), (snapshot) => {
-      setUsersList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+      setUsersList(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })))
     })
     return () => unsub()
   }, [])
@@ -44,9 +44,9 @@ function ManajemenAkun() {
     setActiveId(user.id)
     setForm({
       username: user.username,
-      password: '', 
+      password: '',
       nama_lengkap: user.nama_lengkap,
-      no_hp: user.no_hp || '', 
+      no_hp: user.no_hp || '',
       role: user.role,
       status: user.status
     })
@@ -55,23 +55,23 @@ function ManajemenAkun() {
 
   const handleSimpan = async () => {
     if (!form.username || !form.nama_lengkap) return Swal.fire('Error', 'Username dan Nama wajib diisi!', 'error')
-    
+
     Swal.showLoading()
     try {
       if (modalType === 'tambah') {
         if (!form.password || form.password.length < 6) return Swal.fire('Error', 'Password minimal 6 karakter!', 'error')
-        
+
         const usernameBersih = form.username.replace(/\s+/g, '').toLowerCase()
-        const formatEmail = `${usernameBersih}@hisyam.app`
+        const formatEmail = `${usernameBersih}@menarawangi.app`
 
         const secondaryApp = getApps().find(app => app.name === 'SecondaryApp') || initializeApp(getApp().options, 'SecondaryApp')
         const secondaryAuth = getAuth(secondaryApp)
-        
+
         const userCred = await createUserWithEmailAndPassword(secondaryAuth, formatEmail, form.password)
         const uid = userCred.user.uid
-        
+
         await setDoc(doc(db, 'users', uid), {
-          uid: uid,
+          uid,
           username: usernameBersih,
           nama_lengkap: form.nama_lengkap,
           no_hp: form.no_hp,
@@ -80,19 +80,10 @@ function ManajemenAkun() {
           dibuat_pada: new Date().toISOString()
         })
 
-        if (form.role === 'Sales') {
-          await setDoc(doc(db, 'sales', uid), {
-            nama: form.nama_lengkap,
-            no_hp: form.no_hp,
-            uid: uid
-          })
-        }
-
         await signOut(secondaryAuth)
 
         setShowModal(false)
         Swal.fire('Akun Tercipta!', `Akun <b>${form.nama_lengkap}</b> berhasil ditambahkan. Anda tetap berada di halaman ini.`, 'success')
-
       } else {
         await updateDoc(doc(db, 'users', activeId), {
           nama_lengkap: form.nama_lengkap,
@@ -100,13 +91,6 @@ function ManajemenAkun() {
           role: form.role,
           status: form.status
         })
-
-        if (form.role === 'Sales') {
-          await setDoc(doc(db, 'sales', activeId), {
-            nama: form.nama_lengkap,
-            no_hp: form.no_hp
-          }, { merge: true })
-        }
 
         Swal.fire('Tersimpan', 'Profil pengguna diperbarui!', 'success')
         setShowModal(false)
@@ -125,9 +109,11 @@ function ManajemenAkun() {
     const konfirmasi = await Swal.fire({
       title: `${statusBaru}kan Akun?`,
       text: `Apakah Anda yakin ingin mengubah status ${user.nama_lengkap}?`,
-      icon: 'warning', showCancelButton: true, confirmButtonText: `Ya, ${statusBaru}kan!`
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: `Ya, ${statusBaru}kan!`
     })
-    
+
     if (konfirmasi.isConfirmed) {
       await updateDoc(doc(db, 'users', user.id), { status: statusBaru })
       Swal.fire('Berhasil!', `Akun sekarang ${statusBaru}.`, 'success')
@@ -135,26 +121,26 @@ function ManajemenAkun() {
   }
 
   const dataTampil = usersList.filter(u => {
-    const cocokPencarian = u.nama_lengkap.toLowerCase().includes(pencarian.toLowerCase()) || 
-                           u.username.toLowerCase().includes(pencarian.toLowerCase()) ||
-                           u.role.toLowerCase().includes(pencarian.toLowerCase())
+    const cocokPencarian = u.nama_lengkap.toLowerCase().includes(pencarian.toLowerCase()) ||
+      u.username.toLowerCase().includes(pencarian.toLowerCase()) ||
+      u.role.toLowerCase().includes(pencarian.toLowerCase())
     const cocokHakAkses = isSuperAdmin ? true : u.role !== 'Owner'
     return cocokPencarian && cocokHakAkses
   })
 
-  // FUNGSI UNTUK MENDAPATKAN WARNA BADGE SESUAI ROLE
   const getRoleBadge = (role) => {
     if (role === 'Owner') return 'bg-amber-100 text-amber-700'
     if (role === 'Investor') return 'bg-yellow-100 text-yellow-700 border border-yellow-300'
-    if (role === 'Kasir') return 'bg-emerald-100 text-emerald-700'
-    return 'bg-purple-100 text-purple-700' // Sales
+    return 'bg-emerald-100 text-emerald-700'
   }
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
       <div className="bg-white shadow-sm p-4 flex justify-between items-center z-10 flex-shrink-0">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button>
+          <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+          </button>
           <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Manajemen Akun</h1>
         </div>
         <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-5 py-2 rounded-xl font-bold shadow-md hover:scale-105 transition-all">+ Akun Baru</button>
@@ -166,7 +152,6 @@ function ManajemenAkun() {
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
         <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          
           {isSuperAdmin ? (
             <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-sm border border-slate-700 p-5 flex flex-col justify-between text-white relative overflow-hidden">
               <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500 opacity-20 rounded-full blur-2xl transform translate-x-1/2 -translate-y-1/2"></div>
@@ -189,7 +174,7 @@ function ManajemenAkun() {
                 </div>
                 <span className="text-4xl drop-shadow-lg transform -rotate-12">👑</span>
               </div>
-              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Anda bebas menambah, mengedit, atau memblokir akun Pegawai dan Investor.</p>
+              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Anda bebas menambah, mengedit, atau memblokir akun Kasir dan Investor.</p>
             </div>
           )}
 
@@ -209,7 +194,7 @@ function ManajemenAkun() {
                 <p className="text-sm font-bold text-slate-500 mb-1">🔑 @{user.username}</p>
                 {user.no_hp && <p className="text-xs font-bold text-slate-400">📱 {user.no_hp}</p>}
               </div>
-              
+
               <div className="mt-4 pt-3 border-t border-slate-100 flex gap-2">
                 <button onClick={() => bukaModalEdit(user)} className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs transition-colors">Edit Profil</button>
               </div>
@@ -226,21 +211,18 @@ function ManajemenAkun() {
               <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
             <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
-              
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Pilih Jabatan</label>
-                  <select value={form.role} onChange={e => setForm({...form, role: e.target.value})} className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-sm">
+                  <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-sm">
                     {isSuperAdmin && <option value="Owner">Owner (Klien Anda)</option>}
                     <option value="Kasir">Kasir Toko</option>
-                    <option value="Sales">Sales Kanvas</option>
-                    {/* TAMBAHAN ROLE INVESTOR */}
                     <option value="Investor">Investor</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Status Login</label>
-                  <select value={form.status} onChange={e => setForm({...form, status: e.target.value})} className={`w-full border p-3 rounded-xl font-bold text-sm ${form.status === 'Aktif' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
+                  <select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })} className={`w-full border p-3 rounded-xl font-bold text-sm ${form.status === 'Aktif' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
                     <option value="Aktif">Aktif (Bisa Login)</option>
                     <option value="Nonaktif">Nonaktif (Diblokir)</option>
                   </select>
@@ -249,23 +231,23 @@ function ManajemenAkun() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Nama Lengkap Tampil</label>
-                <input type="text" value={form.nama_lengkap} onChange={e => setForm({...form, nama_lengkap: e.target.value})} placeholder="Contoh: Budi Jatmiko" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
+                <input type="text" value={form.nama_lengkap} onChange={e => setForm({ ...form, nama_lengkap: e.target.value })} placeholder="Contoh: Budi Jatmiko" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
               </div>
-              
+
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Nomor WhatsApp / HP</label>
-                <input type="tel" value={form.no_hp} onChange={e => setForm({...form, no_hp: e.target.value})} placeholder="0812xxxx" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
+                <input type="tel" value={form.no_hp} onChange={e => setForm({ ...form, no_hp: e.target.value })} placeholder="0812xxxx" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
               </div>
-              
+
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Username Login {modalType === 'edit' && '(Tidak bisa diubah)'}</label>
-                <input type="text" disabled={modalType === 'edit'} value={form.username} onChange={e => setForm({...form, username: e.target.value.toLowerCase()})} placeholder="Tanpa spasi (misal: budi123)" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800 disabled:opacity-50" />
+                <input type="text" disabled={modalType === 'edit'} value={form.username} onChange={e => setForm({ ...form, username: e.target.value.toLowerCase() })} placeholder="Tanpa spasi (misal: budi123)" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800 disabled:opacity-50" />
               </div>
 
               {modalType === 'tambah' && (
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Password (Min. 6 Karakter)</label>
-                  <input type="password" value={form.password} onChange={e => setForm({...form, password: e.target.value})} placeholder="••••••" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
+                  <input type="password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="••••••" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
                 </div>
               )}
 

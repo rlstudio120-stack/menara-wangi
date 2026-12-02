@@ -17,7 +17,7 @@ function POS() {
   const [transaksiList, setTransaksiList] = useState([])
   const [pengeluaranTokoList, setPengeluaranTokoList] = useState([])
   
-  const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Hisyam Parfum', no_wa: '', ukuran_kertas: '58mm' })
+  const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Menara Wangi', no_wa: '', ukuran_kertas: '58mm' })
   const [pengaturanKasir, setPengaturanKasir] = useState({ limit_stok_kritis: 10 })
   
   const [pengaturanPoin, setPengaturanPoin] = useState({ kelipatan_poin_ml: 10, botol_bonus_id: '', botol_bonus_nama: '' })
@@ -71,7 +71,7 @@ function POS() {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
       if (docToko.exists()) {
         setPengaturanToko({
-          nama_toko: docToko.data().nama_toko || 'Hisyam Parfum',
+          nama_toko: docToko.data().nama_toko || 'Menara Wangi',
           no_wa: docToko.data().no_wa || '',
           ukuran_kertas: docToko.data().ukuran_kertas || '58mm'
         })
