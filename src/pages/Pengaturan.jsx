@@ -6,19 +6,19 @@ import Swal from 'sweetalert2'
 
 function Pengaturan() {
   const navigate = useNavigate()
+  const userRole = localStorage.getItem('userRole') || 'Kasir'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
 
   const [form, setForm] = useState({
     nama_toko: 'Menara Wangi',
     no_wa: '08123456789',
     logo_url: '',
     ukuran_kertas: '58mm',
+    dana_operasional_per_ml: 250,
 
     limit_stok_kritis_bibit: 10,
     limit_stok_kritis_botol: 10,
     kelipatan_poin_ml: 10,
-    gaji_pokok_kasir: 500000,
-    uang_makan_harian: 15000,
-    bonus_omset_bulanan: 100000,
     target_omset_bulanan: 15000000,
     min_jam_kerja_kasir: 8,
 
@@ -47,8 +47,13 @@ function Pengaturan() {
 
       let dataBaru = { ...form }
       if (docToko.exists()) {
-        dataBaru = { ...dataBaru, ...docToko.data() }
-        if (!docToko.data().ukuran_kertas) dataBaru.ukuran_kertas = '58mm'
+        const td = docToko.data()
+        dataBaru = {
+          ...dataBaru,
+          ...td,
+          ukuran_kertas: td.ukuran_kertas || '58mm',
+          dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250
+        }
       }
 
       if (docPoin.exists()) {
@@ -62,9 +67,6 @@ function Pengaturan() {
         const kd = docKasir.data()
         dataBaru.limit_stok_kritis_bibit = kd.limit_stok_kritis_bibit || kd.limit_stok_kritis || 10
         dataBaru.limit_stok_kritis_botol = kd.limit_stok_kritis_botol || kd.limit_stok_kritis || 10
-        dataBaru.gaji_pokok_kasir = kd.gaji_pokok_kasir || 500000
-        dataBaru.uang_makan_harian = kd.uang_makan_harian || 15000
-        dataBaru.bonus_omset_bulanan = kd.bonus_omset_bulanan || 100000
         dataBaru.target_omset_bulanan = kd.target_omset_bulanan || 15000000
         dataBaru.min_jam_kerja_kasir = kd.min_jam_kerja_kasir || 8
       }
@@ -76,6 +78,19 @@ function Pengaturan() {
     return () => unsubProduk()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  if (!isOwner) {
+    return (
+      <div className="h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
+        <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-sm w-full border border-red-100">
+          <div className="text-5xl mb-4">⛔</div>
+          <h1 className="text-xl font-bold mb-2">Akses Terlarang</h1>
+          <p className="text-sm text-slate-500 mb-6">Halaman Pengaturan hanya boleh diakses oleh Owner.</p>
+          <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold">Kembali</button>
+        </div>
+      </div>
+    )
+  }
 
   const handleLogoUpload = (e) => {
     const file = e.target.files[0]
@@ -105,7 +120,8 @@ function Pengaturan() {
         nama_toko: form.nama_toko,
         no_wa: form.no_wa,
         logo_url: form.logo_url,
-        ukuran_kertas: form.ukuran_kertas
+        ukuran_kertas: form.ukuran_kertas,
+        dana_operasional_per_ml: Number(form.dana_operasional_per_ml) || 0
       })
 
       await setDoc(doc(db, 'pengaturan', 'poin'), {
@@ -117,9 +133,6 @@ function Pengaturan() {
       await setDoc(doc(db, 'pengaturan', 'kasir'), {
         limit_stok_kritis_bibit: Number(form.limit_stok_kritis_bibit),
         limit_stok_kritis_botol: Number(form.limit_stok_kritis_botol),
-        gaji_pokok_kasir: Number(form.gaji_pokok_kasir),
-        uang_makan_harian: Number(form.uang_makan_harian),
-        bonus_omset_bulanan: Number(form.bonus_omset_bulanan),
         target_omset_bulanan: Number(form.target_omset_bulanan),
         min_jam_kerja_kasir: Number(form.min_jam_kerja_kasir)
       })
@@ -146,7 +159,7 @@ function Pengaturan() {
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* KOLOM KIRI: Branding & POS */}
+          {/* KOLOM KIRI: Branding, Dana Operasional & POS */}
           <div className="space-y-6">
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
               <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🏢 Branding & Identitas</h2>
@@ -176,6 +189,31 @@ function Pengaturan() {
                     <label className="block text-sm font-bold text-slate-600 mb-1">No. WhatsApp</label>
                     <input type="tel" value={form.no_wa} onChange={e => setForm({ ...form, no_wa: e.target.value })} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-amber-200 relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-amber-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kas Operasional</div>
+              <h2 className="text-lg font-black text-amber-700 mb-2 flex items-center gap-2">💰 Penyisihan Dana Operasional (Up)</h2>
+              <p className="text-xs text-slate-500 mb-4">
+                Setiap ml bibit parfum terjual akan otomatis menyisihkan nominal ini ke <b>Kas Operasional Toko</b> (untuk gaji karyawan, listrik, dan kebutuhan toko).
+              </p>
+              <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 flex items-center justify-between gap-3">
+                <div>
+                  <label className="block text-xs font-black text-amber-900">Nominal Sisih per 1 ml Bibit</label>
+                  <span className="text-[10px] font-bold text-amber-700">Contoh: 10 ml = Rp {(form.dana_operasional_per_ml * 10).toLocaleString('id-ID')}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-black text-amber-700">Rp</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={form.dana_operasional_per_ml.toLocaleString('id-ID')}
+                    onChange={e => fnNum(e.target.value, 'dana_operasional_per_ml')}
+                    className="w-24 bg-white border border-amber-300 p-2 rounded-lg font-black text-amber-800 text-center outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  <span className="text-xs font-bold text-amber-700">/ ml</span>
                 </div>
               </div>
             </div>
@@ -221,11 +259,11 @@ function Pengaturan() {
             </div>
           </div>
 
-          {/* KOLOM KANAN: HRD Kasir & Poin Member */}
+          {/* KOLOM KANAN: Poin Member & Aturan Global Karyawan */}
           <div className="space-y-6">
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-emerald-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kasir Toko</div>
-              <h2 className="text-lg font-black text-emerald-600 mb-4 flex items-center gap-2">👥 HRD Kasir & Poin</h2>
+              <div className="absolute top-0 right-0 bg-emerald-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Member & HRD</div>
+              <h2 className="text-lg font-black text-emerald-600 mb-4 flex items-center gap-2">🎁 Poin Member & Aturan Karyawan</h2>
               <div className="space-y-4">
                 <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
                   <h3 className="text-xs font-black text-emerald-900 uppercase mb-3 border-b border-emerald-200 pb-2">Aturan Poin Member</h3>
@@ -298,12 +336,12 @@ function Pengaturan() {
                   </div>
                 </div>
 
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <h3 className="text-xs font-black text-slate-800 uppercase mb-3">Gaji Bulanan Kasir (Siklus 15-14)</h3>
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                  <h3 className="text-xs font-black text-slate-800 uppercase">Aturan Global Karyawan (Admin & Kasir)</h3>
 
-                  <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 mb-3 flex justify-between items-center">
+                  <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 flex justify-between items-center">
                     <div>
-                      <label className="block text-[10px] font-bold text-amber-800 mb-0.5 uppercase">Syarat Uang Makan</label>
+                      <label className="block text-[10px] font-bold text-amber-800 mb-0.5 uppercase">Syarat Uang Makan Harian</label>
                       <span className="text-[9px] text-amber-600">Durasi absensi minimal per shift</span>
                     </div>
                     <div className="flex items-center gap-1">
@@ -312,25 +350,16 @@ function Pengaturan() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 mb-3">
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp)</label>
-                      <input type="text" inputMode="numeric" value={form.gaji_pokok_kasir.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'gaji_pokok_kasir')} className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Uang Makan / Hari (Rp)</label>
-                      <input type="text" inputMode="numeric" value={form.uang_makan_harian.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'uang_makan_harian')} className="w-full bg-white border border-slate-300 p-2.5 rounded-lg font-black text-slate-800" />
-                    </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-indigo-600 mb-1">Target Omset Bulanan Toko (Syarat Bonus)</label>
+                    <input type="text" inputMode="numeric" value={form.target_omset_bulanan.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'target_omset_bulanan')} className="w-full bg-indigo-50 border border-indigo-200 p-2.5 rounded-lg font-black text-indigo-700" />
                   </div>
-                  <div className="grid grid-cols-2 gap-3 border-t border-slate-200 pt-3">
-                    <div>
-                      <label className="block text-[10px] font-bold text-indigo-600 mb-1">Syarat Omset (Rp)</label>
-                      <input type="text" inputMode="numeric" value={form.target_omset_bulanan.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'target_omset_bulanan')} className="w-full bg-indigo-50 border border-indigo-200 p-2.5 rounded-lg font-black text-indigo-700" />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-emerald-600 mb-1">Bonus Jp (Rp)</label>
-                      <input type="text" inputMode="numeric" value={form.bonus_omset_bulanan.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'bonus_omset_bulanan')} className="w-full bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg font-black text-emerald-700" />
-                    </div>
+
+                  <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl text-[11px] font-bold text-blue-800 leading-relaxed">
+                    📅 <b>Tanggal Gajian, Gaji Pokok, Uang Makan, dan Bonus</b> diatur masing-masing per karyawan di menu{' '}
+                    <button onClick={() => navigate('/akun')} className="underline text-indigo-700 hover:text-indigo-900">
+                      Akun Pegawai
+                    </button>.
                   </div>
                 </div>
               </div>

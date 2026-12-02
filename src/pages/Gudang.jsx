@@ -10,12 +10,12 @@ function Gudang() {
   const [produkGudang, setProdukGudang] = useState([])
 
   const userRole = localStorage.getItem('userRole') || 'Kasir'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
+  const isAdmin = userRole === 'Admin'
+
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
   const [pencarian, setPencarian] = useState('')
   const [viewMode, setViewMode] = useState('list')
-
-  const isInvestor = userRole === 'Investor'
-  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
 
   const fileInputRef = useRef(null)
 
@@ -29,7 +29,6 @@ function Gudang() {
     kategori: 'Bibit',
     jenis: '',
     modal: '',
-    up: '',
     jual: '',
     stok_gudang: '',
     stok_toko: '',
@@ -70,13 +69,13 @@ function Gudang() {
     return () => unsubProduk()
   }, [])
 
-  if (!isOwner && !isInvestor) {
+  if (!isOwner && !isAdmin) {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 font-sans p-4">
         <div className="bg-white p-8 rounded-[32px] shadow-2xl text-center max-w-sm w-full border border-red-100">
           <div className="text-5xl mb-5 mx-auto">⛔</div>
           <h1 className="text-xl font-black text-slate-800 mb-2">Akses Terlarang!</h1>
-          <p className="text-xs font-bold text-slate-500 mb-8">Maaf, halaman ini khusus Owner & Investor.</p>
+          <p className="text-xs font-bold text-slate-500 mb-8">Maaf, halaman ini khusus Owner & Admin.</p>
           <button onClick={() => navigate('/dashboard')} className="bg-slate-900 text-white font-bold py-3.5 px-6 rounded-xl w-full">Kembali</button>
         </div>
       </div>
@@ -151,9 +150,10 @@ function Gudang() {
   }
 
   const bukaModalRestock = (jenis) => {
+    if (!isOwner) return
     setActiveItem(null)
     setModalType(jenis)
-    setFormBaru({ nama: '', kategori: 'Bibit', jenis: '', modal: '', up: '', jual: '', stok_gudang: '', stok_toko: '', gambar: '' })
+    setFormBaru({ nama: '', kategori: 'Bibit', jenis: '', modal: '', jual: '', stok_gudang: '', stok_toko: '', gambar: '' })
     setSelectedProductId('')
     setPencarianRestock('')
     setShowDropdownRestock(false)
@@ -162,6 +162,7 @@ function Gudang() {
   }
 
   const bukaModalEdit = (item) => {
+    if (!isOwner) return
     setActiveItem(item)
     setModalType('edit')
     setFormBaru({
@@ -169,7 +170,6 @@ function Gudang() {
       kategori: item.kategori === 'Botol' ? 'Botol' : 'Bibit',
       jenis: item.jenis || '',
       modal: formatRibuan(item.modal),
-      up: formatRibuan(item.up || 0),
       jual: formatRibuan(item.jual),
       stok_gudang: formatRibuan(item.stok_gudang),
       stok_toko: formatRibuan(item.stok_toko),
@@ -179,6 +179,7 @@ function Gudang() {
   }
 
   const handleProsesRestockBaru = async () => {
+    if (!isOwner) return
     if (!formBaru.nama || !formBaru.modal || !formBaru.jual || !formBaru.stok_gudang) {
       return Swal.fire('Error', 'Nama, Modal, Jual, dan Stok wajib diisi!', 'error')
     }
@@ -188,7 +189,6 @@ function Gudang() {
         kategori: formBaru.kategori,
         jenis: formBaru.jenis,
         modal: parseRibuan(formBaru.modal),
-        up: parseRibuan(formBaru.up),
         jual: parseRibuan(formBaru.jual),
         stok_gudang: parseRibuan(formBaru.stok_gudang),
         stok_toko: 0,
@@ -203,6 +203,7 @@ function Gudang() {
   }
 
   const handleProsesRestockLama = async () => {
+    if (!isOwner) return
     const qtyTambah = parseRibuan(inputAngka)
     if (!selectedProductId || qtyTambah <= 0) {
       return Swal.fire('Error', 'Pilih barang dan masukkan jumlah!', 'error')
@@ -240,6 +241,7 @@ function Gudang() {
   }
 
   const handleProsesEdit = async () => {
+    if (!isOwner) return
     if (!formBaru.nama || !formBaru.modal || !formBaru.jual) {
       return Swal.fire('Error', 'Nama, Modal, dan Jual tidak boleh kosong!', 'error')
     }
@@ -249,7 +251,6 @@ function Gudang() {
         kategori: formBaru.kategori,
         jenis: formBaru.jenis,
         modal: parseRibuan(formBaru.modal),
-        up: parseRibuan(formBaru.up),
         jual: parseRibuan(formBaru.jual),
         stok_gudang: parseRibuan(formBaru.stok_gudang),
         stok_toko: parseRibuan(formBaru.stok_toko),
@@ -264,6 +265,7 @@ function Gudang() {
   }
 
   const handleHapusBarang = () => {
+    if (!isOwner) return
     Swal.fire({
       title: 'Hapus Permanen?',
       text: `Yakin menghapus ${activeItem.nama}?`,
@@ -283,8 +285,8 @@ function Gudang() {
 
   const downloadTemplateExcel = () => {
     const dataTemplate = [
-      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol)': 'Bibit', 'Jenis / Varian': 'Unisex', 'Harga Modal': 10000, 'Harga Up/Opr': 5000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
-      { 'Nama Barang': 'Botol B', 'Kategori (Bibit/Botol)': 'Botol', 'Jenis / Varian': 'Botol 30ml', 'Harga Modal': 2000, 'Harga Up/Opr': 500, 'Harga Jual': 5000, 'Stok Gudang': 200 }
+      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol)': 'Bibit', 'Jenis / Varian': 'Unisex', 'Harga Modal': 10000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
+      { 'Nama Barang': 'Botol B', 'Kategori (Bibit/Botol)': 'Botol', 'Jenis / Varian': 'Botol 30ml', 'Harga Modal': 2000, 'Harga Jual': 5000, 'Stok Gudang': 200 }
     ]
     const ws = XLSX.utils.json_to_sheet(dataTemplate)
     const wb = XLSX.utils.book_new()
@@ -293,6 +295,7 @@ function Gudang() {
   }
 
   const handleUploadExcel = (e) => {
+    if (!isOwner) return
     const file = e.target.files[0]
     if (!file) return
 
@@ -318,12 +321,10 @@ function Gudang() {
           const jenisRaw = row['Jenis / Varian'] || row['Jenis'] || ''
 
           const modalRaw = row['Harga Modal'] !== undefined ? row['Harga Modal'] : 0
-          const upRaw = row['Harga Up/Opr'] !== undefined ? row['Harga Up/Opr'] : (row['Harga Up'] !== undefined ? row['Harga Up'] : 0)
           const jualRaw = row['Harga Jual'] !== undefined ? row['Harga Jual'] : 0
           const stokRaw = row['Stok Gudang'] !== undefined ? row['Stok Gudang'] : (row['Stok'] !== undefined ? row['Stok'] : 0)
 
           const modal = parseFloat(String(modalRaw).replace(',', '.')) || 0
-          const up = parseFloat(String(upRaw).replace(',', '.')) || 0
           const jual = parseFloat(String(jualRaw).replace(',', '.')) || 0
           const stok = parseFloat(String(stokRaw).replace(',', '.')) || 0
 
@@ -334,7 +335,6 @@ function Gudang() {
               kategori: String(kategoriRaw),
               jenis: String(jenisRaw),
               modal,
-              up,
               jual,
               stok_gudang: stok,
               stok_toko: 0,
@@ -375,26 +375,21 @@ function Gudang() {
     (acc, item) => {
       const stok = Number(item.stok_toko) || 0
       if (stok <= 0) return acc
-
       const modalAsli = Number(item.modal) || 0
-      const modalInvestor = modalAsli + (Number(item.up) || 0)
 
       if (item.kategori === 'Bibit') {
         acc.qtyBibit += stok
         acc.bibitAsli += stok * modalAsli
-        acc.bibitInvestor += stok * modalInvestor
       } else if (item.kategori === 'Botol') {
         acc.qtyBotol += stok
         acc.botolAsli += stok * modalAsli
-        acc.botolInvestor += stok * modalInvestor
       }
       return acc
     },
-    { qtyBibit: 0, bibitAsli: 0, bibitInvestor: 0, qtyBotol: 0, botolAsli: 0, botolInvestor: 0 }
+    { qtyBibit: 0, bibitAsli: 0, qtyBotol: 0, botolAsli: 0 }
   )
 
   const totalAsetAsli = asetToko.bibitAsli + asetToko.botolAsli
-  const totalAsetInvestor = asetToko.bibitInvestor + asetToko.botolInvestor
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -403,32 +398,35 @@ function Gudang() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors border border-slate-700 shadow-sm shrink-0">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold tracking-wide">
-            {isInvestor ? 'Transparansi Stok' : 'Stok Gudang Master'}
-          </h1>
+          <div>
+            <h1 className="text-xl font-bold tracking-wide leading-tight">
+              {isOwner ? 'Stok Gudang Master' : 'Transfer Stok Gudang'}
+            </h1>
+            {isAdmin && (
+              <p className="text-[10px] font-bold text-indigo-300">Mode Admin: Hanya pindahkan stok Gudang ke Toko</p>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {!isInvestor && (
-            <>
-              <button onClick={downloadTemplateExcel} className="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all flex items-center gap-1.5">
-                <span>📥</span> <span className="hidden sm:inline">Template</span> Excel
-              </button>
+        {isOwner && (
+          <div className="flex flex-wrap gap-2">
+            <button onClick={downloadTemplateExcel} className="bg-slate-700 hover:bg-slate-600 text-slate-100 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all flex items-center gap-1.5">
+              <span>📥</span> <span className="hidden sm:inline">Template</span> Excel
+            </button>
 
-              <input type="file" accept=".xlsx, .xls" ref={fileInputRef} onChange={handleUploadExcel} className="hidden" />
-              <button onClick={() => fileInputRef.current.click()} className="bg-emerald-700 hover:bg-emerald-600 text-emerald-100 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all flex items-center gap-1.5">
-                <span>📤</span> Upload <span className="hidden sm:inline">Massal</span>
-              </button>
+            <input type="file" accept=".xlsx, .xls" ref={fileInputRef} onChange={handleUploadExcel} className="hidden" />
+            <button onClick={() => fileInputRef.current.click()} className="bg-emerald-700 hover:bg-emerald-600 text-emerald-100 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all flex items-center gap-1.5">
+              <span>📤</span> Upload <span className="hidden sm:inline">Massal</span>
+            </button>
 
-              <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all ml-auto sm:ml-0">
-                + Tambah Stok
-              </button>
-              <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-md transition-all">
-                + Barang Baru
-              </button>
-            </>
-          )}
-        </div>
+            <button onClick={() => bukaModalRestock('restock_lama')} className="bg-indigo-900/50 text-indigo-200 border border-indigo-800 hover:bg-indigo-800 px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-sm transition-all ml-auto sm:ml-0">
+              + Tambah Stok
+            </button>
+            <button onClick={() => bukaModalRestock('restock_baru')} className="bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-xl font-bold text-[10px] md:text-sm shadow-md transition-all">
+              + Barang Baru
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="bg-white border-b border-slate-200 p-3 z-10 flex flex-col lg:flex-row gap-3 shadow-sm flex-shrink-0">
@@ -453,77 +451,40 @@ function Gudang() {
 
       <div className="flex-1 overflow-y-auto p-2 md:p-6 bg-slate-50/50">
         <div className="max-w-6xl mx-auto">
-          {/* KARTU TRANSPARANSI TOTAL ASET TOKO */}
-          <div className="mb-4 grid grid-cols-1 md:grid-cols-3 gap-3 animate-in fade-in">
-            <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-md border border-indigo-800/50 flex flex-col justify-between">
-              <p className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider">
-                💰 Total Aset Etalase Toko
-              </p>
-              {isInvestor ? (
+          {/* KARTU TOTAL ASET TOKO (KHUSUS OWNER) */}
+          {isOwner && (
+            <div className="mb-4 grid grid-cols-1 md:grid-cols-3 gap-3 animate-in fade-in">
+              <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-md border border-indigo-800/50 flex flex-col justify-between">
+                <p className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider">
+                  💰 Total Aset Etalase Toko
+                </p>
                 <div className="mt-2">
-                  <p className="text-2xl font-black tracking-tight">Rp {formatRupiah(totalAsetInvestor)}</p>
-                  <p className="text-[10px] text-slate-300 mt-1 font-medium">Akumulasi nilai stok Bibit & Botol di toko</p>
+                  <p className="text-2xl font-black tracking-tight">Rp {formatRupiah(totalAsetAsli)}</p>
+                  <p className="text-[10px] text-slate-300 mt-1 font-medium">Akumulasi nilai modal stok Bibit & Botol di toko</p>
                 </div>
-              ) : (
-                <div className="mt-2 space-y-1.5">
-                  <div>
-                    <p className="text-[9px] font-bold text-slate-400 uppercase">Modal Asli</p>
-                    <p className="text-xl font-black text-white leading-tight">Rp {formatRupiah(totalAsetAsli)}</p>
-                  </div>
-                  <div className="pt-1.5 border-t border-white/10 flex justify-between items-center text-[11px]">
-                    <span className="text-amber-300 font-bold">Versi Investor (M+Up):</span>
-                    <span className="font-black text-amber-300">Rp {formatRupiah(totalAsetInvestor)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
-              <div className="flex justify-between items-center">
-                <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">💧 Aset Bibit Toko</p>
-                <span className="text-[10px] font-black bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200">
-                  {Number(asetToko.qtyBibit.toFixed(2)).toLocaleString('id-ID')} ml
-                </span>
               </div>
-              {isInvestor ? (
-                <p className="text-xl font-black text-slate-800 mt-2">Rp {formatRupiah(asetToko.bibitInvestor)}</p>
-              ) : (
-                <div className="mt-2 space-y-1">
-                  <div className="flex justify-between items-baseline">
-                    <span className="text-[10px] font-bold text-slate-400">Asli:</span>
-                    <span className="text-lg font-black text-slate-800">Rp {formatRupiah(asetToko.bibitAsli)}</span>
-                  </div>
-                  <div className="flex justify-between items-baseline pt-1 border-t border-slate-100">
-                    <span className="text-[10px] font-bold text-amber-600">Investor:</span>
-                    <span className="text-xs font-black text-amber-600">Rp {formatRupiah(asetToko.bibitInvestor)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
 
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
-              <div className="flex justify-between items-center">
-                <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">🧪 Aset Botol Toko</p>
-                <span className="text-[10px] font-black bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full border border-blue-200">
-                  {Number(asetToko.qtyBotol.toFixed(2)).toLocaleString('id-ID')} pcs
-                </span>
-              </div>
-              {isInvestor ? (
-                <p className="text-xl font-black text-slate-800 mt-2">Rp {formatRupiah(asetToko.botolInvestor)}</p>
-              ) : (
-                <div className="mt-2 space-y-1">
-                  <div className="flex justify-between items-baseline">
-                    <span className="text-[10px] font-bold text-slate-400">Asli:</span>
-                    <span className="text-lg font-black text-slate-800">Rp {formatRupiah(asetToko.botolAsli)}</span>
-                  </div>
-                  <div className="flex justify-between items-baseline pt-1 border-t border-slate-100">
-                    <span className="text-[10px] font-bold text-blue-600">Investor:</span>
-                    <span className="text-xs font-black text-blue-600">Rp {formatRupiah(asetToko.botolInvestor)}</span>
-                  </div>
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+                <div className="flex justify-between items-center">
+                  <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">💧 Aset Bibit Toko</p>
+                  <span className="text-[10px] font-black bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200">
+                    {Number(asetToko.qtyBibit.toFixed(2)).toLocaleString('id-ID')} ml
+                  </span>
                 </div>
-              )}
+                <p className="text-xl font-black text-slate-800 mt-2">Rp {formatRupiah(asetToko.bibitAsli)}</p>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+                <div className="flex justify-between items-center">
+                  <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">🧪 Aset Botol Toko</p>
+                  <span className="text-[10px] font-black bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full border border-blue-200">
+                    {Number(asetToko.qtyBotol.toFixed(2)).toLocaleString('id-ID')} pcs
+                  </span>
+                </div>
+                <p className="text-xl font-black text-slate-800 mt-2">Rp {formatRupiah(asetToko.botolAsli)}</p>
+              </div>
             </div>
-          </div>
+          )}
 
           {produkTampil.length === 0 ? (
             <div className="text-center py-10 bg-white rounded-2xl border-dashed shadow-sm">Barang tidak ditemukan.</div>
@@ -556,20 +517,13 @@ function Gudang() {
                         )}
 
                         <div className="flex gap-2 mb-4 mt-2 border-b border-slate-100 pb-3">
-                          {isInvestor ? (
+                          {isOwner && (
                             <div className="flex-1">
                               <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p>
-                              <p className="text-xs font-extrabold text-red-500">
-                                Rp {((Number(item.modal) || 0) + (Number(item.up) || 0)).toLocaleString('id-ID')}
-                              </p>
+                              <p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p>
                             </div>
-                          ) : (
-                            <>
-                              <div className="flex-1"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p><p className="text-xs font-extrabold text-red-500">Rp {item.modal?.toLocaleString('id-ID')}</p></div>
-                              <div className="flex-1 border-l border-slate-100 pl-2"><p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Up</p><p className="text-xs font-extrabold text-amber-500">Rp {item.up?.toLocaleString('id-ID') || 0}</p></div>
-                            </>
                           )}
-                          <div className="flex-1 border-l border-slate-100 pl-2">
+                          <div className={`flex-1 ${isOwner ? 'border-l border-slate-100 pl-2' : ''}`}>
                             <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Harga Jual</p>
                             <p className="text-xs font-extrabold text-emerald-600">Rp {item.jual?.toLocaleString('id-ID')}</p>
                           </div>
@@ -588,12 +542,12 @@ function Gudang() {
                           </div>
                         </div>
 
-                        {!isInvestor && (
-                          <div className="flex gap-1.5">
+                        <div className="flex gap-1.5">
+                          {isOwner && (
                             <button onClick={() => bukaModalEdit(item)} className="flex-1 bg-slate-100 font-bold py-2 rounded-lg text-xs hover:bg-slate-200 transition-colors">✏️ Edit</button>
-                            <button onClick={() => bukaModalTransfer(item)} className="flex-[1.5] bg-indigo-50 text-indigo-700 font-bold py-2 rounded-lg text-xs border border-indigo-200 hover:bg-indigo-100">🏪 Kirim Toko</button>
-                          </div>
-                        )}
+                          )}
+                          <button onClick={() => bukaModalTransfer(item)} className="flex-[1.5] bg-indigo-50 text-indigo-700 font-bold py-2 rounded-lg text-xs border border-indigo-200 hover:bg-indigo-100">🏪 Kirim Toko</button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -625,13 +579,8 @@ function Gudang() {
                           </div>
 
                           <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate mt-0.5">
-                            {isInvestor ? (
-                              <span>M: <b className="text-red-500">{((Number(item.modal) || 0) + (Number(item.up) || 0)).toLocaleString('id-ID')}</b></span>
-                            ) : (
-                              <>
-                                <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
-                                <span>U: <b className="text-amber-500">{item.up?.toLocaleString('id-ID') || 0}</b></span>
-                              </>
+                            {isOwner && (
+                              <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
                             )}
                             <span>J: <b className="text-emerald-600">{item.jual?.toLocaleString('id-ID')}</b></span>
                           </div>
@@ -650,16 +599,16 @@ function Gudang() {
                         </div>
                       </div>
 
-                      {!isInvestor && (
-                        <div className="flex gap-1 shrink-0">
+                      <div className="flex gap-1 shrink-0">
+                        {isOwner && (
                           <button onClick={() => bukaModalEdit(item)} className="p-1.5 md:px-3 md:py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg transition-colors flex items-center justify-center" title="Edit Data">
                             <span className="text-xs">✏️ <span className="hidden lg:inline ml-1">Edit</span></span>
                           </button>
-                          <button onClick={() => bukaModalTransfer(item)} className="p-1.5 md:px-3 md:py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Toko">
-                            <span className="text-xs">🏪 <span className="hidden lg:inline ml-1">Toko</span></span>
-                          </button>
-                        </div>
-                      )}
+                        )}
+                        <button onClick={() => bukaModalTransfer(item)} className="p-1.5 md:px-3 md:py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold rounded-lg transition-colors flex items-center justify-center" title="Kirim ke Toko">
+                          <span className="text-xs">🏪 <span className="hidden lg:inline ml-1">Toko</span></span>
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -669,7 +618,7 @@ function Gudang() {
         </div>
       </div>
 
-      {showModal && !isInvestor && (
+      {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4 overflow-y-auto">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md my-auto overflow-hidden animate-in zoom-in duration-200">
             <div className={`p-4 flex justify-between items-center text-white ${modalType === 'transfer' ? 'bg-indigo-600' : modalType === 'edit' ? 'bg-slate-800' : 'bg-emerald-600'}`}>
@@ -696,7 +645,7 @@ function Gudang() {
                 </>
               )}
 
-              {modalType === 'restock_lama' && (
+              {isOwner && modalType === 'restock_lama' && (
                 <div className="space-y-4">
                   <div className="flex flex-col">
                     <label className="block text-xs font-bold text-slate-600 mb-1">Cari & Pilih Barang yang Masuk</label>
@@ -751,7 +700,7 @@ function Gudang() {
                 </div>
               )}
 
-              {(modalType === 'edit' || modalType === 'restock_baru') && (
+              {isOwner && (modalType === 'edit' || modalType === 'restock_baru') && (
                 <div className="space-y-4 max-h-[60vh] overflow-y-auto p-1">
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl text-center">
                     <label className="block text-xs font-bold text-slate-600 mb-3 uppercase tracking-wider">Foto Produk</label>
@@ -793,17 +742,13 @@ function Gudang() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">H. Modal</label>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Modal</label>
                       <input type="text" inputMode="numeric" value={formBaru.modal} onChange={e => setFormBaru({ ...formBaru, modal: formatRibuan(e.target.value) })} placeholder="1.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-red-500 outline-none focus:border-red-400" />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">H. Up / Opr</label>
-                      <input type="text" inputMode="numeric" value={formBaru.up} onChange={e => setFormBaru({ ...formBaru, up: formatRibuan(e.target.value) })} placeholder="200" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-amber-500 outline-none focus:border-amber-400" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">H. Jual</label>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Jual</label>
                       <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({ ...formBaru, jual: formatRibuan(e.target.value) })} placeholder="1.500" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-emerald-600 outline-none focus:border-emerald-400" />
                     </div>
                   </div>

@@ -8,6 +8,10 @@ import Swal from 'sweetalert2'
 
 function ManajemenAkun() {
   const navigate = useNavigate()
+  const userRole = localStorage.getItem('userRole') || 'Kasir'
+  const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
+  const isSuperAdmin = localStorage.getItem('userNama') === 'Owner / Super Admin'
+
   const [usersList, setUsersList] = useState([])
   const [pencarian, setPencarian] = useState('')
 
@@ -15,15 +19,17 @@ function ManajemenAkun() {
   const [modalType, setModalType] = useState('tambah')
   const [activeId, setActiveId] = useState(null)
 
-  const isSuperAdmin = localStorage.getItem('userNama') === 'Owner / Super Admin'
-
   const [form, setForm] = useState({
     username: '',
     password: '',
     nama_lengkap: '',
     no_hp: '',
     role: 'Kasir',
-    status: 'Aktif'
+    status: 'Aktif',
+    tanggal_gajian: 1,
+    gaji_pokok: 500000,
+    uang_makan: 15000,
+    bonus_omset: 100000
   })
 
   useEffect(() => {
@@ -33,9 +39,36 @@ function ManajemenAkun() {
     return () => unsub()
   }, [])
 
+  if (!isOwner) {
+    return (
+      <div className="h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
+        <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-sm w-full border border-red-100">
+          <div className="text-5xl mb-4">⛔</div>
+          <h1 className="text-xl font-bold mb-2">Akses Terlarang</h1>
+          <p className="text-sm text-slate-500 mb-6">Manajemen Akun hanya boleh diakses oleh Owner.</p>
+          <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold">Kembali</button>
+        </div>
+      </div>
+    )
+  }
+
+  const formatRupiah = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
+  const fnNum = (val, key) => setForm({ ...form, [key]: Number(val.replace(/\D/g, '')) })
+
   const bukaModalTambah = () => {
     setModalType('tambah')
-    setForm({ username: '', password: '', nama_lengkap: '', no_hp: '', role: 'Kasir', status: 'Aktif' })
+    setForm({
+      username: '',
+      password: '',
+      nama_lengkap: '',
+      no_hp: '',
+      role: 'Kasir',
+      status: 'Aktif',
+      tanggal_gajian: 1,
+      gaji_pokok: 500000,
+      uang_makan: 15000,
+      bonus_omset: 100000
+    })
     setShowModal(true)
   }
 
@@ -48,13 +81,26 @@ function ManajemenAkun() {
       nama_lengkap: user.nama_lengkap,
       no_hp: user.no_hp || '',
       role: user.role,
-      status: user.status
+      status: user.status,
+      tanggal_gajian: Number(user.tanggal_gajian) || 1,
+      gaji_pokok: Number(user.gaji_pokok) || 500000,
+      uang_makan: Number(user.uang_makan) || 15000,
+      bonus_omset: user.bonus_omset !== undefined ? Number(user.bonus_omset) : 100000
     })
     setShowModal(true)
   }
 
   const handleSimpan = async () => {
     if (!form.username || !form.nama_lengkap) return Swal.fire('Error', 'Username dan Nama wajib diisi!', 'error')
+
+    const dataGaji = (form.role === 'Admin' || form.role === 'Kasir')
+      ? {
+          tanggal_gajian: Math.min(28, Math.max(1, Number(form.tanggal_gajian) || 1)),
+          gaji_pokok: Number(form.gaji_pokok) || 0,
+          uang_makan: Number(form.uang_makan) || 0,
+          bonus_omset: Number(form.bonus_omset) || 0
+        }
+      : {}
 
     Swal.showLoading()
     try {
@@ -77,22 +123,24 @@ function ManajemenAkun() {
           no_hp: form.no_hp,
           role: form.role,
           status: form.status,
+          ...dataGaji,
           dibuat_pada: new Date().toISOString()
         })
 
         await signOut(secondaryAuth)
 
         setShowModal(false)
-        Swal.fire('Akun Tercipta!', `Akun <b>${form.nama_lengkap}</b> berhasil ditambahkan. Anda tetap berada di halaman ini.`, 'success')
+        Swal.fire('Akun Tercipta!', `Akun <b>${form.nama_lengkap}</b> (${form.role}) berhasil ditambahkan.`, 'success')
       } else {
         await updateDoc(doc(db, 'users', activeId), {
           nama_lengkap: form.nama_lengkap,
           no_hp: form.no_hp,
           role: form.role,
-          status: form.status
+          status: form.status,
+          ...dataGaji
         })
 
-        Swal.fire('Tersimpan', 'Profil pengguna diperbarui!', 'success')
+        Swal.fire('Tersimpan', 'Profil & pengaturan gaji pegawai diperbarui!', 'success')
         setShowModal(false)
       }
     } catch (error) {
@@ -121,16 +169,16 @@ function ManajemenAkun() {
   }
 
   const dataTampil = usersList.filter(u => {
-    const cocokPencarian = u.nama_lengkap.toLowerCase().includes(pencarian.toLowerCase()) ||
-      u.username.toLowerCase().includes(pencarian.toLowerCase()) ||
-      u.role.toLowerCase().includes(pencarian.toLowerCase())
+    const cocokPencarian = (u.nama_lengkap || '').toLowerCase().includes(pencarian.toLowerCase()) ||
+      (u.username || '').toLowerCase().includes(pencarian.toLowerCase()) ||
+      (u.role || '').toLowerCase().includes(pencarian.toLowerCase())
     const cocokHakAkses = isSuperAdmin ? true : u.role !== 'Owner'
     return cocokPencarian && cocokHakAkses
   })
 
   const getRoleBadge = (role) => {
     if (role === 'Owner') return 'bg-amber-100 text-amber-700'
-    if (role === 'Investor') return 'bg-yellow-100 text-yellow-700 border border-yellow-300'
+    if (role === 'Admin') return 'bg-indigo-100 text-indigo-700 border border-indigo-200'
     return 'bg-emerald-100 text-emerald-700'
   }
 
@@ -141,7 +189,7 @@ function ManajemenAkun() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-full shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Manajemen Akun</h1>
+          <h1 className="text-xl font-bold text-indigo-900 tracking-wide">Manajemen Akun & Gaji</h1>
         </div>
         <button onClick={bukaModalTambah} className="bg-gradient-to-r from-emerald-500 to-teal-600 text-white px-5 py-2 rounded-xl font-bold shadow-md hover:scale-105 transition-all">+ Akun Baru</button>
       </div>
@@ -174,7 +222,7 @@ function ManajemenAkun() {
                 </div>
                 <span className="text-4xl drop-shadow-lg transform -rotate-12">👑</span>
               </div>
-              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Anda bebas menambah, mengedit, atau memblokir akun Kasir dan Investor.</p>
+              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Atur akun Admin & Kasir beserta tanggal gajian dan nominal gajinya di sini.</p>
             </div>
           )}
 
@@ -193,10 +241,27 @@ function ManajemenAkun() {
                 <h3 className="font-black text-slate-800 text-lg">{user.nama_lengkap}</h3>
                 <p className="text-sm font-bold text-slate-500 mb-1">🔑 @{user.username}</p>
                 {user.no_hp && <p className="text-xs font-bold text-slate-400">📱 {user.no_hp}</p>}
+
+                {(user.role === 'Admin' || user.role === 'Kasir') && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 space-y-1 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-bold">📅 Tanggal Gajian</span>
+                      <span className="font-black text-indigo-700">Setiap Tgl {user.tanggal_gajian || 1}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-bold">💵 Gaji Pokok</span>
+                      <span className="font-black text-slate-700">Rp {formatRupiah(user.gaji_pokok || 500000)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400 font-bold">🍚 Uang Makan</span>
+                      <span className="font-bold text-emerald-700">Rp {formatRupiah(user.uang_makan || 15000)}/hr</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex gap-2">
-                <button onClick={() => bukaModalEdit(user)} className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs transition-colors">Edit Profil</button>
+                <button onClick={() => bukaModalEdit(user)} className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs transition-colors">Edit Profil & Gaji</button>
               </div>
             </div>
           ))}
@@ -207,7 +272,7 @@ function ManajemenAkun() {
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in duration-200">
             <div className="bg-indigo-600 p-4 flex justify-between items-center text-white">
-              <h3 className="font-bold text-lg">{modalType === 'tambah' ? 'Buat Akun Baru' : 'Edit Profil Akun'}</h3>
+              <h3 className="font-bold text-lg">{modalType === 'tambah' ? 'Buat Akun Baru' : 'Edit Profil & Gaji'}</h3>
               <button onClick={() => setShowModal(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
             <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
@@ -215,9 +280,9 @@ function ManajemenAkun() {
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Pilih Jabatan</label>
                   <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-sm">
-                    {isSuperAdmin && <option value="Owner">Owner (Klien Anda)</option>}
+                    {isSuperAdmin && <option value="Owner">Owner (Pemilik)</option>}
+                    <option value="Admin">Admin Toko</option>
                     <option value="Kasir">Kasir Toko</option>
-                    <option value="Investor">Investor</option>
                   </select>
                 </div>
                 <div>
@@ -248,6 +313,41 @@ function ManajemenAkun() {
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">Password (Min. 6 Karakter)</label>
                   <input type="password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="••••••" className="w-full bg-slate-50 border p-3 rounded-xl font-bold text-slate-800" />
+                </div>
+              )}
+
+              {(form.role === 'Admin' || form.role === 'Kasir') && (
+                <div className="border-t border-slate-200 pt-4 space-y-3">
+                  <h4 className="text-xs font-black text-indigo-800 uppercase tracking-wider">💰 Pengaturan Gaji Karyawan Ini</h4>
+
+                  <div className="bg-indigo-50 p-3 rounded-xl border border-indigo-200">
+                    <label className="block text-[10px] font-bold text-indigo-800 mb-1 uppercase">Tanggal Gajian Tiap Bulan</label>
+                    <select
+                      value={form.tanggal_gajian}
+                      onChange={e => setForm({ ...form, tanggal_gajian: Number(e.target.value) })}
+                      className="w-full bg-white border border-indigo-300 p-2.5 rounded-lg font-black text-indigo-800 text-sm outline-none"
+                    >
+                      {Array.from({ length: 28 }, (_, i) => i + 1).map(tgl => (
+                        <option key={tgl} value={tgl}>Setiap Tanggal {tgl}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp)</label>
+                      <input type="text" inputMode="numeric" value={form.gaji_pokok.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'gaji_pokok')} className="w-full bg-slate-50 border p-2.5 rounded-xl font-black text-slate-800" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Uang Makan / Hr (Rp)</label>
+                      <input type="text" inputMode="numeric" value={form.uang_makan.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'uang_makan')} className="w-full bg-slate-50 border p-2.5 rounded-xl font-black text-emerald-700" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Bonus Target Omzet Toko (Rp, isi 0 jika tidak ada)</label>
+                    <input type="text" inputMode="numeric" value={form.bonus_omset.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'bonus_omset')} className="w-full bg-slate-50 border p-2.5 rounded-xl font-black text-indigo-700" />
+                  </div>
                 </div>
               )}
 

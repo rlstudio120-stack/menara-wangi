@@ -12,7 +12,6 @@ import Pelanggan from './pages/Pelanggan'
 import LogAktivitas from './pages/LogAktivitas'
 import Pengaturan from './pages/Pengaturan'
 import ManajemenAkun from './pages/ManajemenAkun'
-import BagiHasil from './pages/BagiHasil'
 import Absensi from './pages/Absensi'
 
 function App() {
@@ -55,10 +54,8 @@ function App() {
         <Route path="/log" element={<ProtectedRoute><LogAktivitas /></ProtectedRoute>} />
         <Route path="/pengaturan" element={<ProtectedRoute><Pengaturan /></ProtectedRoute>} />
         <Route path="/akun" element={<ProtectedRoute><ManajemenAkun /></ProtectedRoute>} />
-        <Route path="/bagihasil" element={<ProtectedRoute><BagiHasil /></ProtectedRoute>} />
         <Route path="/absensi" element={<ProtectedRoute><Absensi /></ProtectedRoute>} />
 
-        {/* Fallback jika rute tidak ditemukan */}
         <Route path="*" element={<Navigate to={user ? '/dashboard' : '/'} replace />} />
       </Routes>
     </Router>

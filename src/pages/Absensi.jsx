@@ -13,10 +13,9 @@ function Absensi() {
   const [absensiList, setAbsensiList] = useState([])
   const [usersList, setUsersList] = useState([])
   const [transaksiList, setTransaksiList] = useState([])
-  const [pengaturanKasir, setPengaturanKasir] = useState({
-    gaji_pokok_kasir: 500000,
-    uang_makan_harian: 15000,
-    bonus_omset_bulanan: 100000,
+  const [pengeluaranList, setPengeluaranList] = useState([])
+
+  const [pengaturanGlobal, setPengaturanGlobal] = useState({
     target_omset_bulanan: 15000000,
     min_jam_kerja_kasir: 8
   })
@@ -27,20 +26,17 @@ function Absensi() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const fetchPengaturanKasir = async () => {
+    const fetchPengaturan = async () => {
       const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
       if (docKasir.exists()) {
         const kd = docKasir.data()
-        setPengaturanKasir({
-          gaji_pokok_kasir: kd.gaji_pokok_kasir || 500000,
-          uang_makan_harian: kd.uang_makan_harian || 15000,
-          bonus_omset_bulanan: kd.bonus_omset_bulanan || 100000,
+        setPengaturanGlobal({
           target_omset_bulanan: kd.target_omset_bulanan || 15000000,
           min_jam_kerja_kasir: kd.min_jam_kerja_kasir || 8
         })
       }
     }
-    fetchPengaturanKasir()
+    fetchPengaturan()
 
     const qAbsen = query(collection(db, 'absensi'), orderBy('tanggal', 'desc'))
     const unsubAbsen = onSnapshot(qAbsen, (snapshot) => {
@@ -56,10 +52,15 @@ function Absensi() {
       setTransaksiList(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })))
     })
 
+    const unsubPeng = onSnapshot(collection(db, 'pengeluaran'), (snapshot) => {
+      setPengeluaranList(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })))
+    })
+
     return () => {
       unsubAbsen()
       unsubUsers()
       unsubTrx()
+      unsubPeng()
     }
   }, [])
 
@@ -69,7 +70,7 @@ function Absensi() {
         <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-sm w-full border border-red-100">
           <div className="text-5xl mb-4">⛔</div>
           <h1 className="text-xl font-bold mb-2">Akses Terlarang</h1>
-          <p className="text-sm text-slate-500 mb-6">Halaman ini adalah pusat rekap absensi yang hanya boleh diakses oleh Owner.</p>
+          <p className="text-sm text-slate-500 mb-6">Halaman ini adalah pusat rekap absensi & penggajian khusus Owner.</p>
           <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold">Kembali</button>
         </div>
       </div>
@@ -100,14 +101,20 @@ function Absensi() {
     return new Date(tglStr)
   }
 
-  const getFilterSiklusSekarang = () => {
+  const getSiklusByTanggal = (tglGajianRaw) => {
+    const tglGajian = Math.min(28, Math.max(1, Number(tglGajianRaw) || 1))
     const today = new Date()
-    let currentMonth = today.getMonth()
-    let currentYear = today.getFullYear()
-    if (today.getDate() < 15) currentMonth -= 1
-    const start = new Date(currentYear, currentMonth, 15, 0, 0, 0)
-    const end = new Date(currentYear, currentMonth + 1, 14, 23, 59, 59, 999)
-    return { startDate: start, endDate: end }
+    let startYear = today.getFullYear()
+    let startMonth = today.getMonth()
+    if (today.getDate() < tglGajian) startMonth -= 1
+
+    const start = new Date(startYear, startMonth, tglGajian, 0, 0, 0)
+    const end = new Date(startYear, startMonth + 1, tglGajian - 1, 23, 59, 59, 999)
+    const nextPayday = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1)
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+    const sisaHariGajian = Math.max(0, Math.round((nextPayday - todayStart) / (1000 * 60 * 60 * 24)))
+
+    return { startDate: start, endDate: end, sisaHariGajian, tglGajian }
   }
 
   const hitungHariKerja = (start, end) => {
@@ -140,35 +147,8 @@ function Absensi() {
 
     const jam = Math.floor(selisihMenit / 60)
     const menit = selisihMenit % 60
-    return {
-      totalMenit: selisihMenit,
-      jam,
-      menit,
-      label: `${jam} jam ${menit} menit`
-    }
+    return { totalMenit: selisihMenit, jam, menit, label: `${jam} jam ${menit} menit` }
   }
-
-  const siklusAktif = getFilterSiklusSekarang()
-  const pakaiRentangCustomGaji = filterWaktu === 'Pilih Tanggal' && startDate && endDate
-  const periodeGaji = pakaiRentangCustomGaji
-    ? {
-        startDate: new Date(parseTanggalLokal(startDate).setHours(0, 0, 0, 0)),
-        endDate: new Date(parseTanggalLokal(endDate).setHours(23, 59, 59, 999))
-      }
-    : siklusAktif
-
-  const labelPeriodeGaji = `${periodeGaji.startDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })} – ${periodeGaji.endDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}`
-  const totalHariKerjaPeriode = hitungHariKerja(periodeGaji.startDate, periodeGaji.endDate)
-
-  const omsetTokoPeriodeGaji = transaksiList
-    .filter(t => {
-      if ((t.sumber && !t.sumber.includes('Toko')) || !t.tanggal) return false
-      const tglTrx = new Date(t.tanggal)
-      return tglTrx >= periodeGaji.startDate && tglTrx <= periodeGaji.endDate
-    })
-    .reduce((sum, t) => sum + (Number(t.omset) || 0), 0)
-
-  const targetOmsetTercapai = omsetTokoPeriodeGaji >= pengaturanKasir.target_omset_bulanan
 
   const absensiPegawai = absensiList.map(a => {
     const namaAbsen = (a.user || '').toLowerCase().trim()
@@ -176,7 +156,6 @@ function Absensi() {
       (u.nama_lengkap || '').toLowerCase().trim() === namaAbsen ||
       (u.username || '').toLowerCase().trim() === namaAbsen
     )
-
     return {
       ...a,
       rolePegawai: userData ? userData.role : 'Kasir',
@@ -190,15 +169,8 @@ function Absensi() {
       const tglItem = parseTanggalLokal(item.tanggal)
       if (!tglItem) return true
 
-      if (filterWaktu === 'Hari Ini') {
-        return tglItem.toDateString() === hariIni.toDateString()
-      }
-      if (filterWaktu === 'Siklus (15-14)') {
-        return tglItem >= siklusAktif.startDate && tglItem <= siklusAktif.endDate
-      }
-      if (filterWaktu === 'Bulan Ini') {
-        return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
-      }
+      if (filterWaktu === 'Hari Ini') return tglItem.toDateString() === hariIni.toDateString()
+      if (filterWaktu === 'Bulan Ini') return tglItem.getMonth() === hariIni.getMonth() && tglItem.getFullYear() === hariIni.getFullYear()
       if (filterWaktu === 'Pilih Tanggal') {
         if (!startDate && !endDate) return true
         const tTime = tglItem.getTime()
@@ -212,56 +184,111 @@ function Absensi() {
 
   const dataTampil = getFilteredData()
 
-  const rekapGajiKasir = (() => {
-    const mapKasir = {}
+  // Rekap Gaji per Karyawan (Admin & Kasir) sesuai tanggal gajian masing-masing
+  const rekapGajiKaryawan = usersList
+    .filter(u => u.role === 'Admin' || u.role === 'Kasir')
+    .map(u => {
+      const nama = (u.nama_lengkap || u.username || 'Karyawan').trim()
+      const siklus = getSiklusByTanggal(u.tanggal_gajian)
+      const totalHariKerja = hitungHariKerja(siklus.startDate, siklus.endDate)
+      const labelPeriode = `${siklus.startDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })} – ${siklus.endDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}`
 
-    usersList
-      .filter(u => u.role === 'Kasir')
-      .forEach(u => {
-        const nama = (u.nama_lengkap || u.username || 'Kasir').trim()
-        const key = nama.toLowerCase()
-        if (!mapKasir[key]) {
-          mapKasir[key] = { nama, jumlahHadir: 0, jumlahUmCair: 0, totalMenit: 0 }
-        }
-      })
-
-    absensiPegawai
-      .filter(item => {
-        if (item.rolePegawai !== 'Kasir') return false
+      const absenKaryawan = absensiPegawai.filter(item => {
+        if ((item.user || '').trim().toLowerCase() !== nama.toLowerCase()) return false
         const tglItem = parseTanggalLokal(item.tanggal)
         if (!tglItem) return false
-        return tglItem >= periodeGaji.startDate && tglItem <= periodeGaji.endDate
-      })
-      .forEach(item => {
-        const nama = (item.user || 'Kasir').trim()
-        const key = nama.toLowerCase()
-        if (!mapKasir[key]) {
-          mapKasir[key] = { nama, jumlahHadir: 0, jumlahUmCair: 0, totalMenit: 0 }
-        }
-        mapKasir[key].jumlahHadir += 1
-        if (item.uang_makan_cair === true) mapKasir[key].jumlahUmCair += 1
-        if (item.durasi) mapKasir[key].totalMenit += item.durasi.totalMenit
+        return tglItem >= siklus.startDate && tglItem <= siklus.endDate
       })
 
-    return Object.values(mapKasir).map(k => {
-      const porsiGajiPokok = (k.jumlahHadir / totalHariKerjaPeriode) * pengaturanKasir.gaji_pokok_kasir
-      const totalUangMakan = k.jumlahUmCair * pengaturanKasir.uang_makan_harian
-      const bonusOmset = (targetOmsetTercapai && k.jumlahHadir > 0) ? pengaturanKasir.bonus_omset_bulanan : 0
-      const totalGaji = porsiGajiPokok + totalUangMakan + bonusOmset
+      const jumlahHadir = absenKaryawan.length
+      const jumlahUmCair = absenKaryawan.filter(a => a.uang_makan_cair === true).length
+      const totalMenit = absenKaryawan.reduce((sum, a) => sum + (a.durasi ? a.durasi.totalMenit : 0), 0)
+
+      const omsetTokoPeriode = transaksiList
+        .filter(t => {
+          if ((t.sumber && !t.sumber.includes('Toko')) || !t.tanggal) return false
+          const tglTrx = new Date(t.tanggal)
+          return tglTrx >= siklus.startDate && tglTrx <= siklus.endDate
+        })
+        .reduce((sum, t) => sum + (Number(t.omset) || 0), 0)
+
+      const gajiPokokSetting = Number(u.gaji_pokok) || 500000
+      const uangMakanSetting = Number(u.uang_makan) || 15000
+      const bonusSetting = u.bonus_omset !== undefined ? Number(u.bonus_omset) : 100000
+
+      const porsiGajiPokok = (jumlahHadir / totalHariKerja) * gajiPokokSetting
+      const totalUangMakan = jumlahUmCair * uangMakanSetting
+      const targetTercapai = bonusSetting > 0 && omsetTokoPeriode >= pengaturanGlobal.target_omset_bulanan
+      const bonusOmset = (targetTercapai && jumlahHadir > 0) ? bonusSetting : 0
+      const totalGaji = Math.round(porsiGajiPokok + totalUangMakan + bonusOmset)
+
+      const sudahDibayar = pengeluaranList.some(
+        p => p.kategori_pengeluaran === 'Gaji Karyawan' &&
+          (p.karyawan || '').toLowerCase() === nama.toLowerCase() &&
+          p.periode_gaji === labelPeriode
+      )
 
       return {
-        ...k,
-        jam: Math.floor(k.totalMenit / 60),
-        menit: k.totalMenit % 60,
+        id: u.id,
+        nama,
+        role: u.role,
+        tglGajian: siklus.tglGajian,
+        sisaHariGajian: siklus.sisaHariGajian,
+        labelPeriode,
+        totalHariKerja,
+        jumlahHadir,
+        jumlahUmCair,
+        totalMenit,
+        jam: Math.floor(totalMenit / 60),
+        menit: totalMenit % 60,
         porsiGajiPokok,
         totalUangMakan,
         bonusOmset,
-        totalGaji
+        totalGaji,
+        sudahDibayar
       }
     })
-  })()
+    .sort((a, b) => a.sisaHariGajian - b.sisaHariGajian)
 
-  const totalGajiSemuaKasir = rekapGajiKasir.reduce((sum, k) => sum + k.totalGaji, 0)
+  const handleBayarGaji = (k) => {
+    Swal.fire({
+      title: `Bayar Gaji ${k.nama}?`,
+      html: `
+        <div style="text-align:left; font-size:13px; line-height:1.6;">
+          <b>Jabatan:</b> ${k.role}<br/>
+          <b>Periode:</b> ${k.labelPeriode}<br/>
+          <b>Nominal Gaji:</b> <b style="color:#4f46e5; font-size:16px;">Rp ${formatRupiah(k.totalGaji)}</b><br/><br/>
+          Nominal ini akan otomatis dicatat ke <b>Pengeluaran Operasional Toko</b> di halaman Laporan (memotong saldo Dana Operasional Rp 250/ml).
+        </div>
+      `,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#10b981',
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: 'Ya, Bayar & Catat ke Kas Opr!',
+      cancelButtonText: 'Batal'
+    }).then(async (res) => {
+      if (res.isConfirmed) {
+        try {
+          await addDoc(collection(db, 'pengeluaran'), {
+            tanggal: new Date().toISOString(),
+            petugas: userNama,
+            nominal: k.totalGaji,
+            keterangan: `Gaji ${k.role} - ${k.nama} (${k.labelPeriode})`,
+            sumber: 'Operasional Toko',
+            kategori_pengeluaran: 'Gaji Karyawan',
+            karyawan: k.nama,
+            periode_gaji: k.labelPeriode,
+            is_rekapan_shift: true
+          })
+          rekamAktivitas('Bayar Gaji Karyawan', `Membayar gaji ${k.nama} (${k.role}) sebesar Rp ${formatRupiah(k.totalGaji)} dari Kas Operasional`)
+          Swal.fire('Berhasil!', `Gaji ${k.nama} telah dicatat ke Pengeluaran Operasional.`, 'success')
+        } catch (err) {
+          Swal.fire('Gagal', err.message, 'error')
+        }
+      }
+    })
+  }
 
   const getMapLink = (lokasi) => {
     if (!lokasi) return null
@@ -282,7 +309,7 @@ function Absensi() {
           <b>Pegawai:</b> ${absen.user}<br/>
           <b>Tanggal:</b> ${tglLabel}<br/>
           <b>Durasi Kerja:</b> ${infoDurasi}<br/><br/>
-          Status uang makan akan diubah menjadi <b>${statusBaru ? '✅ CAIR' : '❌ TIDAK CAIR'}</b> dan nominal gaji kasir otomatis diperbarui.
+          Status uang makan akan diubah menjadi <b>${statusBaru ? '✅ CAIR' : '❌ TIDAK CAIR'}</b>.
         </div>
       `,
       icon: 'question',
@@ -300,16 +327,9 @@ function Absensi() {
           })
           rekamAktivitas(
             'Ubah Uang Makan Manual',
-            `Owner mengubah status uang makan ${absen.user} (${tglLabel}, durasi ${infoDurasi}) menjadi ${statusBaru ? 'CAIR' : 'TIDAK CAIR'}`
+            `Owner mengubah status uang makan ${absen.user} (${tglLabel}) menjadi ${statusBaru ? 'CAIR' : 'TIDAK CAIR'}`
           )
-          Swal.fire({
-            toast: true,
-            position: 'top-end',
-            icon: 'success',
-            title: statusBaru ? 'Uang makan disetujui (CAIR).' : 'Uang makan dibatalkan.',
-            showConfirmButton: false,
-            timer: 2000
-          })
+          Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: statusBaru ? 'Uang makan disetujui.' : 'Uang makan dibatalkan.', showConfirmButton: false, timer: 2000 })
         } catch (error) {
           Swal.fire('Gagal', error.message, 'error')
         }
@@ -345,10 +365,10 @@ function Absensi() {
           <button onClick={() => navigate('/dashboard')} className="bg-slate-800 hover:bg-slate-700 p-2 rounded-full transition-colors shrink-0 border border-slate-700 shadow-sm">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
           </button>
-          <h1 className="text-xl font-bold tracking-wide">Absensi & Gaji Kasir</h1>
+          <h1 className="text-xl font-bold tracking-wide">Absensi & Penggajian</h1>
         </div>
         <div className="flex bg-white/10 rounded-xl p-1 shadow-inner overflow-x-auto w-full sm:w-auto border border-slate-700 gap-1">
-          {['Hari Ini', 'Siklus (15-14)', 'Bulan Ini', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
+          {['Hari Ini', 'Bulan Ini', 'Semua Waktu', 'Pilih Tanggal'].map(w => (
             <button
               key={w}
               onClick={() => setFilterWaktu(w)}
@@ -375,53 +395,37 @@ function Absensi() {
       )}
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
-        <div className="max-w-6xl mx-auto space-y-4">
-          <div className={`p-4 rounded-2xl border-2 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 ${targetOmsetTercapai ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-indigo-100'}`}>
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">
-                Periode Gaji Kasir: <span className="text-indigo-700">{labelPeriodeGaji}</span> ({totalHariKerjaPeriode} Hari Kerja)
-              </p>
-              <p className={`text-sm font-black mt-0.5 ${targetOmsetTercapai ? 'text-emerald-700' : 'text-indigo-800'}`}>
-                {targetOmsetTercapai
-                  ? `🎉 Target Omzet Toko Tercapai! Bonus Rp ${formatRupiah(pengaturanKasir.bonus_omset_bulanan)}/kasir cair.`
-                  : `Omzet Toko kurang Rp ${formatRupiah(pengaturanKasir.target_omset_bulanan - omsetTokoPeriodeGaji)} lagi dari target Rp ${formatRupiah(pengaturanKasir.target_omset_bulanan)}.`}
-              </p>
-            </div>
-            <div className="flex gap-4 sm:gap-6 border-t md:border-0 border-slate-200 pt-2 md:pt-0">
-              <div>
-                <p className="text-[9px] font-bold text-slate-400 uppercase">Omzet Gabungan Toko</p>
-                <p className={`text-lg font-black ${targetOmsetTercapai ? 'text-emerald-600' : 'text-indigo-600'}`}>
-                  Rp {formatRupiah(omsetTokoPeriodeGaji)}
-                </p>
-              </div>
-              <div className="border-l border-slate-200 pl-4 sm:pl-6">
-                <p className="text-[9px] font-bold text-slate-400 uppercase">Total Gaji Semua Kasir</p>
-                <p className="text-lg font-black text-slate-800">
-                  Rp {formatRupiah(totalGajiSemuaKasir)}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {rekapGajiKasir.length > 0 && (
+        <div className="max-w-6xl mx-auto space-y-5">
+          {/* KARTU GAJI PER KARYAWAN (TANGGAL GAJIAN MASING-MASING) */}
+          {rekapGajiKaryawan.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {rekapGajiKasir.map(k => (
-                <div key={k.nama} className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
-                  <div className="flex justify-between items-start border-b border-slate-100 pb-3">
+              {rekapGajiKaryawan.map(k => (
+                <div key={k.id} className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
+                  <div className="flex justify-between items-start border-b border-slate-100 pb-3 gap-2">
                     <div>
-                      <h4 className="font-black text-slate-800 text-base">👤 {k.nama}</h4>
-                      <p className="text-[10px] font-bold text-slate-400 mt-0.5">
-                        ⏱️ Total Durasi: <span className="text-slate-600">{k.totalMenit > 0 ? `${k.jam} jam ${k.menit} menit` : '0 jam 0 menit'}</span>
+                      <div className="flex items-center gap-2">
+                        <h4 className="font-black text-slate-800 text-base">👤 {k.nama}</h4>
+                        <span className={`text-[9px] font-black px-2 py-0.5 rounded uppercase ${k.role === 'Admin' ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                          {k.role}
+                        </span>
+                      </div>
+                      <p className="text-[10px] font-bold text-slate-400 mt-1">
+                        📅 Siklus: <span className="text-slate-600">{k.labelPeriode}</span>
+                      </p>
+                      <p className="text-[10px] font-bold text-slate-400">
+                        ⏱️ Durasi: <span className="text-slate-600">{k.totalMenit > 0 ? `${k.jam} jam ${k.menit} menit` : '0 jam 0 menit'}</span>
                       </p>
                     </div>
-                    <span className="text-[10px] font-black bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full border border-indigo-100">
-                      Hadir {k.jumlahHadir}/{totalHariKerjaPeriode} hr
-                    </span>
+                    <div className="text-right shrink-0">
+                      <span className={`text-[10px] font-black px-2.5 py-1 rounded-full border inline-block ${k.sisaHariGajian <= 3 ? 'bg-red-50 text-red-600 border-red-200 animate-pulse' : 'bg-indigo-50 text-indigo-700 border-indigo-100'}`}>
+                        {k.sisaHariGajian === 0 ? '🎉 Gajian Hari Ini' : `Gajian Tgl ${k.tglGajian} (${k.sisaHariGajian} hr)`}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="space-y-1.5 text-xs">
                     <div className="flex justify-between items-center">
-                      <span className="font-bold text-slate-500">Gaji Pokok ({k.jumlahHadir}/{totalHariKerjaPeriode} hr)</span>
+                      <span className="font-bold text-slate-500">Gaji Pokok ({k.jumlahHadir}/{k.totalHariKerja} hr)</span>
                       <span className="font-black text-slate-800">Rp {formatRupiah(k.porsiGajiPokok)}</span>
                     </div>
                     <div className="flex justify-between items-center">
@@ -436,22 +440,38 @@ function Absensi() {
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-dashed border-slate-200 flex justify-between items-center bg-indigo-50/60 -mx-4 -mb-4 sm:-mx-5 sm:-mb-5 px-4 sm:px-5 py-3 rounded-b-2xl">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-indigo-900">Gaji Dibayarkan</span>
-                    <span className="text-xl font-black text-indigo-700">Rp {formatRupiah(k.totalGaji)}</span>
+                  <div className="pt-3 border-t border-dashed border-slate-200 flex justify-between items-center gap-3 bg-indigo-50/60 -mx-4 -mb-4 sm:-mx-5 sm:-mb-5 px-4 sm:px-5 py-3 rounded-b-2xl">
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-indigo-900 block">Gaji Dibayarkan</span>
+                      <span className="text-xl font-black text-indigo-700">Rp {formatRupiah(k.totalGaji)}</span>
+                    </div>
+                    {k.sudahDibayar ? (
+                      <span className="bg-emerald-100 text-emerald-700 border border-emerald-300 px-3 py-2 rounded-xl text-xs font-black">
+                        ✅ Sudah Dibayar
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => handleBayarGaji(k)}
+                        disabled={k.totalGaji <= 0}
+                        className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md transition-colors"
+                      >
+                        💸 Bayar Gaji
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[65vh] animate-in fade-in slide-in-from-bottom-4">
+          {/* TABEL ABSENSI & GPS */}
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[60vh]">
             <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row justify-between sm:items-center gap-1 shrink-0">
               <h3 className="font-bold text-slate-800 flex items-center gap-2">
                 <span>🏪</span> Tabel Absensi & GPS ({dataTampil.length} Rekord)
               </h3>
               <p className="text-[10px] font-bold text-slate-400">
-                💡 Klik status Uang Makan untuk ubah manual (Minimal {pengaturanKasir.min_jam_kerja_kasir} jam/hari)
+                💡 Klik status Uang Makan untuk ubah manual (Minimal {pengaturanGlobal.min_jam_kerja_kasir} jam/hari)
               </p>
             </div>
 
@@ -476,7 +496,7 @@ function Absensi() {
                     <tr><td colSpan={8} className="p-10 text-center text-slate-400 font-bold">Tidak ada data absensi untuk periode ini.</td></tr>
                   ) : (
                     dataTampil.map((absen, idx) => {
-                      const minMenit = (Number(pengaturanKasir.min_jam_kerja_kasir) || 8) * 60
+                      const minMenit = (Number(pengaturanGlobal.min_jam_kerja_kasir) || 8) * 60
                       const memenuhiJam = absen.durasi && absen.durasi.totalMenit >= minMenit
 
                       return (
