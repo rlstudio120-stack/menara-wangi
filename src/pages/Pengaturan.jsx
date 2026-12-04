@@ -18,7 +18,7 @@ function Pengaturan() {
 
     limit_stok_kritis_bibit: 10,
     limit_stok_kritis_botol: 10,
-    kelipatan_poin_ml: 10,
+    kelipatan_poin_rp: 10000,
     uang_makan_harian: 15000,
     bonus_full_bulanan: 50000,
     min_jam_kerja_kasir: 6,
@@ -77,7 +77,7 @@ function Pengaturan() {
 
       if (docPoin.exists()) {
         const p = docPoin.data()
-        dataBaru.kelipatan_poin_ml = p.kelipatan_poin_ml || 10
+        dataBaru.kelipatan_poin_rp = Number(p.kelipatan_poin_rp) || 10000
         dataBaru.botol_bonus_id = p.botol_bonus_id || ''
         dataBaru.botol_bonus_nama = p.botol_bonus_nama || ''
       }
@@ -190,7 +190,7 @@ function Pengaturan() {
       })
 
       await setDoc(doc(db, 'pengaturan', 'poin'), {
-        kelipatan_poin_ml: Number(form.kelipatan_poin_ml),
+        kelipatan_poin_rp: Number(form.kelipatan_poin_rp) || 10000,
         botol_bonus_id: form.botol_bonus_id,
         botol_bonus_nama: form.botol_bonus_nama
       })
@@ -327,11 +327,19 @@ function Pengaturan() {
               <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
                 <h3 className="text-xs font-black text-emerald-900 uppercase mb-3 border-b border-emerald-200 pb-2">Aturan Poin Member</h3>
                 <div className="mb-3">
-                  <label className="block text-[10px] font-bold text-emerald-800 mb-1">Syarat 1 Poin (ml Bibit)</label>
-                  <div className="flex items-center gap-3">
-                    <input type="number" value={form.kelipatan_poin_ml} onChange={e => setForm({ ...form, kelipatan_poin_ml: e.target.value })} className="w-24 bg-white border border-emerald-300 p-2 rounded-lg font-black text-emerald-800 text-center" />
-                    <span className="text-xs font-bold text-emerald-800">ml Bibit = 1 Poin</span>
+                  <label className="block text-[10px] font-bold text-emerald-800 mb-1">Syarat 1 Poin (Khusus Pembelian / Isi Ulang Bibit)</label>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-black text-emerald-800">Rp</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={form.kelipatan_poin_rp.toLocaleString('id-ID')}
+                      onChange={e => fnNum(e.target.value, 'kelipatan_poin_rp')}
+                      className="w-28 bg-white border border-emerald-300 p-2 rounded-lg font-black text-emerald-800 text-center"
+                    />
+                    <span className="text-xs font-bold text-emerald-800">Bibit = 1 Poin</span>
                   </div>
+                  <p className="text-[9px] font-bold text-emerald-700 mt-1">*Botol dan item bonus tidak dihitung poin.</p>
                 </div>
                 <div className="relative">
                   <label className="block text-[10px] font-bold text-emerald-800 mb-1">Botol Default Penukaran 10 Poin</label>

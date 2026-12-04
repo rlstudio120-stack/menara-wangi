@@ -25,7 +25,7 @@ function Laporan() {
   const [formOpr, setFormOpr] = useState({ nominal: '', keterangan: '' })
 
   const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Menara Wangi', no_wa: '', ukuran_kertas: '58mm' })
-  const [pengaturanPoin, setPengaturanPoin] = useState({ kelipatan_poin_ml: 10 })
+  const [pengaturanPoin, setPengaturanPoin] = useState({ kelipatan_poin_rp: 10000 })
 
   const [filterWaktu, setFilterWaktu] = useState('Bulan Ini')
   const [startDate, setStartDate] = useState('')
@@ -57,7 +57,7 @@ function Laporan() {
       }
       const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
       if (docPoin.exists()) {
-        setPengaturanPoin({ kelipatan_poin_ml: docPoin.data().kelipatan_poin_ml || 10 })
+        setPengaturanPoin({ kelipatan_poin_rp: Number(docPoin.data().kelipatan_poin_rp) || 10000 })
       }
     }
     fetchToko()
@@ -395,7 +395,16 @@ function Laporan() {
             const totalCairanBibit = (trx.items || [])
               .filter(i => i.kategori === 'Bibit' && !i.isBonus)
               .reduce((sum, i) => sum + (Number(String(i.qty).replace(',', '.')) || 0), 0)
-            const poinDidapat = Math.floor(totalCairanBibit / (pengaturanPoin.kelipatan_poin_ml || 10))
+            let poinDidapat = 0
+            if (trx.poin_didapat !== undefined) {
+              poinDidapat = Number(trx.poin_didapat) || 0
+            } else {
+              const totalNominalBibit = (trx.items || [])
+                .filter(i => i.kategori === 'Bibit' && !i.isBonus)
+                .reduce((sum, i) => sum + ((Number(i.jual) || 0) * (Number(String(i.qty).replace(',', '.')) || 0)), 0)
+              const nominalSetelahDiskon = Math.round(totalNominalBibit * (1 - ((Number(trx.diskon_persen) || 0) / 100)))
+              poinDidapat = Math.floor(nominalSetelahDiskon / (pengaturanPoin.kelipatan_poin_rp || 10000))
+            }
             const poinDipakai = trx.poin_dipakai || 0
 
             const qPelanggan = query(collection(db, 'pelanggan'), where('nama', '==', trx.pelanggan))

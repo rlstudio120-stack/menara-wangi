@@ -26,9 +26,9 @@ function POS() {
   })
 
   const [pengaturanPoin, setPengaturanPoin] = useState({
-    kelipatan_poin_ml: 10,
-    botol_bonus_id: '',
-    botol_bonus_nama: ''
+  kelipatan_poin_rp: 10000,
+  botol_bonus_id: '',
+  botol_bonus_nama: ''
   })
 
   const [kategoriAktif, setKategoriAktif] = useState('Semua')
@@ -100,7 +100,7 @@ function POS() {
       if (docSnap.exists()) {
         const data = docSnap.data()
         setPengaturanPoin({
-          kelipatan_poin_ml: data.kelipatan_poin_ml || 10,
+          kelipatan_poin_rp: Number(data.kelipatan_poin_rp) || 10000,
           botol_bonus_id: data.botol_bonus_id || '',
           botol_bonus_nama: data.botol_bonus_nama || ''
         })
@@ -376,7 +376,14 @@ function POS() {
   const labaKotor = grandTotal - totalModal
   const labaBersihFinal = labaKotor - totalUp
 
-  const poinDidapat = Math.floor(totalCairanBibit / pengaturanPoin.kelipatan_poin_ml)
+  const totalNominalBibit = Math.round(
+  keranjang
+    .filter(i => i.kategori === 'Bibit' && !i.isBonus)
+    .reduce((sum, i) => sum + ((Number(i.jual) || 0) * parseQty(i.qty)), 0)
+  )
+  const nominalBibitSetelahDiskon = Math.round(totalNominalBibit * (1 - (persenAktif / 100)))
+  const kelipatanPoinRp = Number(pengaturanPoin.kelipatan_poin_rp) || 10000
+  const poinDidapat = kelipatanPoinRp > 0 ? Math.floor(nominalBibitSetelahDiskon / kelipatanPoinRp) : 0
   const poinTersedia = (pelangganTerpilih?.poin || 0) - poinDigunakan
 
   const tambahKeKeranjang = (produk) => {
@@ -649,6 +656,7 @@ function POS() {
         diskon: nominalDiskon,
         diskon_persen: persenAktif,
         poin_dipakai: poinDigunakan,
+        poin_didapat: poinDidapat,
         pelanggan: pelangganTerpilih ? pelangganTerpilih.nama : 'Umum',
         items: keranjangFinal,
         is_rekapan_shift: false,
@@ -1112,7 +1120,7 @@ function POS() {
                   )}
                 </div>
                 <p className="text-[9px] font-bold text-emerald-600 mt-1.5 pt-1.5 border-t border-emerald-200/50">
-                  + Mendapat <b className="text-emerald-800">{poinDidapat} Poin</b> dari pembelian {totalCairanBibit}ml bibit ini.
+                  + Mendapat <b className="text-emerald-800">{poinDidapat} Poin</b> dari bibit Rp {nominalBibitSetelahDiskon.toLocaleString('id-ID')} (botol tidak dihitung).
                 </p>
               </div>
             )}
