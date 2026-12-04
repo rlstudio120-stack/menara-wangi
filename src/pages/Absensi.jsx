@@ -12,12 +12,21 @@ function Absensi() {
 
   const [absensiList, setAbsensiList] = useState([])
   const [usersList, setUsersList] = useState([])
-  const [transaksiList, setTransaksiList] = useState([])
   const [pengeluaranList, setPengeluaranList] = useState([])
 
   const [pengaturanGlobal, setPengaturanGlobal] = useState({
-    target_omset_bulanan: 15000000,
-    min_jam_kerja_kasir: 8
+    uang_makan_harian: 15000,
+    bonus_full_bulanan: 50000,
+    min_jam_kerja_kasir: 6
+  })
+
+  const [shiftConfig, setShiftConfig] = useState({
+    shift1_mulai: '08:00',
+    shift1_selesai: '14:30',
+    shift2_mulai: '14:30',
+    shift2_selesai: '21:00',
+    anggota_shift1: [],
+    anggota_shift2: []
   })
 
   const [filterWaktu, setFilterWaktu] = useState('Hari Ini')
@@ -31,12 +40,27 @@ function Absensi() {
       if (docKasir.exists()) {
         const kd = docKasir.data()
         setPengaturanGlobal({
-          target_omset_bulanan: kd.target_omset_bulanan || 15000000,
-          min_jam_kerja_kasir: kd.min_jam_kerja_kasir || 8
+          uang_makan_harian: kd.uang_makan_harian !== undefined ? Number(kd.uang_makan_harian) : 15000,
+          bonus_full_bulanan: kd.bonus_full_bulanan !== undefined ? Number(kd.bonus_full_bulanan) : 50000,
+          min_jam_kerja_kasir: kd.min_jam_kerja_kasir || 6
         })
       }
     }
     fetchPengaturan()
+
+    const unsubShift = onSnapshot(doc(db, 'pengaturan', 'shift'), (docSnap) => {
+      if (docSnap.exists()) {
+        const sd = docSnap.data()
+        setShiftConfig({
+          shift1_mulai: sd.shift1_mulai || '08:00',
+          shift1_selesai: sd.shift1_selesai || '14:30',
+          shift2_mulai: sd.shift2_mulai || '14:30',
+          shift2_selesai: sd.shift2_selesai || '21:00',
+          anggota_shift1: sd.anggota_shift1 || [],
+          anggota_shift2: sd.anggota_shift2 || []
+        })
+      }
+    })
 
     const qAbsen = query(collection(db, 'absensi'), orderBy('tanggal', 'desc'))
     const unsubAbsen = onSnapshot(qAbsen, (snapshot) => {
@@ -48,18 +72,14 @@ function Absensi() {
       setUsersList(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })))
     })
 
-    const unsubTrx = onSnapshot(collection(db, 'transaksi'), (snapshot) => {
-      setTransaksiList(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })))
-    })
-
     const unsubPeng = onSnapshot(collection(db, 'pengeluaran'), (snapshot) => {
       setPengeluaranList(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })))
     })
 
     return () => {
+      unsubShift()
       unsubAbsen()
       unsubUsers()
-      unsubTrx()
       unsubPeng()
     }
   }, [])
@@ -117,15 +137,11 @@ function Absensi() {
     return { startDate: start, endDate: end, sisaHariGajian, tglGajian }
   }
 
-  const hitungHariKerja = (start, end) => {
-    let workingDays = 0
-    const currentDate = new Date(start.getFullYear(), start.getMonth(), start.getDate())
-    const lastDate = new Date(end.getFullYear(), end.getMonth(), end.getDate())
-    while (currentDate <= lastDate) {
-      if (currentDate.getDay() !== 0) workingDays++
-      currentDate.setDate(currentDate.getDate() + 1)
-    }
-    return Math.max(workingDays, 1)
+  const hitungHariKalender = (start, end) => {
+    const s = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+    const e = new Date(end.getFullYear(), end.getMonth(), end.getDate())
+    if (e < s) return 0
+    return Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1
   }
 
   const parseWaktuKeMenit = (waktuStr) => {
@@ -184,13 +200,16 @@ function Absensi() {
 
   const dataTampil = getFilteredData()
 
-  // Rekap Gaji per Karyawan (Admin & Kasir) sesuai tanggal gajian masing-masing
+  const dLocal = new Date()
+  const kemarin = new Date(dLocal.getFullYear(), dLocal.getMonth(), dLocal.getDate() - 1, 23, 59, 59, 999)
+
+  // Rekap Gaji per Karyawan (Admin & Kasir)
   const rekapGajiKaryawan = usersList
     .filter(u => u.role === 'Admin' || u.role === 'Kasir')
     .map(u => {
       const nama = (u.nama_lengkap || u.username || 'Karyawan').trim()
       const siklus = getSiklusByTanggal(u.tanggal_gajian)
-      const totalHariKerja = hitungHariKerja(siklus.startDate, siklus.endDate)
+      const totalHariSiklus = hitungHariKalender(siklus.startDate, siklus.endDate)
       const labelPeriode = `${siklus.startDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })} – ${siklus.endDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}`
 
       const absenKaryawan = absensiPegawai.filter(item => {
@@ -200,27 +219,37 @@ function Absensi() {
         return tglItem >= siklus.startDate && tglItem <= siklus.endDate
       })
 
-      const jumlahHadir = absenKaryawan.length
+      const batasCekAbsen = kemarin < siklus.endDate ? kemarin : siklus.endDate
+      const hariWajibLewat = hitungHariKalender(siklus.startDate, batasCekAbsen)
+
+      const tanggalHadirLewat = new Set(
+        absenKaryawan
+          .filter(a => {
+            const tgl = parseTanggalLokal(a.tanggal)
+            return tgl && tgl <= batasCekAbsen
+          })
+          .map(a => a.tanggal)
+      )
+      const hariTidakMasuk = Math.max(0, hariWajibLewat - tanggalHadirLewat.size)
+
+      const jumlahHadir = new Set(absenKaryawan.map(a => a.tanggal)).size
       const jumlahUmCair = absenKaryawan.filter(a => a.uang_makan_cair === true).length
       const totalMenit = absenKaryawan.reduce((sum, a) => sum + (a.durasi ? a.durasi.totalMenit : 0), 0)
 
-      const omsetTokoPeriode = transaksiList
-        .filter(t => {
-          if ((t.sumber && !t.sumber.includes('Toko')) || !t.tanggal) return false
-          const tglTrx = new Date(t.tanggal)
-          return tglTrx >= siklus.startDate && tglTrx <= siklus.endDate
-        })
-        .reduce((sum, t) => sum + (Number(t.omset) || 0), 0)
+      const gajiPokokSetting = Number(u.gaji_pokok) || 1000000
+      const potonganPerHari = u.potongan_per_hari !== undefined ? Number(u.potongan_per_hari) : 35000
 
-      const gajiPokokSetting = Number(u.gaji_pokok) || 500000
-      const uangMakanSetting = Number(u.uang_makan) || 15000
-      const bonusSetting = u.bonus_omset !== undefined ? Number(u.bonus_omset) : 100000
+      const totalPotongan = hariTidakMasuk * potonganPerHari
+      const totalUangMakan = jumlahUmCair * pengaturanGlobal.uang_makan_harian
+      const dapatBonusFull = hariTidakMasuk === 0 && jumlahHadir > 0
+      const bonusFull = dapatBonusFull ? pengaturanGlobal.bonus_full_bulanan : 0
+      const totalGaji = Math.max(0, Math.round(gajiPokokSetting - totalPotongan + totalUangMakan + bonusFull))
 
-      const porsiGajiPokok = (jumlahHadir / totalHariKerja) * gajiPokokSetting
-      const totalUangMakan = jumlahUmCair * uangMakanSetting
-      const targetTercapai = bonusSetting > 0 && omsetTokoPeriode >= pengaturanGlobal.target_omset_bulanan
-      const bonusOmset = (targetTercapai && jumlahHadir > 0) ? bonusSetting : 0
-      const totalGaji = Math.round(porsiGajiPokok + totalUangMakan + bonusOmset)
+      const shiftLabel = shiftConfig.anggota_shift1.includes(u.id)
+        ? `Shift 1 (${shiftConfig.shift1_mulai}-${shiftConfig.shift1_selesai})`
+        : shiftConfig.anggota_shift2.includes(u.id)
+          ? `Shift 2 (${shiftConfig.shift2_mulai}-${shiftConfig.shift2_selesai})`
+          : 'Belum di-set'
 
       const sudahDibayar = pengeluaranList.some(
         p => p.kategori_pengeluaran === 'Gaji Karyawan' &&
@@ -232,18 +261,23 @@ function Absensi() {
         id: u.id,
         nama,
         role: u.role,
+        shiftLabel,
         tglGajian: siklus.tglGajian,
         sisaHariGajian: siklus.sisaHariGajian,
         labelPeriode,
-        totalHariKerja,
+        totalHariSiklus,
         jumlahHadir,
+        hariTidakMasuk,
         jumlahUmCair,
         totalMenit,
         jam: Math.floor(totalMenit / 60),
         menit: totalMenit % 60,
-        porsiGajiPokok,
+        gajiPokokSetting,
+        potonganPerHari,
+        totalPotongan,
         totalUangMakan,
-        bonusOmset,
+        bonusFull,
+        dapatBonusFull,
         totalGaji,
         sudahDibayar
       }
@@ -258,7 +292,7 @@ function Absensi() {
           <b>Jabatan:</b> ${k.role}<br/>
           <b>Periode:</b> ${k.labelPeriode}<br/>
           <b>Nominal Gaji:</b> <b style="color:#4f46e5; font-size:16px;">Rp ${formatRupiah(k.totalGaji)}</b><br/><br/>
-          Nominal ini akan otomatis dicatat ke <b>Pengeluaran Operasional Toko</b> di halaman Laporan (memotong saldo Dana Operasional Rp 250/ml).
+          Nominal ini akan otomatis dicatat ke <b>Pengeluaran Operasional Toko</b> di halaman Laporan.
         </div>
       `,
       icon: 'question',
@@ -325,10 +359,7 @@ function Absensi() {
             uang_makan_cair: statusBaru,
             uang_makan_manual: true
           })
-          rekamAktivitas(
-            'Ubah Uang Makan Manual',
-            `Owner mengubah status uang makan ${absen.user} (${tglLabel}) menjadi ${statusBaru ? 'CAIR' : 'TIDAK CAIR'}`
-          )
+          rekamAktivitas('Ubah Uang Makan Manual', `Owner mengubah status uang makan ${absen.user} (${tglLabel}) menjadi ${statusBaru ? 'CAIR' : 'TIDAK CAIR'}`)
           Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: statusBaru ? 'Uang makan disetujui.' : 'Uang makan dibatalkan.', showConfirmButton: false, timer: 2000 })
         } catch (error) {
           Swal.fire('Gagal', error.message, 'error')
@@ -396,20 +427,20 @@ function Absensi() {
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50/50">
         <div className="max-w-6xl mx-auto space-y-5">
-          {/* KARTU GAJI PER KARYAWAN (TANGGAL GAJIAN MASING-MASING) */}
           {rekapGajiKaryawan.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {rekapGajiKaryawan.map(k => (
                 <div key={k.id} className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
                   <div className="flex justify-between items-start border-b border-slate-100 pb-3 gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-black text-slate-800 text-base">👤 {k.nama}</h4>
                         <span className={`text-[9px] font-black px-2 py-0.5 rounded uppercase ${k.role === 'Admin' ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700'}`}>
                           {k.role}
                         </span>
                       </div>
-                      <p className="text-[10px] font-bold text-slate-400 mt-1">
+                      <p className="text-[10px] font-bold text-indigo-600 mt-1">⏰ {k.shiftLabel}</p>
+                      <p className="text-[10px] font-bold text-slate-400">
                         📅 Siklus: <span className="text-slate-600">{k.labelPeriode}</span>
                       </p>
                       <p className="text-[10px] font-bold text-slate-400">
@@ -425,17 +456,21 @@ function Absensi() {
 
                   <div className="space-y-1.5 text-xs">
                     <div className="flex justify-between items-center">
-                      <span className="font-bold text-slate-500">Gaji Pokok ({k.jumlahHadir}/{k.totalHariKerja} hr)</span>
-                      <span className="font-black text-slate-800">Rp {formatRupiah(k.porsiGajiPokok)}</span>
+                      <span className="font-bold text-slate-500">Gaji Pokok ({k.jumlahHadir}/{k.totalHariSiklus} hr hadir)</span>
+                      <span className="font-black text-slate-800">Rp {formatRupiah(k.gajiPokokSetting)}</span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="font-bold text-slate-500">Uang Makan ({k.jumlahUmCair}/{k.jumlahHadir} hr cair)</span>
-                      <span className="font-black text-emerald-700">Rp {formatRupiah(k.totalUangMakan)}</span>
+                      <span className="font-bold text-rose-600">Potongan Tidak Masuk ({k.hariTidakMasuk} hr × Rp {formatRupiah(k.potonganPerHari)})</span>
+                      <span className="font-black text-rose-600">-Rp {formatRupiah(k.totalPotongan)}</span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="font-bold text-slate-500">Bonus Omzet Toko</span>
-                      <span className={`font-black ${k.bonusOmset > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                        {k.bonusOmset > 0 ? `+Rp ${formatRupiah(k.bonusOmset)}` : 'Rp 0'}
+                      <span className="font-bold text-slate-500">Uang Makan ({k.jumlahUmCair} hr cair)</span>
+                      <span className="font-black text-emerald-700">+Rp {formatRupiah(k.totalUangMakan)}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold text-slate-500">Bonus Masuk Full 1 Bulan</span>
+                      <span className={`font-black ${k.dapatBonusFull ? 'text-emerald-600' : 'text-slate-400'}`}>
+                        {k.dapatBonusFull ? `+Rp ${formatRupiah(k.bonusFull)}` : 'Rp 0'}
                       </span>
                     </div>
                   </div>
@@ -471,7 +506,7 @@ function Absensi() {
                 <span>🏪</span> Tabel Absensi & GPS ({dataTampil.length} Rekord)
               </h3>
               <p className="text-[10px] font-bold text-slate-400">
-                💡 Klik status Uang Makan untuk ubah manual (Minimal {pengaturanGlobal.min_jam_kerja_kasir} jam/hari)
+                💡 Klik status Uang Makan untuk ubah manual (Minimal {pengaturanGlobal.min_jam_kerja_kasir} jam/shift)
               </p>
             </div>
 
@@ -496,7 +531,7 @@ function Absensi() {
                     <tr><td colSpan={8} className="p-10 text-center text-slate-400 font-bold">Tidak ada data absensi untuk periode ini.</td></tr>
                   ) : (
                     dataTampil.map((absen, idx) => {
-                      const minMenit = (Number(pengaturanGlobal.min_jam_kerja_kasir) || 8) * 60
+                      const minMenit = (Number(pengaturanGlobal.min_jam_kerja_kasir) || 6) * 60
                       const memenuhiJam = absen.durasi && absen.durasi.totalMenit >= minMenit
 
                       return (
@@ -506,7 +541,7 @@ function Absensi() {
                           </td>
                           <td className="p-4">
                             <p className="font-black text-slate-800">{absen.user}</p>
-                            <p className="text-[9px] font-bold text-slate-400 uppercase">{absen.rolePegawai}</p>
+                            <p className="text-[9px] font-bold text-slate-400 uppercase">{absen.rolePegawai} {absen.shift ? `• ${absen.shift}` : ''}</p>
                           </td>
                           <td className="p-4 text-center font-black text-blue-600 text-lg bg-blue-50/30">
                             {absen.waktu_masuk || '--:--'}

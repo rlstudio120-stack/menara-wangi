@@ -27,9 +27,8 @@ function ManajemenAkun() {
     role: 'Kasir',
     status: 'Aktif',
     tanggal_gajian: 1,
-    gaji_pokok: 500000,
-    uang_makan: 15000,
-    bonus_omset: 100000
+    gaji_pokok: 1000000,
+    potongan_per_hari: 35000
   })
 
   useEffect(() => {
@@ -65,9 +64,8 @@ function ManajemenAkun() {
       role: 'Kasir',
       status: 'Aktif',
       tanggal_gajian: 1,
-      gaji_pokok: 500000,
-      uang_makan: 15000,
-      bonus_omset: 100000
+      gaji_pokok: 1000000,
+      potongan_per_hari: 35000
     })
     setShowModal(true)
   }
@@ -83,9 +81,8 @@ function ManajemenAkun() {
       role: user.role,
       status: user.status,
       tanggal_gajian: Number(user.tanggal_gajian) || 1,
-      gaji_pokok: Number(user.gaji_pokok) || 500000,
-      uang_makan: Number(user.uang_makan) || 15000,
-      bonus_omset: user.bonus_omset !== undefined ? Number(user.bonus_omset) : 100000
+      gaji_pokok: Number(user.gaji_pokok) || 1000000,
+      potongan_per_hari: user.potongan_per_hari !== undefined ? Number(user.potongan_per_hari) : 35000
     })
     setShowModal(true)
   }
@@ -97,8 +94,7 @@ function ManajemenAkun() {
       ? {
           tanggal_gajian: Math.min(28, Math.max(1, Number(form.tanggal_gajian) || 1)),
           gaji_pokok: Number(form.gaji_pokok) || 0,
-          uang_makan: Number(form.uang_makan) || 0,
-          bonus_omset: Number(form.bonus_omset) || 0
+          potongan_per_hari: Number(form.potongan_per_hari) || 0
         }
       : {}
 
@@ -202,27 +198,25 @@ function ManajemenAkun() {
         <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {isSuperAdmin ? (
             <div className="bg-gradient-to-br from-slate-800 to-slate-900 rounded-2xl shadow-sm border border-slate-700 p-5 flex flex-col justify-between text-white relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500 opacity-20 rounded-full blur-2xl transform translate-x-1/2 -translate-y-1/2"></div>
               <div className="flex justify-between items-start mb-4 relative z-10">
                 <div>
                   <span className="bg-blue-500 text-white text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider mb-2 inline-block">Developer Sistem</span>
                   <h3 className="font-black text-xl">Super Admin</h3>
                 </div>
-                <span className="text-4xl drop-shadow-lg">💻</span>
+                <span className="text-4xl">💻</span>
               </div>
-              <p className="text-xs text-slate-300 font-bold bg-slate-800/80 p-2.5 rounded-lg border border-slate-700 relative z-10">*Akun Anda (Developer) memiliki akses mutlak untuk membuat atau mengedit klien (Owner).</p>
+              <p className="text-xs text-slate-300 font-bold bg-slate-800/80 p-2.5 rounded-lg border border-slate-700">*Akun Developer memiliki akses penuh untuk membuat Owner.</p>
             </div>
           ) : (
             <div className="bg-gradient-to-br from-amber-500 to-amber-700 rounded-2xl shadow-sm border border-amber-600 p-5 flex flex-col justify-between text-white relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-yellow-300 opacity-20 rounded-full blur-2xl transform translate-x-1/2 -translate-y-1/2"></div>
               <div className="flex justify-between items-start mb-4 relative z-10">
                 <div>
-                  <span className="bg-amber-900/50 text-amber-100 text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider mb-2 inline-block backdrop-blur-sm border border-amber-400/30">Pemilik Bisnis</span>
+                  <span className="bg-amber-900/50 text-amber-100 text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider mb-2 inline-block">Pemilik Bisnis</span>
                   <h3 className="font-black text-xl">Owner Sistem</h3>
                 </div>
-                <span className="text-4xl drop-shadow-lg transform -rotate-12">👑</span>
+                <span className="text-4xl">👑</span>
               </div>
-              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50 relative z-10">*Anda adalah Owner. Atur akun Admin & Kasir beserta tanggal gajian dan nominal gajinya di sini.</p>
+              <p className="text-xs text-amber-50 font-bold bg-amber-900/40 p-2.5 rounded-lg border border-amber-500/50">*Atur gaji pokok, potongan absen/hari, dan tanggal gajian masing-masing karyawan sesuai lama mengabdi.</p>
             </div>
           )}
 
@@ -250,11 +244,11 @@ function ManajemenAkun() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400 font-bold">💵 Gaji Pokok</span>
-                      <span className="font-black text-slate-700">Rp {formatRupiah(user.gaji_pokok || 500000)}</span>
+                      <span className="font-black text-slate-700">Rp {formatRupiah(user.gaji_pokok || 1000000)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400 font-bold">🍚 Uang Makan</span>
-                      <span className="font-bold text-emerald-700">Rp {formatRupiah(user.uang_makan || 15000)}/hr</span>
+                      <span className="text-slate-400 font-bold">📉 Potongan Tidak Masuk</span>
+                      <span className="font-bold text-rose-600">-Rp {formatRupiah(user.potongan_per_hari || 0)}/hr</span>
                     </div>
                   </div>
                 )}
@@ -339,14 +333,9 @@ function ManajemenAkun() {
                       <input type="text" inputMode="numeric" value={form.gaji_pokok.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'gaji_pokok')} className="w-full bg-slate-50 border p-2.5 rounded-xl font-black text-slate-800" />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Uang Makan / Hr (Rp)</label>
-                      <input type="text" inputMode="numeric" value={form.uang_makan.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'uang_makan')} className="w-full bg-slate-50 border p-2.5 rounded-xl font-black text-emerald-700" />
+                      <label className="block text-[10px] font-bold text-rose-600 mb-1">Potongan Absen / Hr (Rp)</label>
+                      <input type="text" inputMode="numeric" value={form.potongan_per_hari.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'potongan_per_hari')} className="w-full bg-rose-50 border border-rose-200 p-2.5 rounded-xl font-black text-rose-700" />
                     </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">Bonus Target Omzet Toko (Rp, isi 0 jika tidak ada)</label>
-                    <input type="text" inputMode="numeric" value={form.bonus_omset.toLocaleString('id-ID')} onChange={e => fnNum(e.target.value, 'bonus_omset')} className="w-full bg-slate-50 border p-2.5 rounded-xl font-black text-indigo-700" />
                   </div>
                 </div>
               )}

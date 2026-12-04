@@ -20,15 +20,25 @@ function Dashboard() {
   const [viewLaba, setViewLaba] = useState(false)
 
   const [pengaturanGlobal, setPengaturanGlobal] = useState({
-    target_omset_bulanan: 15000000,
-    min_jam_kerja_kasir: 8
+    uang_makan_harian: 15000,
+    bonus_full_bulanan: 50000,
+    min_jam_kerja_kasir: 6
   })
 
-  const [profilGajiSaya, setProfilGajiSaya] = useState({
+  const [shiftConfig, setShiftConfig] = useState({
+    shift1_mulai: '08:00',
+    shift1_selesai: '14:30',
+    shift2_mulai: '14:30',
+    shift2_selesai: '21:00',
+    anggota_shift1: [],
+    anggota_shift2: []
+  })
+
+  const [profilSaya, setProfilSaya] = useState({
+    id: '',
     tanggal_gajian: 1,
-    gaji_pokok: 500000,
-    uang_makan: 15000,
-    bonus_omset: 100000
+    gaji_pokok: 1000000,
+    potongan_per_hari: 35000
   })
 
   const [absensiSemua, setAbsensiSemua] = useState([])
@@ -42,30 +52,32 @@ function Dashboard() {
   const dLocal = new Date()
   const todayStr = `${dLocal.getFullYear()}-${String(dLocal.getMonth() + 1).padStart(2, '0')}-${String(dLocal.getDate()).padStart(2, '0')}`
 
+  const parseTanggalLokal = (tglStr) => {
+    if (!tglStr) return null
+    if (/^\d{4}-\d{2}-\d{2}$/.test(tglStr)) {
+      const [y, m, d] = tglStr.split('-').map(Number)
+      return new Date(y, m - 1, d, 12, 0, 0)
+    }
+    return new Date(tglStr)
+  }
+
   const getSiklusByTanggal = (tglGajianRaw) => {
     const tglGajian = Math.min(28, Math.max(1, Number(tglGajianRaw) || 1))
     const today = new Date()
     let startYear = today.getFullYear()
     let startMonth = today.getMonth()
-
-    if (today.getDate() < tglGajian) {
-      startMonth -= 1
-    }
+    if (today.getDate() < tglGajian) startMonth -= 1
 
     const startDate = new Date(startYear, startMonth, tglGajian, 0, 0, 0)
     const endDate = new Date(startYear, startMonth + 1, tglGajian - 1, 23, 59, 59, 999)
     return { startDate, endDate }
   }
 
-  const hitungHariKerja = (startDate, endDate) => {
-    let workingDays = 0
-    const currentDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())
-    const lastDate = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate())
-    while (currentDate <= lastDate) {
-      if (currentDate.getDay() !== 0) workingDays++
-      currentDate.setDate(currentDate.getDate() + 1)
-    }
-    return Math.max(workingDays, 1)
+  const hitungHariKalender = (start, end) => {
+    const s = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+    const e = new Date(end.getFullYear(), end.getMonth(), end.getDate())
+    if (e < s) return 0
+    return Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1
   }
 
   useEffect(() => {
@@ -77,12 +89,27 @@ function Dashboard() {
       if (docKasir.exists()) {
         const kd = docKasir.data()
         setPengaturanGlobal({
-          target_omset_bulanan: kd.target_omset_bulanan || 15000000,
-          min_jam_kerja_kasir: kd.min_jam_kerja_kasir || 8
+          uang_makan_harian: kd.uang_makan_harian !== undefined ? Number(kd.uang_makan_harian) : 15000,
+          bonus_full_bulanan: kd.bonus_full_bulanan !== undefined ? Number(kd.bonus_full_bulanan) : 50000,
+          min_jam_kerja_kasir: kd.min_jam_kerja_kasir || 6
         })
       }
     }
     fetchPengaturan()
+
+    const unsubShift = onSnapshot(doc(db, 'pengaturan', 'shift'), (docSnap) => {
+      if (docSnap.exists()) {
+        const sd = docSnap.data()
+        setShiftConfig({
+          shift1_mulai: sd.shift1_mulai || '08:00',
+          shift1_selesai: sd.shift1_selesai || '14:30',
+          shift2_mulai: sd.shift2_mulai || '14:30',
+          shift2_selesai: sd.shift2_selesai || '21:00',
+          anggota_shift1: sd.anggota_shift1 || [],
+          anggota_shift2: sd.anggota_shift2 || []
+        })
+      }
+    })
 
     const unsubTrx = onSnapshot(query(collection(db, 'transaksi'), orderBy('tanggal', 'desc')), (snapshot) => {
       const semua = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
@@ -101,11 +128,11 @@ function Dashboard() {
           (u.nama_lengkap || '').trim().toLowerCase() === userNama.trim().toLowerCase()
         )
         if (userSaya) {
-          setProfilGajiSaya({
+          setProfilSaya({
+            id: userSaya.id,
             tanggal_gajian: Number(userSaya.tanggal_gajian) || 1,
-            gaji_pokok: Number(userSaya.gaji_pokok) || 500000,
-            uang_makan: Number(userSaya.uang_makan) || 15000,
-            bonus_omset: userSaya.bonus_omset !== undefined ? Number(userSaya.bonus_omset) : 100000
+            gaji_pokok: Number(userSaya.gaji_pokok) || 1000000,
+            potongan_per_hari: userSaya.potongan_per_hari !== undefined ? Number(userSaya.potongan_per_hari) : 35000
           })
         }
       })
@@ -116,6 +143,7 @@ function Dashboard() {
     }
 
     return () => {
+      unsubShift()
       unsubTrx()
       unsubUsers()
       unsubAbsen()
@@ -133,42 +161,60 @@ function Dashboard() {
     return sum + (trx.items ? trx.items.reduce((s, i) => s + (Number(i.qty) || 0), 0) : 0)
   }, 0)
 
-  // Data Siklus Gaji Pribadi (Admin & Kasir)
-  const siklusSaya = getSiklusByTanggal(profilGajiSaya.tanggal_gajian)
-  const totalHariKerjaSaya = hitungHariKerja(siklusSaya.startDate, siklusSaya.endDate)
+  // Info Shift Karyawan Pekan Ini
+  const infoShiftSaya = (() => {
+    if (shiftConfig.anggota_shift1.includes(profilSaya.id)) {
+      return { nama: 'Shift 1 (Pagi)', jam: `${shiftConfig.shift1_mulai} – ${shiftConfig.shift1_selesai}`, warna: 'bg-sky-100 text-sky-800 border-sky-200' }
+    }
+    if (shiftConfig.anggota_shift2.includes(profilSaya.id)) {
+      return { nama: 'Shift 2 (Siang/Malam)', jam: `${shiftConfig.shift2_mulai} – ${shiftConfig.shift2_selesai}`, warna: 'bg-purple-100 text-purple-800 border-purple-200' }
+    }
+    return { nama: 'Belum Diatur Shift', jam: '-', warna: 'bg-slate-100 text-slate-500 border-slate-200' }
+  })()
+
+  // Kalkulasi Gaji Pribadi (Non-stop 30 hari, Potongan Tidak Masuk, Uang Makan, Bonus Full)
+  const siklusSaya = getSiklusByTanggal(profilSaya.tanggal_gajian)
+  const totalHariSiklus = hitungHariKalender(siklusSaya.startDate, siklusSaya.endDate)
   const labelSiklusSaya = `${siklusSaya.startDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} – ${siklusSaya.endDate.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}`
 
   const absensiSayaSiklusIni = absensiSemua.filter(a => {
     if (a.user !== userNama || !a.tanggal) return false
-    const tgl = new Date(a.tanggal)
-    return tgl >= siklusSaya.startDate && tgl <= siklusSaya.endDate
+    const tgl = parseTanggalLokal(a.tanggal)
+    return tgl && tgl >= siklusSaya.startDate && tgl <= siklusSaya.endDate
   })
   const statusAbsenHariIni = absensiSemua.find(a => a.user === userNama && a.tanggal === todayStr) || null
 
-  const omsetTokoSiklusSaya = transaksiSemua
-    .filter(t => {
-      if (!t.tanggal) return false
-      const tglTrx = new Date(t.tanggal)
-      return tglTrx >= siklusSaya.startDate && tglTrx <= siklusSaya.endDate
-    })
-    .reduce((sum, t) => sum + (Number(t.omset) || 0), 0)
+  const kemarin = new Date(dLocal.getFullYear(), dLocal.getMonth(), dLocal.getDate() - 1, 23, 59, 59, 999)
+  const batasCekAbsen = kemarin < siklusSaya.endDate ? kemarin : siklusSaya.endDate
+  const hariWajibLewat = hitungHariKalender(siklusSaya.startDate, batasCekAbsen)
+
+  const tanggalHadirLewat = new Set(
+    absensiSayaSiklusIni
+      .filter(a => {
+        const tgl = parseTanggalLokal(a.tanggal)
+        return tgl && tgl <= batasCekAbsen
+      })
+      .map(a => a.tanggal)
+  )
+  const hariTidakMasuk = Math.max(0, hariWajibLewat - tanggalHadirLewat.size)
+
+  const hariMasuk = new Set(absensiSayaSiklusIni.map(a => a.tanggal)).size
+  const hariUangMakanCair = absensiSayaSiklusIni.filter(a => a.uang_makan_cair === true).length
+
+  const totalPotongan = hariTidakMasuk * profilSaya.potongan_per_hari
+  const uangMakanTerkumpul = hariUangMakanCair * pengaturanGlobal.uang_makan_harian
+  const dapatBonusFull = hariTidakMasuk === 0 && hariMasuk > 0
+  const bonusFullNominal = dapatBonusFull ? pengaturanGlobal.bonus_full_bulanan : 0
+  const estimasiTotalGaji = Math.max(0, profilSaya.gaji_pokok - totalPotongan + uangMakanTerkumpul + bonusFullNominal)
 
   const trxPribadiHariIni = transaksiHariIni.filter(t => (t.petugas || '').trim().toLowerCase() === userNama.trim().toLowerCase())
   const omsetPribadiHariIni = trxPribadiHariIni.reduce((sum, t) => sum + (Number(t.omset) || 0), 0)
-
-  const hariMasuk = absensiSayaSiklusIni.length
-  const hariUangMakanCair = absensiSayaSiklusIni.filter(a => a.uang_makan_cair === true).length
-  const porsiGajiPokok = (hariMasuk / totalHariKerjaSaya) * profilGajiSaya.gaji_pokok
-  const uangMakanTerkumpul = hariUangMakanCair * profilGajiSaya.uang_makan
-  const dptBonusOmset = profilGajiSaya.bonus_omset > 0 && omsetTokoSiklusSaya >= pengaturanGlobal.target_omset_bulanan
-  const bonusOmsetNominal = dptBonusOmset ? profilGajiSaya.bonus_omset : 0
-  const estimasiTotalGaji = porsiGajiPokok + uangMakanTerkumpul + bonusOmsetNominal
 
   const handleAbsen = () => {
     if (!statusAbsenHariIni) {
       Swal.fire({
         title: 'Konfirmasi Absen Masuk',
-        text: 'Apakah Anda yakin ingin melakukan Absen Masuk (Clock In) sekarang?',
+        html: `Jadwal Anda pekan ini: <b>${infoShiftSaya.nama} (${infoShiftSaya.jam})</b>.<br/>Lakukan Absen Masuk sekarang?`,
         icon: 'question',
         showCancelButton: true,
         confirmButtonColor: '#10b981',
@@ -184,6 +230,7 @@ function Dashboard() {
                 await addDoc(collection(db, 'absensi'), {
                   user: userNama,
                   tanggal: todayStr,
+                  shift: infoShiftSaya.nama,
                   waktu_masuk: new Date().toLocaleTimeString('id-ID'),
                   lokasi_masuk: `${position.coords.latitude}, ${position.coords.longitude}`,
                   waktu_pulang: null,
@@ -212,7 +259,7 @@ function Dashboard() {
       const menitKerja = totalMenitKerja % 60
       const labelDurasi = `${jamKerja} jam ${menitKerja} menit`
 
-      const batasMinimalJam = Number(pengaturanGlobal.min_jam_kerja_kasir) || 8
+      const batasMinimalJam = Number(pengaturanGlobal.min_jam_kerja_kasir) || 6
       const batasMinimalMenit = batasMinimalJam * 60
       const dapatUangMakan = totalMenitKerja >= batasMinimalMenit
 
@@ -235,7 +282,7 @@ function Dashboard() {
             </div>
             <div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; padding:12px; border-radius:12px; font-weight:bold;">
               ✅ Target minimal (${batasMinimalJam} jam) terpenuhi!<br/>
-              Anda MENDAPATKAN Uang Makan Rp ${formatRupiah(profilGajiSaya.uang_makan)}.
+              Uang Makan Rp ${formatRupiah(pengaturanGlobal.uang_makan_harian)} CAIR.
             </div>
           </div>
         `
@@ -263,8 +310,7 @@ function Dashboard() {
               </div>
             </div>
             <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px; border-radius:12px; font-weight:bold;">
-              ❌ Target mendapatkan uang makan tidak terpenuhi.<br/>
-              Jika Anda pulang sekarang, Uang Makan TIDAK cair. Apakah Anda yakin?
+              ❌ Jika Anda pulang sekarang, Uang Makan TIDAK cair. Apakah Anda yakin?
             </div>
           </div>
         `
@@ -348,7 +394,7 @@ function Dashboard() {
       icon: '👑',
       menu: [
         { title: 'Akun & Gaji Tim', desc: 'Admin & Kasir', icon: '👨‍💼', path: '/akun', color: 'from-slate-500 to-slate-700' },
-        { title: 'Pengaturan', desc: 'Sistem & Toko', icon: '⚙️', path: '/pengaturan', color: 'from-slate-600 to-slate-800' },
+        { title: 'Pengaturan & Shift', desc: 'Sistem, Shift & Toko', icon: '⚙️', path: '/pengaturan', color: 'from-slate-600 to-slate-800' },
         { title: 'Log CCTV', desc: 'Riwayat Aktivitas', icon: '📹', path: '/log', color: 'from-gray-500 to-gray-800' }
       ]
     }
@@ -453,12 +499,17 @@ function Dashboard() {
           </>
         ) : (
           <>
-            {/* PANEL ABSENSI & GAJI PRIBADI (ADMIN & KASIR) */}
+            {/* PANEL ABSENSI, SHIFT & GAJI PRIBADI (ADMIN & KASIR) */}
             <div className="bg-white rounded-[32px] shadow-xl shadow-teal-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-teal-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
                 <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">Absensi Kehadiran GPS</h2>
-                <p className="text-[10px] font-bold text-teal-600 bg-teal-50 px-3 py-1 rounded-full mb-4">Hari ini: {tanggalTampil}</p>
+
+                {/* BADGE SHIFT PEKAN INI */}
+                <div className={`text-[11px] font-black px-3 py-1 rounded-full border mb-3 ${infoShiftSaya.warna}`}>
+                  ⏰ {infoShiftSaya.nama}: {infoShiftSaya.jam}
+                </div>
+                <p className="text-[10px] font-bold text-slate-400 mb-4">Hari ini: {tanggalTampil}</p>
 
                 <div className="flex gap-4 items-center justify-center mb-6 w-full">
                   <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex-1">
@@ -480,32 +531,36 @@ function Dashboard() {
               </div>
 
               <div className="p-6 md:p-8 flex-1 bg-slate-50 relative overflow-hidden flex flex-col justify-center">
-                <div className="flex justify-between items-center mb-4">
+                <div className="flex justify-between items-center mb-4 gap-2">
                   <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest">Estimasi Gaji Anda</h2>
                   <span className="text-[10px] font-black bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded-full">
-                    Gajian Tgl {profilGajiSaya.tanggal_gajian} ({labelSiklusSaya})
+                    Gajian Tgl {profilSaya.tanggal_gajian} ({labelSiklusSaya})
                   </span>
                 </div>
-                <div className="space-y-3 mb-4 relative z-10">
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-bold text-slate-600">Gaji Pokok ({hariMasuk}/{totalHariKerjaSaya} hr)</span>
-                    <span className="font-black text-slate-800">Rp {formatRupiah(porsiGajiPokok)}</span>
+                <div className="space-y-2.5 mb-4 relative z-10 text-xs">
+                  <div className="flex justify-between items-center">
+                    <span className="font-bold text-slate-600">Gaji Pokok ({hariMasuk}/{totalHariSiklus} hr hadir)</span>
+                    <span className="font-black text-slate-800">Rp {formatRupiah(profilSaya.gaji_pokok)}</span>
                   </div>
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-bold text-slate-600">Uang Makan ({hariUangMakanCair}/{hariMasuk} hr cair)</span>
-                    <span className="font-black text-slate-800">Rp {formatRupiah(uangMakanTerkumpul)}</span>
+                  <div className="flex justify-between items-center">
+                    <span className="font-bold text-rose-600">Potongan Tidak Masuk ({hariTidakMasuk} hr)</span>
+                    <span className="font-black text-rose-600">-Rp {formatRupiah(totalPotongan)}</span>
                   </div>
-                  {profilGajiSaya.bonus_omset > 0 && (
-                    <div className="flex justify-between items-center text-xs border-b border-slate-200 pb-3">
-                      <span className="font-bold text-slate-600 flex flex-col">
-                        Bonus Omzet Toko
-                        <span className="text-[9px] text-slate-400 font-medium">Target: Rp {formatRupiah(pengaturanGlobal.target_omset_bulanan)}</span>
+                  <div className="flex justify-between items-center">
+                    <span className="font-bold text-slate-600">Uang Makan ({hariUangMakanCair} hr cair)</span>
+                    <span className="font-black text-emerald-700">+Rp {formatRupiah(uangMakanTerkumpul)}</span>
+                  </div>
+                  <div className="flex justify-between items-center border-b border-slate-200 pb-3">
+                    <span className="font-bold text-slate-600 flex flex-col">
+                      Bonus Masuk Full 1 Bulan
+                      <span className="text-[9px] text-slate-400 font-medium">
+                        {hariTidakMasuk === 0 ? 'Aktif jika tidak pernah absen' : 'Gugur karena ada hari tidak masuk'}
                       </span>
-                      <span className={`font-black ${dptBonusOmset ? 'text-emerald-600' : 'text-slate-400'}`}>
-                        {dptBonusOmset ? `+Rp ${formatRupiah(bonusOmsetNominal)}` : 'Rp 0'}
-                      </span>
-                    </div>
-                  )}
+                    </span>
+                    <span className={`font-black ${dapatBonusFull ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {dapatBonusFull ? `+Rp ${formatRupiah(bonusFullNominal)}` : 'Rp 0'}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex justify-between items-end relative z-10">
                   <span className="font-black text-slate-800">TOTAL ESTIMASI</span>
@@ -514,7 +569,6 @@ function Dashboard() {
               </div>
             </div>
 
-            {/* RINGKASAN HARI INI */}
             {isAdmin ? (
               <div className="bg-white rounded-[32px] p-6 shadow-sm border border-slate-100 grid grid-cols-3 gap-3 text-center">
                 <div>
@@ -540,7 +594,6 @@ function Dashboard() {
               </div>
             )}
 
-            {/* JALAN PINTAS */}
             <div className="bg-white p-6 rounded-[32px] shadow-sm border border-slate-100 mt-6">
               <h3 className="font-black text-slate-800 text-lg mb-4 flex items-center gap-2">
                 <span>{isAdmin ? '📋' : '🛒'}</span> {isAdmin ? 'Menu Admin Toko' : 'Jalan Pintas Kasir'}
