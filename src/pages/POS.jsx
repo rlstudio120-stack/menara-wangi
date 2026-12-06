@@ -119,7 +119,7 @@ function POS() {
 
     const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
       const semuaProduk = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
-      setProdukList(semuaProduk.filter(p => p.kategori === 'Bibit' || p.kategori === 'Botol'))
+      setProdukList(semuaProduk.filter(p => p.kategori === 'Bibit' || p.kategori === 'Botol' || p.kategori === 'Campuran'))
     })
 
     const unsubPelanggan = onSnapshot(collection(db, 'pelanggan'), (snapshot) => {
@@ -454,7 +454,9 @@ function POS() {
   }
 
   const prosesKlikBayar = () => {
-    const totalCairan = keranjang.filter(item => item.kategori === 'Bibit' && !item.isBonus).reduce((sum, item) => sum + parseQty(item.qty), 0)
+    const totalCairan = keranjang
+      .filter(item => (item.kategori === 'Bibit' || item.kategori === 'Campuran') && !item.isBonus)
+      .reduce((sum, item) => sum + parseQty(item.qty), 0)
     const itemBotol = keranjang.filter(item => item.kategori === 'Botol' && !item.isBonus)
     let totalKapasitasBotol = 0
     const botolTerdeteksi = itemBotol.length > 0
@@ -1000,7 +1002,7 @@ function POS() {
         <div className={`w-full md:w-8/12 h-full flex-col bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ${mobileView === 'produk' ? 'flex' : 'hidden md:flex'}`}>
           <div className="p-2 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row gap-2 flex-shrink-0">
             <div className="flex bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
-              {['Semua', 'Bibit', 'Botol'].map(kat => (
+              {['Semua', 'Bibit', 'Botol', 'Campuran'].map(kat => (
                 <button key={kat} onClick={() => setKategoriAktif(kat)} className={`px-3 py-2 text-xs font-bold flex-1 transition-colors ${kategoriAktif === kat ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{kat}</button>
               ))}
             </div>
@@ -1026,6 +1028,8 @@ function POS() {
                   tema = { border: 'hover:border-amber-400', badge: 'bg-amber-100 text-amber-700 border-amber-200', icon: '💧' }
                 } else if (produk.kategori === 'Botol') {
                   tema = { border: 'hover:border-blue-400', badge: 'bg-blue-100 text-blue-700 border-blue-200', icon: '🧪' }
+                } else if (produk.kategori === 'Campuran') {
+                  tema = { border: 'hover:border-teal-400', badge: 'bg-teal-100 text-teal-700 border-teal-200', icon: '⚗️' }
                 }
 
                 const limitKritis = produk.kategori === 'Botol' ? pengaturanKasir.limit_stok_kritis_botol : pengaturanKasir.limit_stok_kritis_bibit
@@ -1137,7 +1141,7 @@ function POS() {
                       {(item.gambar || item.foto || item.image_url || item.logo_url) ? (
                         <img src={item.gambar || item.foto || item.image_url || item.logo_url} alt={item.nama} className="w-full h-full object-cover" />
                       ) : (
-                        <span className="text-sm opacity-50">{item.isBonus ? '🎁' : (item.kategori === 'Botol' ? '🧪' : '💧')}</span>
+                        <span className="text-sm opacity-50">{item.isBonus ? '🎁' : item.kategori === 'Botol' ? '🧪' : item.kategori === 'Campuran' ? '⚗️' : '💧'}</span>
                       )}
                     </div>
 

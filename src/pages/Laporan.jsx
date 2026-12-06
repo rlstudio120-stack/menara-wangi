@@ -195,7 +195,7 @@ function Laporan() {
       const adaTeksBonus = trx.bonus_diberikan && trx.bonus_diberikan !== '-'
       let adaBarangDiskon = false
       if (trx.items && Array.isArray(trx.items)) {
-        adaBarangDiskon = trx.items.some(item => item.isBonus || (Number(item.jual) || 0) === 0)
+        adaBarangDiskon = trx.items.some(item => Boolean(item.isBonus))
       }
       passPromo = adaTeksBonus || adaBarangDiskon
     }
@@ -219,7 +219,7 @@ function Laporan() {
     const mapProduk = {}
 
     produkList
-      .filter(p => p.kategori === 'Bibit' || p.kategori === 'Botol')
+    .filter(p => p.kategori === 'Bibit' || p.kategori === 'Botol' || p.kategori === 'Campuran')
       .forEach(p => {
         mapProduk[p.id] = {
           id: p.id,
@@ -1098,7 +1098,7 @@ function Laporan() {
                     const prodMatched = produkList.find(p => p.nama === item.nama)
                     if (prodMatched) hModalAsli = Number(prodMatched.modal) || 0
                   }
-                  const isPromoBonus = item.isBonus || hJual === 0
+                  const isPromoBonus = Boolean(item.isBonus)
 
                   return (
                     <div key={idx} className={`p-3 rounded-xl border ${isPromoBonus ? 'bg-rose-50 border-rose-200' : 'bg-white border-slate-200'} shadow-sm`}>
@@ -1190,10 +1190,11 @@ function Laporan() {
             </div>
 
             <div className="p-3 sm:p-4 bg-slate-50 border-b border-slate-200 space-y-3 shrink-0">
-              <div className="grid grid-cols-3 gap-1.5 bg-slate-200/70 p-1 rounded-xl">
+              <div className="grid grid-cols-4 gap-1.5 bg-slate-200/70 p-1 rounded-xl">
                 {[
                   { id: 'Bibit', label: '💧 Bibit (ml)' },
                   { id: 'Botol', label: '🧪 Botol (pcs)' },
+                  { id: 'Campuran', label: '⚗️ Campuran (ml)' },
                   { id: 'Semua', label: '📦 Semua' }
                 ].map(kat => (
                   <button

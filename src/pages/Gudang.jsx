@@ -167,7 +167,7 @@ function Gudang() {
     setModalType('edit')
     setFormBaru({
       nama: item.nama,
-      kategori: item.kategori === 'Botol' ? 'Botol' : 'Bibit',
+      kategori: ['Bibit', 'Botol', 'Campuran'].includes(item.kategori) ? item.kategori : 'Bibit',
       jenis: item.jenis || '',
       modal: formatRibuan(item.modal),
       jual: formatRibuan(item.jual),
@@ -180,8 +180,8 @@ function Gudang() {
 
   const handleProsesRestockBaru = async () => {
     if (!isOwner) return
-    if (!formBaru.nama || !formBaru.modal || !formBaru.jual || !formBaru.stok_gudang) {
-      return Swal.fire('Error', 'Nama, Modal, Jual, dan Stok wajib diisi!', 'error')
+    if (!formBaru.nama || formBaru.modal === '' || formBaru.jual === '' || formBaru.stok_gudang === '') {
+      return Swal.fire('Error', 'Nama, Modal, Jual, dan Stok wajib diisi! (Isi 0 jika gratis)', 'error')
     }
     try {
       await addDoc(collection(db, 'produk'), {
@@ -242,8 +242,8 @@ function Gudang() {
 
   const handleProsesEdit = async () => {
     if (!isOwner) return
-    if (!formBaru.nama || !formBaru.modal || !formBaru.jual) {
-      return Swal.fire('Error', 'Nama, Modal, dan Jual tidak boleh kosong!', 'error')
+    if (!formBaru.nama || formBaru.modal === '' || formBaru.jual === '') {
+      return Swal.fire('Error', 'Nama, Modal, dan Jual tidak boleh kosong! (Isi 0 jika gratis)', 'error')
     }
     try {
       await updateDoc(doc(db, 'produk', activeItem.id), {
@@ -285,8 +285,10 @@ function Gudang() {
 
   const downloadTemplateExcel = () => {
     const dataTemplate = [
-      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol)': 'Bibit', 'Jenis / Varian': 'Unisex', 'Harga Modal': 10000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
-      { 'Nama Barang': 'Botol B', 'Kategori (Bibit/Botol)': 'Botol', 'Jenis / Varian': 'Botol 30ml', 'Harga Modal': 2000, 'Harga Jual': 5000, 'Stok Gudang': 200 }
+      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol/Campuran)': 'Bibit', 'Jenis / Varian': 'Unisex', 'Harga Modal': 10000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
+      { 'Nama Barang': 'Botol 30ml', 'Kategori (Bibit/Botol/Campuran)': 'Botol', 'Jenis / Varian': 'Spray', 'Harga Modal': 2000, 'Harga Jual': 5000, 'Stok Gudang': 200 },
+      { 'Nama Barang': 'Absolute', 'Kategori (Bibit/Botol/Campuran)': 'Campuran', 'Jenis / Varian': 'Gratis', 'Harga Modal': 100, 'Harga Jual': 0, 'Stok Gudang': 1000 },
+      { 'Nama Barang': 'Liquid Plus', 'Kategori (Bibit/Botol/Campuran)': 'Campuran', 'Jenis / Varian': 'Premium', 'Harga Modal': 300, 'Harga Jual': 1000, 'Stok Gudang': 500 }
     ]
     const ws = XLSX.utils.json_to_sheet(dataTemplate)
     const wb = XLSX.utils.book_new()
@@ -317,7 +319,7 @@ function Gudang() {
 
         json.forEach(row => {
           const nama = row['Nama Barang'] || row['Nama']
-          const kategoriRaw = row['Kategori (Bibit/Botol)'] || row['Kategori (Bibit/Botol/Produk Jadi)'] || row['Kategori']
+          const kategoriRaw = row['Kategori (Bibit/Botol/Campuran)'] || row['Kategori (Bibit/Botol)'] || row['Kategori']
           const jenisRaw = row['Jenis / Varian'] || row['Jenis'] || ''
 
           const modalRaw = row['Harga Modal'] !== undefined ? row['Harga Modal'] : 0
@@ -328,7 +330,7 @@ function Gudang() {
           const jual = parseFloat(String(jualRaw).replace(',', '.')) || 0
           const stok = parseFloat(String(stokRaw).replace(',', '.')) || 0
 
-          if (nama && (kategoriRaw === 'Bibit' || kategoriRaw === 'Botol')) {
+          if (nama && (kategoriRaw === 'Bibit' || kategoriRaw === 'Botol' || kategoriRaw === 'Campuran')) {
             const docRef = doc(collection(db, 'produk'))
             batch.set(docRef, {
               nama: String(nama),
@@ -361,7 +363,9 @@ function Gudang() {
     reader.readAsArrayBuffer(file)
   }
 
-  const produkTokoOnly = produkGudang.filter(p => p.kategori === 'Bibit' || p.kategori === 'Botol')
+  const produkTokoOnly = produkGudang.filter(
+  p => p.kategori === 'Bibit' || p.kategori === 'Botol' || p.kategori === 'Campuran'
+  )
 
   const produkTampil = produkTokoOnly.filter(p => {
     const cocokKategori = kategoriAktif === 'Semua' ? true : p.kategori === kategoriAktif
@@ -369,7 +373,7 @@ function Gudang() {
     return cocokKategori && cocokPencarian
   })
 
-  const listKategori = ['Semua', 'Bibit', 'Botol']
+  const listKategori = ['Semua', 'Bibit', 'Botol', 'Campuran']
 
   const asetToko = produkTokoOnly.reduce(
     (acc, item) => {
@@ -383,13 +387,16 @@ function Gudang() {
       } else if (item.kategori === 'Botol') {
         acc.qtyBotol += stok
         acc.botolAsli += stok * modalAsli
+      } else if (item.kategori === 'Campuran') {
+        acc.qtyCampuran += stok
+        acc.campuranAsli += stok * modalAsli
       }
       return acc
     },
-    { qtyBibit: 0, bibitAsli: 0, qtyBotol: 0, botolAsli: 0 }
+    { qtyBibit: 0, bibitAsli: 0, qtyBotol: 0, botolAsli: 0, qtyCampuran: 0, campuranAsli: 0 }
   )
 
-  const totalAsetAsli = asetToko.bibitAsli + asetToko.botolAsli
+  const totalAsetAsli = asetToko.bibitAsli + asetToko.botolAsli + asetToko.campuranAsli
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -453,7 +460,7 @@ function Gudang() {
         <div className="max-w-6xl mx-auto">
           {/* KARTU TOTAL ASET TOKO (KHUSUS OWNER) */}
           {isOwner && (
-            <div className="mb-4 grid grid-cols-1 md:grid-cols-3 gap-3 animate-in fade-in">
+            <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-in fade-in">
               <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-md border border-indigo-800/50 flex flex-col justify-between">
                 <p className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider">
                   💰 Total Aset Etalase Toko
@@ -483,6 +490,17 @@ function Gudang() {
                 </div>
                 <p className="text-xl font-black text-slate-800 mt-2">Rp {formatRupiah(asetToko.botolAsli)}</p>
               </div>
+
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+                <div className="flex justify-between items-center">
+                  <p className="text-[10px] font-bold text-teal-600 uppercase tracking-wider">⚗️ Aset Campuran Toko</p>
+                  <span className="text-[10px] font-black bg-teal-50 text-teal-700 px-2 py-0.5 rounded-full border border-teal-200">
+                    {Number(asetToko.qtyCampuran.toFixed(2)).toLocaleString('id-ID')} ml
+                  </span>
+                </div>
+                <p className="text-xl font-black text-slate-800 mt-2">Rp {formatRupiah(asetToko.campuranAsli)}</p>
+              </div>
+
             </div>
           )}
 
@@ -728,6 +746,7 @@ function Gudang() {
                       <select value={formBaru.kategori} onChange={e => setFormBaru({ ...formBaru, kategori: e.target.value })} className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-bold text-slate-800 outline-none">
                         <option value="Bibit">Bibit Parfum</option>
                         <option value="Botol">Botol</option>
+                        <option value="Campuran">Campuran (Pelarut)</option>
                       </select>
                     </div>
                     <div>
