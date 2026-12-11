@@ -30,6 +30,10 @@ function Gudang() {
     jenis: '',
     modal: '',
     jual: '',
+    harga_lusinan: '',
+    harga_grosir_50: '',
+    harga_grosir_250: '',
+    harga_segel_500: '',
     stok_gudang: '',
     stok_toko: '',
     gambar: ''
@@ -153,7 +157,20 @@ function Gudang() {
     if (!isOwner) return
     setActiveItem(null)
     setModalType(jenis)
-    setFormBaru({ nama: '', kategori: 'Bibit', jenis: '', modal: '', jual: '', stok_gudang: '', stok_toko: '', gambar: '' })
+    setFormBaru({
+      nama: '',
+      kategori: 'Bibit',
+      jenis: '',
+      modal: '',
+      jual: '',
+      harga_lusinan: '',
+      harga_grosir_50: '',
+      harga_grosir_250: '',
+      harga_segel_500: '',
+      stok_gudang: '',
+      stok_toko: '',
+      gambar: ''
+    })
     setSelectedProductId('')
     setPencarianRestock('')
     setShowDropdownRestock(false)
@@ -171,11 +188,32 @@ function Gudang() {
       jenis: item.jenis || '',
       modal: formatRibuan(item.modal),
       jual: formatRibuan(item.jual),
+      harga_lusinan: item.harga_lusinan ? formatRibuan(item.harga_lusinan) : '',
+      harga_grosir_50: item.harga_grosir_50 ? formatRibuan(item.harga_grosir_50) : '',
+      harga_grosir_250: item.harga_grosir_250 ? formatRibuan(item.harga_grosir_250) : '',
+      harga_segel_500: item.harga_segel_500 ? formatRibuan(item.harga_segel_500) : '',
       stok_gudang: formatRibuan(item.stok_gudang),
       stok_toko: formatRibuan(item.stok_toko),
       gambar: item.gambar || ''
     })
     setShowModal(true)
+  }
+
+  const buildPayloadHargaGrosir = () => {
+    if (formBaru.kategori !== 'Bibit') {
+      return {
+        harga_lusinan: 0,
+        harga_grosir_50: 0,
+        harga_grosir_250: 0,
+        harga_segel_500: 0
+      }
+    }
+    return {
+      harga_lusinan: parseRibuan(formBaru.harga_lusinan),
+      harga_grosir_50: parseRibuan(formBaru.harga_grosir_50),
+      harga_grosir_250: parseRibuan(formBaru.harga_grosir_250),
+      harga_segel_500: parseRibuan(formBaru.harga_segel_500)
+    }
   }
 
   const handleProsesRestockBaru = async () => {
@@ -190,6 +228,7 @@ function Gudang() {
         jenis: formBaru.jenis,
         modal: parseRibuan(formBaru.modal),
         jual: parseRibuan(formBaru.jual),
+        ...buildPayloadHargaGrosir(),
         stok_gudang: parseRibuan(formBaru.stok_gudang),
         stok_toko: 0,
         gambar: formBaru.gambar
@@ -252,6 +291,7 @@ function Gudang() {
         jenis: formBaru.jenis,
         modal: parseRibuan(formBaru.modal),
         jual: parseRibuan(formBaru.jual),
+        ...buildPayloadHargaGrosir(),
         stok_gudang: parseRibuan(formBaru.stok_gudang),
         stok_toko: parseRibuan(formBaru.stok_toko),
         gambar: formBaru.gambar
@@ -285,10 +325,54 @@ function Gudang() {
 
   const downloadTemplateExcel = () => {
     const dataTemplate = [
-      { 'Nama Barang': 'Parfum A', 'Kategori (Bibit/Botol/Campuran)': 'Bibit', 'Jenis / Varian': 'Unisex', 'Harga Modal': 10000, 'Harga Jual': 25000, 'Stok Gudang': 100 },
-      { 'Nama Barang': 'Botol 30ml', 'Kategori (Bibit/Botol/Campuran)': 'Botol', 'Jenis / Varian': 'Spray', 'Harga Modal': 2000, 'Harga Jual': 5000, 'Stok Gudang': 200 },
-      { 'Nama Barang': 'Absolute', 'Kategori (Bibit/Botol/Campuran)': 'Campuran', 'Jenis / Varian': 'Gratis', 'Harga Modal': 100, 'Harga Jual': 0, 'Stok Gudang': 1000 },
-      { 'Nama Barang': 'Liquid Plus', 'Kategori (Bibit/Botol/Campuran)': 'Campuran', 'Jenis / Varian': 'Premium', 'Harga Modal': 300, 'Harga Jual': 1000, 'Stok Gudang': 500 }
+      {
+        'Nama Barang': 'Parfum A',
+        'Kategori (Bibit/Botol/Campuran)': 'Bibit',
+        'Jenis / Varian': 'Unisex',
+        'Harga Modal': 1000,
+        'Harga Jual': 2500,
+        'Harga Lusinan (/ml)': 2200,
+        'Harga 50ml-100ml (/ml)': 2000,
+        'Harga 250ml Up (/ml)': 1800,
+        'Harga Segel 500ml (/btl)': 800000,
+        'Stok Gudang': 1000
+      },
+      {
+        'Nama Barang': 'Botol 30ml',
+        'Kategori (Bibit/Botol/Campuran)': 'Botol',
+        'Jenis / Varian': 'Spray',
+        'Harga Modal': 2000,
+        'Harga Jual': 5000,
+        'Harga Lusinan (/ml)': 0,
+        'Harga 50ml-100ml (/ml)': 0,
+        'Harga 250ml Up (/ml)': 0,
+        'Harga Segel 500ml (/btl)': 0,
+        'Stok Gudang': 200
+      },
+      {
+        'Nama Barang': 'Absolute',
+        'Kategori (Bibit/Botol/Campuran)': 'Campuran',
+        'Jenis / Varian': 'Gratis',
+        'Harga Modal': 100,
+        'Harga Jual': 0,
+        'Harga Lusinan (/ml)': 0,
+        'Harga 50ml-100ml (/ml)': 0,
+        'Harga 250ml Up (/ml)': 0,
+        'Harga Segel 500ml (/btl)': 0,
+        'Stok Gudang': 1000
+      },
+      {
+        'Nama Barang': 'Liquid Plus',
+        'Kategori (Bibit/Botol/Campuran)': 'Campuran',
+        'Jenis / Varian': 'Premium',
+        'Harga Modal': 300,
+        'Harga Jual': 1000,
+        'Harga Lusinan (/ml)': 0,
+        'Harga 50ml-100ml (/ml)': 0,
+        'Harga 250ml Up (/ml)': 0,
+        'Harga Segel 500ml (/btl)': 0,
+        'Stok Gudang': 500
+      }
     ]
     const ws = XLSX.utils.json_to_sheet(dataTemplate)
     const wb = XLSX.utils.book_new()
@@ -317,18 +401,24 @@ function Gudang() {
         const batch = writeBatch(db)
         let totalUpload = 0
 
+        const parseExcelNum = (val) => parseFloat(String(val ?? 0).replace(',', '.')) || 0
+
         json.forEach(row => {
           const nama = row['Nama Barang'] || row['Nama']
           const kategoriRaw = row['Kategori (Bibit/Botol/Campuran)'] || row['Kategori (Bibit/Botol)'] || row['Kategori']
           const jenisRaw = row['Jenis / Varian'] || row['Jenis'] || ''
 
-          const modalRaw = row['Harga Modal'] !== undefined ? row['Harga Modal'] : 0
-          const jualRaw = row['Harga Jual'] !== undefined ? row['Harga Jual'] : 0
-          const stokRaw = row['Stok Gudang'] !== undefined ? row['Stok Gudang'] : (row['Stok'] !== undefined ? row['Stok'] : 0)
+          const modal = parseExcelNum(row['Harga Modal'])
+          const jual = parseExcelNum(row['Harga Jual'])
+          const isBibit = kategoriRaw === 'Bibit'
 
-          const modal = parseFloat(String(modalRaw).replace(',', '.')) || 0
-          const jual = parseFloat(String(jualRaw).replace(',', '.')) || 0
-          const stok = parseFloat(String(stokRaw).replace(',', '.')) || 0
+          const harga_lusinan = isBibit ? parseExcelNum(row['Harga Lusinan (/ml)']) : 0
+          const harga_grosir_50 = isBibit ? parseExcelNum(row['Harga 50ml-100ml (/ml)'] ?? row['Harga 50g-100g (/ml)']) : 0
+          const harga_grosir_250 = isBibit ? parseExcelNum(row['Harga 250ml Up (/ml)'] ?? row['Harga 250g Up (/ml)']) : 0
+          const harga_segel_500 = isBibit ? parseExcelNum(row['Harga Segel 500ml (/btl)'] ?? row['Harga Segel 500g (/btl)']) : 0
+
+          const stokRaw = row['Stok Gudang'] !== undefined ? row['Stok Gudang'] : (row['Stok'] !== undefined ? row['Stok'] : 0)
+          const stok = parseExcelNum(stokRaw)
 
           if (nama && (kategoriRaw === 'Bibit' || kategoriRaw === 'Botol' || kategoriRaw === 'Campuran')) {
             const docRef = doc(collection(db, 'produk'))
@@ -338,6 +428,10 @@ function Gudang() {
               jenis: String(jenisRaw),
               modal,
               jual,
+              harga_lusinan,
+              harga_grosir_50,
+              harga_grosir_250,
+              harga_segel_500,
               stok_gudang: stok,
               stok_toko: 0,
               gambar: ''
@@ -351,7 +445,7 @@ function Gudang() {
           rekamAktivitas('Upload Excel', `Mengunggah ${totalUpload} barang baru secara massal`)
           Swal.fire('Berhasil!', `${totalUpload} Barang berhasil ditambahkan dari Excel.`, 'success')
         } else {
-          Swal.fire('Error', 'Format tabel Excel tidak sesuai template, atau tidak ada data Bibit/Botol yang valid.', 'error')
+          Swal.fire('Error', 'Format tabel Excel tidak sesuai template, atau tidak ada data Bibit/Botol/Campuran yang valid.', 'error')
         }
       } catch (error) {
         console.error(error)
@@ -364,7 +458,7 @@ function Gudang() {
   }
 
   const produkTokoOnly = produkGudang.filter(
-  p => p.kategori === 'Bibit' || p.kategori === 'Botol' || p.kategori === 'Campuran'
+    p => p.kategori === 'Bibit' || p.kategori === 'Botol' || p.kategori === 'Campuran'
   )
 
   const produkTampil = produkTokoOnly.filter(p => {
@@ -458,7 +552,6 @@ function Gudang() {
 
       <div className="flex-1 overflow-y-auto p-2 md:p-6 bg-slate-50/50">
         <div className="max-w-6xl mx-auto">
-          {/* KARTU TOTAL ASET TOKO (KHUSUS OWNER) */}
           {isOwner && (
             <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-in fade-in">
               <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-md border border-indigo-800/50 flex flex-col justify-between">
@@ -467,7 +560,7 @@ function Gudang() {
                 </p>
                 <div className="mt-2">
                   <p className="text-2xl font-black tracking-tight">Rp {formatRupiah(totalAsetAsli)}</p>
-                  <p className="text-[10px] text-slate-300 mt-1 font-medium">Akumulasi nilai modal stok Bibit & Botol di toko</p>
+                  <p className="text-[10px] text-slate-300 mt-1 font-medium">Akumulasi nilai modal stok Bibit, Botol & Campuran</p>
                 </div>
               </div>
 
@@ -500,7 +593,6 @@ function Gudang() {
                 </div>
                 <p className="text-xl font-black text-slate-800 mt-2">Rp {formatRupiah(asetToko.campuranAsli)}</p>
               </div>
-
             </div>
           )}
 
@@ -534,7 +626,7 @@ function Gudang() {
                           <div className="h-4 mb-2"></div>
                         )}
 
-                        <div className="flex gap-2 mb-4 mt-2 border-b border-slate-100 pb-3">
+                        <div className="flex gap-2 mb-3 mt-2 border-b border-slate-100 pb-3">
                           {isOwner && (
                             <div className="flex-1">
                               <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Modal</p>
@@ -542,10 +634,22 @@ function Gudang() {
                             </div>
                           )}
                           <div className={`flex-1 ${isOwner ? 'border-l border-slate-100 pl-2' : ''}`}>
-                            <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Harga Jual</p>
+                            <p className="text-[9px] font-bold text-slate-400 mb-0.5 uppercase">Eceran</p>
                             <p className="text-xs font-extrabold text-emerald-600">Rp {item.jual?.toLocaleString('id-ID')}</p>
                           </div>
                         </div>
+
+                        {item.kategori === 'Bibit' && (item.harga_lusinan > 0 || item.harga_grosir_50 > 0 || item.harga_grosir_250 > 0 || item.harga_segel_500 > 0) && (
+                          <div className="mb-3 bg-indigo-50/70 border border-indigo-100 rounded-lg p-2 text-[9px] space-y-0.5 text-slate-600">
+                            <p className="font-black text-indigo-800 uppercase">📦 Harga Grosir:</p>
+                            <div className="flex flex-wrap gap-x-2 gap-y-0.5 font-bold">
+                              {item.harga_lusinan > 0 && <span>Lusin: Rp {item.harga_lusinan.toLocaleString('id-ID')}</span>}
+                              {item.harga_grosir_50 > 0 && <span>50-100ml: Rp {item.harga_grosir_50.toLocaleString('id-ID')}</span>}
+                              {item.harga_grosir_250 > 0 && <span>250ml+: Rp {item.harga_grosir_250.toLocaleString('id-ID')}</span>}
+                              {item.harga_segel_500 > 0 && <span>Segel 500ml: Rp {item.harga_segel_500.toLocaleString('id-ID')}</span>}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <div className="mt-auto">
@@ -581,7 +685,7 @@ function Gudang() {
                           {item.gambar ? <img src={item.gambar} alt={item.nama} className="w-full h-full object-cover" /> : <span className="text-[10px]">📷</span>}
                         </div>
 
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 mb-0.5">
                             <span className="text-[8px] md:text-[9px] px-1.5 py-0.5 rounded font-bold uppercase shrink-0 bg-blue-100 text-blue-700">
                               <span className="sm:hidden">{item.kategori.substring(0, 3)}</span>
@@ -596,11 +700,23 @@ function Gudang() {
                             )}
                           </div>
 
-                          <div className="flex gap-2 text-[9px] md:text-xs text-slate-500 truncate mt-0.5">
+                          <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] md:text-xs text-slate-500 mt-0.5">
                             {isOwner && (
                               <span>M: <b className="text-red-500">{item.modal?.toLocaleString('id-ID')}</b></span>
                             )}
-                            <span>J: <b className="text-emerald-600">{item.jual?.toLocaleString('id-ID')}</b></span>
+                            <span>Ecer: <b className="text-emerald-600">{item.jual?.toLocaleString('id-ID')}</b></span>
+                            {item.kategori === 'Bibit' && item.harga_lusinan > 0 && (
+                              <span className="hidden md:inline text-indigo-600 font-bold">• Lsn: {item.harga_lusinan.toLocaleString('id-ID')}</span>
+                            )}
+                            {item.kategori === 'Bibit' && item.harga_grosir_50 > 0 && (
+                              <span className="hidden lg:inline text-indigo-600 font-bold">• 50-100ml: {item.harga_grosir_50.toLocaleString('id-ID')}</span>
+                            )}
+                            {item.kategori === 'Bibit' && item.harga_grosir_250 > 0 && (
+                              <span className="hidden lg:inline text-indigo-600 font-bold">• 250ml+: {item.harga_grosir_250.toLocaleString('id-ID')}</span>
+                            )}
+                            {item.kategori === 'Bibit' && item.harga_segel_500 > 0 && (
+                              <span className="hidden xl:inline text-purple-600 font-bold">• Sgl 500ml: {item.harga_segel_500.toLocaleString('id-ID')}</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -638,7 +754,7 @@ function Gudang() {
 
       {showModal && (
         <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4 overflow-y-auto">
-          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md my-auto overflow-hidden animate-in zoom-in duration-200">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-lg my-auto overflow-hidden animate-in zoom-in duration-200">
             <div className={`p-4 flex justify-between items-center text-white ${modalType === 'transfer' ? 'bg-indigo-600' : modalType === 'edit' ? 'bg-slate-800' : 'bg-emerald-600'}`}>
               <h3 className="font-bold text-lg">
                 {modalType === 'transfer' ? 'Kirim ke Etalase Toko' :
@@ -719,7 +835,7 @@ function Gudang() {
               )}
 
               {isOwner && (modalType === 'edit' || modalType === 'restock_baru') && (
-                <div className="space-y-4 max-h-[60vh] overflow-y-auto p-1">
+                <div className="space-y-4 max-h-[68vh] overflow-y-auto p-1">
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl text-center">
                     <label className="block text-xs font-bold text-slate-600 mb-3 uppercase tracking-wider">Foto Produk</label>
                     <div className="flex items-center justify-center gap-4">
@@ -763,14 +879,43 @@ function Gudang() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Modal</label>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Modal (/ml atau /pcs)</label>
                       <input type="text" inputMode="numeric" value={formBaru.modal} onChange={e => setFormBaru({ ...formBaru, modal: formatRibuan(e.target.value) })} placeholder="1.000" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-red-500 outline-none focus:border-red-400" />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Jual</label>
-                      <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({ ...formBaru, jual: formatRibuan(e.target.value) })} placeholder="1.500" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-emerald-600 outline-none focus:border-emerald-400" />
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Harga Jual Eceran</label>
+                      <input type="text" inputMode="numeric" value={formBaru.jual} onChange={e => setFormBaru({ ...formBaru, jual: formatRibuan(e.target.value) })} placeholder="2.500" className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl font-black text-emerald-600 outline-none focus:border-emerald-400" />
                     </div>
                   </div>
+
+                  {/* 4 HARGA GROSIR KHUSUS BIBIT */}
+                  {formBaru.kategori === 'Bibit' && (
+                    <div className="bg-indigo-50/80 border border-indigo-200 p-3.5 rounded-2xl space-y-2.5">
+                      <div className="flex justify-between items-center border-b border-indigo-200 pb-1.5">
+                        <span className="text-[11px] font-black text-indigo-900 uppercase">📦 Harga Grosir Bibit</span>
+                        <span className="text-[9px] font-bold text-indigo-600">Kosongkan jika tidak ada</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[10px] font-bold text-indigo-800 mb-1">1. Lusinan (/ml)</label>
+                          <input type="text" inputMode="numeric" value={formBaru.harga_lusinan} onChange={e => setFormBaru({ ...formBaru, harga_lusinan: formatRibuan(e.target.value) })} placeholder="0" className="w-full bg-white border border-indigo-200 p-2.5 rounded-lg font-black text-xs text-indigo-800 outline-none focus:border-indigo-500" />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-indigo-800 mb-1">2. 50ml–100ml (/ml)</label>
+                          <input type="text" inputMode="numeric" value={formBaru.harga_grosir_50} onChange={e => setFormBaru({ ...formBaru, harga_grosir_50: formatRibuan(e.target.value) })} placeholder="0" className="w-full bg-white border border-indigo-200 p-2.5 rounded-lg font-black text-xs text-indigo-800 outline-none focus:border-indigo-500" />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-indigo-800 mb-1">3. 250ml Up (/ml)</label>
+                          <input type="text" inputMode="numeric" value={formBaru.harga_grosir_250} onChange={e => setFormBaru({ ...formBaru, harga_grosir_250: formatRibuan(e.target.value) })} placeholder="0" className="w-full bg-white border border-indigo-200 p-2.5 rounded-lg font-black text-xs text-indigo-800 outline-none focus:border-indigo-500" />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-purple-800 mb-1">4. 500ml Segel (/btl)</label>
+                          <input type="text" inputMode="numeric" value={formBaru.harga_segel_500} onChange={e => setFormBaru({ ...formBaru, harga_segel_500: formatRibuan(e.target.value) })} placeholder="0" className="w-full bg-white border border-purple-200 p-2.5 rounded-lg font-black text-xs text-purple-800 outline-none focus:border-purple-500" />
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {modalType === 'restock_baru' && (
                     <div>
