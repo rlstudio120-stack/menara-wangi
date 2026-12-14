@@ -507,6 +507,31 @@ function POS() {
     }
   })()
 
+  // Indikator info cepat di nota (non-blocking)
+  const totalBotolKeranjang = keranjang
+    .filter(i => i.kategori === 'Botol' && !i.isBonus)
+    .reduce((sum, i) => sum + parseQty(i.qty), 0)
+  const jumlahAromaBibit = keranjang.filter(i => i.kategori === 'Bibit' && !i.isBonus).length
+
+  const infoKapasitasBotol = (() => {
+    if (modeTransaksi === 'segel_500') return null
+    const totalCairan = keranjang
+      .filter(item => (item.kategori === 'Bibit' || item.kategori === 'Campuran') && !item.isBonus)
+      .reduce((sum, item) => sum + parseQty(item.qty), 0)
+    const itemBotol = keranjang.filter(item => item.kategori === 'Botol' && !item.isBonus)
+    if (itemBotol.length === 0) return null
+    let totalKapasitas = 0
+    let semuaDikenali = true
+    itemBotol.forEach(botol => {
+      const match = botol.nama.match(/(\d+)\s*ml/i)
+      if (match) totalKapasitas += parseInt(match[1], 10) * parseQty(botol.qty)
+      else semuaDikenali = false
+    })
+    if (!semuaDikenali) return null
+    return { totalCairan, totalKapasitas, luber: totalCairan > totalKapasitas }
+  })()
+
+  // 1-KLIK TAMBAH KE KERANJANG (TANPA POP-UP)
   const tambahKeKeranjang = (produk) => {
     if (!statusLaci?.isOpen) return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: 'Buka laci shift dulu!', showConfirmButton: false, timer: 1500 })
 
