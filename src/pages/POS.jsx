@@ -475,38 +475,6 @@ function POS() {
   const labaKotor = grandTotal - totalModal
   const labaBersihFinal = labaKotor - totalUp
 
-  const totalBotolKeranjang = keranjang
-    .filter(i => i.kategori === 'Botol')
-    .reduce((sum, i) => sum + parseQty(i.qty), 0)
-  const jumlahAromaBibit = keranjang.filter(i => i.kategori === 'Bibit').length
-
-  const infoKapasitasBotol = (() => {
-    if (modeTransaksi === 'segel_500') return null
-    const totalBibitSaja = keranjang
-      .filter(item => item.kategori === 'Bibit')
-      .reduce((sum, item) => sum + parseQty(item.qty), 0)
-    const totalCairan = keranjang
-      .filter(item => item.kategori === 'Bibit' || item.kategori === 'Campuran')
-      .reduce((sum, item) => sum + parseQty(item.qty), 0)
-    const itemBotol = keranjang.filter(item => item.kategori === 'Botol')
-    if (itemBotol.length === 0) return null
-    let totalKapasitas = 0
-    let semuaDikenali = true
-    itemBotol.forEach(botol => {
-      const match = botol.nama.match(/(\d+)\s*ml/i)
-      if (match) totalKapasitas += parseInt(match[1], 10) * parseQty(botol.qty)
-      else semuaDikenali = false
-    })
-    if (!semuaDikenali) return null
-    return {
-      totalBibitSaja,
-      totalCairan,
-      totalKapasitas,
-      bibitMelebihi: totalBibitSaja > totalKapasitas,
-      luber: totalCairan > totalKapasitas
-    }
-  })()
-
   // Indikator info cepat di nota (non-blocking)
   const totalBotolKeranjang = keranjang
     .filter(i => i.kategori === 'Botol' && !i.isBonus)

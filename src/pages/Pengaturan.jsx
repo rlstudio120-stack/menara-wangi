@@ -21,10 +21,7 @@ function Pengaturan() {
     kelipatan_poin_rp: 10000,
     uang_makan_harian: 15000,
     bonus_full_bulanan: 50000,
-    min_jam_kerja_kasir: 6,
-
-    botol_bonus_id: '',
-    botol_bonus_nama: ''
+    min_jam_kerja_kasir: 6
   })
 
   const [shiftConfig, setShiftConfig] = useState({
@@ -37,19 +34,8 @@ function Pengaturan() {
   })
 
   const [karyawanList, setKaryawanList] = useState([])
-  const [produkBotolList, setProdukBotolList] = useState([])
-  const [pencarianBotol, setPencarianBotol] = useState('')
-  const [showDropdownBotol, setShowDropdownBotol] = useState(false)
 
   useEffect(() => {
-    const unsubProduk = onSnapshot(collection(db, 'produk'), (snapshot) => {
-      const dataBotol = snapshot.docs
-        .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
-        .filter(p => p.kategori === 'Botol' && p.stok_toko > 0)
-        .sort((a, b) => a.nama.localeCompare(b.nama))
-      setProdukBotolList(dataBotol)
-    })
-
     const unsubUsers = onSnapshot(collection(db, 'users'), (snapshot) => {
       const list = snapshot.docs
         .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
@@ -78,8 +64,6 @@ function Pengaturan() {
       if (docPoin.exists()) {
         const p = docPoin.data()
         dataBaru.kelipatan_poin_rp = Number(p.kelipatan_poin_rp) || 10000
-        dataBaru.botol_bonus_id = p.botol_bonus_id || ''
-        dataBaru.botol_bonus_nama = p.botol_bonus_nama || ''
       }
 
       if (docKasir.exists()) {
@@ -104,11 +88,9 @@ function Pengaturan() {
       }
 
       setForm(dataBaru)
-      setPencarianBotol(dataBaru.botol_bonus_nama)
     }
     ambilPengaturan()
     return () => {
-      unsubProduk()
       unsubUsers()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -135,17 +117,6 @@ function Pengaturan() {
       reader.onloadend = () => setForm({ ...form, logo_url: reader.result })
       reader.readAsDataURL(file)
     }
-  }
-
-  const handlePilihBotolBonus = (botol) => {
-    if (botol) {
-      setForm({ ...form, botol_bonus_id: botol.id, botol_bonus_nama: botol.nama })
-      setPencarianBotol(botol.nama)
-    } else {
-      setForm({ ...form, botol_bonus_id: '', botol_bonus_nama: '' })
-      setPencarianBotol('')
-    }
-    setShowDropdownBotol(false)
   }
 
   const setShiftKaryawan = (uid, targetShift) => {
@@ -190,9 +161,7 @@ function Pengaturan() {
       })
 
       await setDoc(doc(db, 'pengaturan', 'poin'), {
-        kelipatan_poin_rp: Number(form.kelipatan_poin_rp) || 10000,
-        botol_bonus_id: form.botol_bonus_id,
-        botol_bonus_nama: form.botol_bonus_nama
+        kelipatan_poin_rp: Number(form.kelipatan_poin_rp) || 10000
       })
 
       await setDoc(doc(db, 'pengaturan', 'kasir'), {
@@ -265,7 +234,7 @@ function Pengaturan() {
               <div className="absolute top-0 right-0 bg-amber-500 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Kas Operasional</div>
               <h2 className="text-lg font-black text-amber-700 mb-2 flex items-center gap-2">💰 Penyisihan Dana Operasional (Up)</h2>
               <p className="text-xs text-slate-500 mb-4">
-                Setiap ml bibit parfum terjual otomatis menyisihkan nominal ini ke <b>Kas Operasional Toko</b>.
+                Setiap ml bibit parfum terjual (khusus transaksi <b>Eceran</b>) otomatis menyisihkan nominal ini ke <b>Kas Operasional Toko</b>.
               </p>
               <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 flex items-center justify-between gap-3">
                 <div>
@@ -326,8 +295,8 @@ function Pengaturan() {
 
               <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200">
                 <h3 className="text-xs font-black text-emerald-900 uppercase mb-3 border-b border-emerald-200 pb-2">Aturan Poin Member</h3>
-                <div className="mb-3">
-                  <label className="block text-[10px] font-bold text-emerald-800 mb-1">Syarat 1 Poin (Khusus Pembelian / Isi Ulang Bibit)</label>
+                <div>
+                  <label className="block text-[10px] font-bold text-emerald-800 mb-1">Syarat 1 Poin (Khusus Pembelian / Isi Ulang Bibit Eceran)</label>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-black text-emerald-800">Rp</span>
                     <input
@@ -339,43 +308,10 @@ function Pengaturan() {
                     />
                     <span className="text-xs font-bold text-emerald-800">Bibit = 1 Poin</span>
                   </div>
-                  <p className="text-[9px] font-bold text-emerald-700 mt-1">*Botol dan item bonus tidak dihitung poin.</p>
-                </div>
-                <div className="relative">
-                  <label className="block text-[10px] font-bold text-emerald-800 mb-1">Botol Default Penukaran 10 Poin</label>
-                  <div className="flex gap-2 relative">
-                    <input
-                      type="text"
-                      placeholder="🔍 Ketik nama botol..."
-                      value={pencarianBotol}
-                      onChange={(e) => {
-                        setPencarianBotol(e.target.value)
-                        setShowDropdownBotol(true)
-                        setForm({ ...form, botol_bonus_id: '' })
-                      }}
-                      onFocus={() => setShowDropdownBotol(true)}
-                      className={`w-full text-xs font-bold p-2.5 rounded-lg border outline-none bg-white ${form.botol_bonus_id ? 'border-emerald-500 text-emerald-900' : 'border-emerald-300 text-slate-800'}`}
-                    />
-                    {form.botol_bonus_id && (
-                      <span className="absolute right-3 top-2.5 text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded font-black">TERPILIH</span>
-                    )}
+                  <div className="mt-2.5 bg-white/80 border border-emerald-200 rounded-lg p-2.5 text-[10px] font-bold text-emerald-800 space-y-1">
+                    <p>• Setiap kelipatan <b>10 Poin</b> otomatis menjadi <b>Potongan Harga Rp 10.000</b> di Mesin Kasir (berlaku akumulasi / langsung saat mencapai 10 poin).</p>
+                    <p className="text-emerald-600">*Botol kosong dan transaksi grosir tidak dihitung poin.</p>
                   </div>
-                  {showDropdownBotol && (
-                    <div className="absolute z-[99] mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto">
-                      <div className="sticky top-0 bg-slate-100 p-2 border-b border-slate-200 flex justify-between items-center text-[10px] font-bold text-slate-500">
-                        <span>Klik botol di bawah ini:</span>
-                        <button onClick={() => setShowDropdownBotol(false)} className="bg-slate-200 px-2 py-0.5 rounded">Tutup</button>
-                      </div>
-                      {produkBotolList
-                        .filter(b => b.nama.toLowerCase().includes(pencarianBotol.toLowerCase()))
-                        .map(b => (
-                          <div key={b.id} onClick={() => handlePilihBotolBonus(b)} className="p-3 hover:bg-emerald-50 cursor-pointer border-b border-slate-100 last:border-0">
-                            <div className="font-bold text-slate-800 text-sm">{b.nama}</div>
-                            <div className="text-[10px] text-slate-500">Stok Toko: <span className="font-bold text-emerald-600">{b.stok_toko} pcs</span></div>
-                          </div>
-                        ))}
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
