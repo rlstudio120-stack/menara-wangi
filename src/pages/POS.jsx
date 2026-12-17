@@ -1382,10 +1382,10 @@ function POS() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => { setModeTambahPelanggan(false); setShowModalPelanggan(true) }}
-                className={`flex-1 py-1.5 px-2.5 rounded-lg border font-bold text-xs flex justify-between items-center transition-all min-w-0 ${
+                className={`flex-1 py-3 px-4 rounded-xl border-2 font-black text-sm sm:text-base flex justify-between items-center transition-all min-w-0 shadow-sm active:scale-[0.99] ${
                   pelangganTerpilih
-                    ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
-                    : 'bg-white border-dashed border-indigo-300 text-indigo-600 hover:bg-indigo-100'
+                    ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
+                    : 'bg-indigo-600 border-indigo-700 text-white hover:bg-indigo-700'
                 }`}
               >
                 <span className="truncate">
@@ -1397,11 +1397,11 @@ function POS() {
                 {pelangganTerpilih && (
                   <div className="flex items-center gap-1.5 shrink-0 ml-2">
                     {!isModeGrosir && (
-                      <span className="text-[10px] font-bold text-emerald-700 hidden sm:inline">
+                      <span className="text-[11px] font-bold text-emerald-100 hidden sm:inline">
                         {poinAwalPelanggan}+{poinDidapat}={totalAkumulasiPoin}pt (Sisa:{sisaPoinAkhir})
                       </span>
                     )}
-                    <span className="bg-emerald-600 text-white text-[10px] font-black px-2 py-0.5 rounded-md">
+                    <span className="bg-white text-emerald-700 text-xs font-black px-2.5 py-1 rounded-lg shadow-sm">
                       {totalAkumulasiPoin} Poin
                     </span>
                   </div>
