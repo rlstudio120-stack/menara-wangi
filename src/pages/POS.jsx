@@ -925,7 +925,21 @@ function POS() {
         Swal.fire({
           icon: 'success',
           title: 'Transaksi Berhasil!',
-          html: `Potongan Poin otomatis sebesar <b>Rp ${potonganPoinRp.toLocaleString('id-ID')}</b> (${poinDigunakan} poin) telah diterapkan.<br/>Sisa poin <b>${pelangganTerpilih.nama}</b>: <b>${sisaPoinAkhir} Poin</b>.`
+          html: `
+            <div style="font-size:14px; color:#334155; line-height:1.5;">
+              Potongan Poin otomatis sebesar <b style="color:#059669;">Rp ${potonganPoinRp.toLocaleString('id-ID')}</b> (${poinDigunakan} poin) telah diterapkan.
+              <div style="margin-top:14px; background:#ecfdf5; border:2px solid #10b981; border-radius:14px; padding:12px;">
+                <div style="font-size:12px; font-weight:700; color:#047857; text-transform:uppercase; letter-spacing:0.5px;">
+                  Sisa Poin ${pelangganTerpilih.nama}
+                </div>
+                <div style="font-size:32px; font-weight:900; color:#059669; margin-top:4px;">
+                  ${sisaPoinAkhir} Poin
+                </div>
+              </div>
+            </div>
+          `,
+          confirmButtonColor: '#059669',
+          confirmButtonText: 'OK, Selesai'
         })
       } else {
         Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: shouldPrint ? 'Tersimpan & Struk Dicetak!' : 'Transaksi Tersimpan!', timer: 1600, showConfirmButton: false })
