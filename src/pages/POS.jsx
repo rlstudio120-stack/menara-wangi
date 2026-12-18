@@ -1525,7 +1525,7 @@ function POS() {
             <div className="flex items-center justify-between gap-2 text-xs">
               <div>
                 <span className="font-bold text-slate-600">Subtotal: </span>
-                <span className="font-black text-slate-900 text-base sm:text-lg">Rp {subTotal.toLocaleString('id-ID')}</span>
+                <span className="font-black text-red-900 text-xl sm:text-3xl">Rp {subTotal.toLocaleString('id-ID')}</span>
               </div>
 
               {!isModeGrosir ? (
