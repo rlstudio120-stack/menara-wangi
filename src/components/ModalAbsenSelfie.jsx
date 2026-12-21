@@ -46,6 +46,12 @@ const normalisasiNomorWa = (no) => {
   return `62${digits}`
 }
 
+const parseJamDesimal = (val, fallback = 6) => {
+  const cleaned = String(val ?? '').trim().replace(',', '.')
+  const num = parseFloat(cleaned)
+  return Number.isFinite(num) && num > 0 ? num : fallback
+}
+
 function ModalAbsenSelfie({
   isOpen,
   onClose,
@@ -68,9 +74,11 @@ function ModalAbsenSelfie({
   const [submitting, setSubmitting] = useState(false)
 
   const namaPegawai = userData.nama || localStorage.getItem('userNama') || 'Pegawai'
-  const tokoLat = pengaturanToko.lat !== undefined && pengaturanToko.lat !== null && pengaturanToko.lat !== '' ? Number(pengaturanToko.lat) : null
-  const tokoLng = pengaturanToko.lng !== undefined && pengaturanToko.lng !== null && pengaturanToko.lng !== '' ? Number(pengaturanToko.lng) : null
-  const radiusMax = Number(pengaturanToko.radiusMeter) || 100
+  const rawLat = pengaturanToko.lat ?? pengaturanToko.geofenceLat
+  const rawLng = pengaturanToko.lng ?? pengaturanToko.geofenceLng
+  const tokoLat = rawLat !== undefined && rawLat !== null && rawLat !== '' ? Number(String(rawLat).replace(',', '.')) : null
+  const tokoLng = rawLng !== undefined && rawLng !== null && rawLng !== '' ? Number(String(rawLng).replace(',', '.')) : null
+  const radiusMax = Number(pengaturanToko.radiusMeter ?? pengaturanToko.radius_meter) || 100
   const geofenceAktif = tokoLat !== null && tokoLng !== null && !isNaN(tokoLat) && !isNaN(tokoLng)
   const jarakMeter = geofenceAktif && lokasi ? hitungJarakMeter(lokasi.lat, lokasi.lng, tokoLat, tokoLng) : null
   const diLuarRadius = geofenceAktif && jarakMeter !== null && jarakMeter > radiusMax
@@ -277,7 +285,8 @@ function ModalAbsenSelfie({
           if (mMasuk !== null && mPulang !== null) {
             let selisih = mPulang - mMasuk
             if (selisih < 0) selisih += 24 * 60
-            const minMenit = (Number(pengaturanToko.minJamKerja) || 6) * 60
+            const minJam = parseJamDesimal(pengaturanToko.minJamKerja ?? pengaturanToko.min_jam_kerja_kasir, 6)
+            const minMenit = Math.round(minJam * 60)
             updatePayload.uang_makan_cair = selisih >= minMenit
           }
         }
