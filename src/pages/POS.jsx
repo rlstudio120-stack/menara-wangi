@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, updateDoc, getDoc, setDoc, increment, writeBatch, query, orderBy } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, getDoc, setDoc, increment, writeBatch, query, orderBy } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
@@ -65,6 +65,9 @@ function POS() {
   const [metodeCampuranNonTunai, setMetodeCampuranNonTunai] = useState('QRIS')
   const [nominalCampuranNonTunai, setNominalCampuranNonTunai] = useState('')
 
+  const [sedangBayar, setSedangBayar] = useState(false)
+  const [sedangTutupShift, setSedangTutupShift] = useState(false)
+
   const [mobileView, setMobileView] = useState('produk')
   const [statusLaci, setStatusLaci] = useState(null)
   const [modalLaciBaru, setModalLaciBaru] = useState('')
@@ -75,25 +78,52 @@ function POS() {
   const [showModalShift, setShowModalShift] = useState(false)
   const [formTutupShift, setFormTutupShift] = useState({ setoran: '', sisaLaci: '' })
 
+  const formatRibuanHTML = (angka) => Math.round(Number(angka) || 0).toLocaleString('id-ID')
+  const formatRibuan = (angka) => {
+    if (angka === '' || angka === null || angka === undefined) return ''
+    const raw = angka.toString().replace(/\D/g, '')
+    return raw ? parseInt(raw, 10).toLocaleString('id-ID') : ''
+  }
+  const parseRibuan = (angkaString) => parseInt(String(angkaString ?? '').replace(/\D/g, ''), 10) || 0
+
+  const parseQty = (qtyStr) => {
+    if (qtyStr === '' || qtyStr === null || qtyStr === undefined) return 0
+    return parseFloat(String(qtyStr).replace(',', '.')) || 0
+  }
+
+  const escapeHtml = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
   useEffect(() => {
     const fetchPengaturan = async () => {
-      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
-      if (docToko.exists()) {
-        const td = docToko.data()
-        setPengaturanToko({
-          nama_toko: td.nama_toko || 'Menara Wangi',
-          no_wa: td.no_wa || '',
-          ukuran_kertas: td.ukuran_kertas || '58mm',
-          dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250
-        })
-      }
-      const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
-      if (docKasir.exists()) {
-        const kd = docKasir.data()
-        setPengaturanKasir({
-          limit_stok_kritis_bibit: kd.limit_stok_kritis_bibit || kd.limit_stok_kritis || 10,
-          limit_stok_kritis_botol: kd.limit_stok_kritis_botol || kd.limit_stok_kritis || 10
-        })
+      try {
+        const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
+        if (docToko.exists()) {
+          const td = docToko.data()
+          setPengaturanToko({
+            nama_toko: td.nama_toko || 'Menara Wangi',
+            no_wa: td.no_wa || '',
+            ukuran_kertas: td.ukuran_kertas || '58mm',
+            dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250
+          })
+        }
+        const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
+        if (docKasir.exists()) {
+          const kd = docKasir.data()
+          const limitDefault = kd.limit_stok_kritis !== undefined && kd.limit_stok_kritis !== '' ? Number(kd.limit_stok_kritis) : 10
+          const limitBibit = kd.limit_stok_kritis_bibit !== undefined && kd.limit_stok_kritis_bibit !== '' ? Number(kd.limit_stok_kritis_bibit) : limitDefault
+          const limitBotol = kd.limit_stok_kritis_botol !== undefined && kd.limit_stok_kritis_botol !== '' ? Number(kd.limit_stok_kritis_botol) : limitDefault
+          setPengaturanKasir({
+            limit_stok_kritis_bibit: Number.isFinite(limitBibit) ? limitBibit : 10,
+            limit_stok_kritis_botol: Number.isFinite(limitBotol) ? limitBotol : 10
+          })
+        }
+      } catch (err) {
+        console.error('Gagal memuat pengaturan:', err)
       }
     }
     fetchPengaturan()
@@ -111,9 +141,10 @@ function POS() {
       if (docSnap.exists()) {
         const dataLaci = docSnap.data()
         setStatusLaci(dataLaci)
-        if (!dataLaci.isOpen) setModalLaciBaru(formatRibuan(dataLaci.modal_awal || 0))
+        if (!dataLaci.isOpen) setModalLaciBaru(formatRibuan(dataLaci.modal_awal ?? 0))
       } else {
         setStatusLaci({ isOpen: false })
+        setModalLaciBaru('0')
       }
     })
 
@@ -145,19 +176,6 @@ function POS() {
     }
   }, [])
 
-  const formatRibuanHTML = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
-  const formatRibuan = (angka) => {
-    if (!angka) return ''
-    const raw = angka.toString().replace(/\D/g, '')
-    return raw ? parseInt(raw, 10).toLocaleString('id-ID') : ''
-  }
-  const parseRibuan = (angkaString) => parseInt(String(angkaString).replace(/\D/g, ''), 10) || 0
-
-  const parseQty = (qtyStr) => {
-    if (!qtyStr) return 0
-    return parseFloat(String(qtyStr).replace(',', '.')) || 0
-  }
-
   const generateNomorPelanggan = () => {
     let maxUrut = 0
     pelangganList.forEach(p => {
@@ -171,102 +189,65 @@ function POS() {
     return `PLG-${String(urutanBerikutnya).padStart(4, '0')}`
   }
 
+  // Konversi satuan Botol (Ecer / Lusin / Dus) memakai harga jual eceran normal (tanpa harga grosir botol)
+  const getInfoSatuanBotol = (produk, satuan = 'ecer') => {
+    const hargaPerPcs = Number(produk.harga_eceran_asli ?? produk.jual) || 0
+    const modalPerPcs = Number(produk.modal_asli ?? produk.modal) || 0
+    const isiPerDus = Number(produk.isi_per_dus) || 0
+
+    let satuanValid = satuan
+    let qtyPerUnit = 1
+    let satuanLabel = 'pcs'
+
+    if (satuan === 'dus' && isiPerDus > 0) {
+      satuanValid = 'dus'
+      qtyPerUnit = isiPerDus
+      satuanLabel = 'dus'
+    } else if (satuan === 'lusin') {
+      satuanValid = 'lusin'
+      qtyPerUnit = 12
+      satuanLabel = 'lsn'
+    } else {
+      satuanValid = 'ecer'
+      qtyPerUnit = 1
+      satuanLabel = 'pcs'
+    }
+
+    return {
+      satuan_botol: satuanValid,
+      satuan_label: satuanLabel,
+      qty_per_unit: qtyPerUnit,
+      jual: hargaPerPcs * qtyPerUnit,
+      modal: modalPerPcs * qtyPerUnit,
+      harga_eceran_asli: hargaPerPcs,
+      modal_asli: modalPerPcs,
+      isi_per_dus: isiPerDus
+    }
+  }
+
   const hitungHargaItem = (item, mode) => {
-    if (item.kategori !== 'Bibit') return { harga: Number(item.jual) || 0, labelTier: 'Normal' }
+    const hargaEceran = Number(item.harga_eceran_asli ?? item.jual) || 0
+    if (item.kategori !== 'Bibit') return { harga: hargaEceran, labelTier: 'Normal' }
 
     if (mode === 'lusinan') {
-      const h = Number(item.harga_lusinan) || Number(item.jual) || 0
-      return { harga: h, labelTier: item.harga_lusinan > 0 ? 'Lusinan' : 'Eceran' }
+      const hLusin = Number(item.harga_lusinan) || 0
+      return { harga: hLusin > 0 ? hLusin : hargaEceran, labelTier: hLusin > 0 ? 'Lusinan' : 'Eceran' }
     }
     if (mode === 'grosir_50') {
-      const h = Number(item.harga_grosir_50) || Number(item.jual) || 0
-      return { harga: h, labelTier: item.harga_grosir_50 > 0 ? '50-100ml' : 'Eceran' }
+      const h50 = Number(item.harga_grosir_50) || 0
+      return { harga: h50 > 0 ? h50 : hargaEceran, labelTier: h50 > 0 ? '50-100ml' : 'Eceran' }
     }
     if (mode === 'grosir_250') {
-      const h = Number(item.harga_grosir_250) || Number(item.harga_grosir_50) || Number(item.jual) || 0
-      return { harga: h, labelTier: item.harga_grosir_250 > 0 ? '250ml Up' : 'Eceran' }
+      const h250 = Number(item.harga_grosir_250) || 0
+      const h50 = Number(item.harga_grosir_50) || 0
+      const h = h250 || h50 || hargaEceran
+      return { harga: h, labelTier: h250 > 0 ? '250ml Up' : h50 > 0 ? '50-100ml' : 'Eceran' }
     }
     if (mode === 'segel_500') {
-      const h = Number(item.harga_segel_500) || (Number(item.jual) || 0) * 500
-      return { harga: h, labelTier: 'Segel 500ml' }
+      const hSegel = Number(item.harga_segel_500) || 0
+      return { harga: hSegel > 0 ? hSegel : hargaEceran * 500, labelTier: 'Segel 500ml' }
     }
-    return { harga: Number(item.jual) || 0, labelTier: 'Eceran' }
-  }
-
-  const hasHargaGrosirBotol = (produk) =>
-  produk.kategori === 'Botol' && (
-    Number(produk.harga_botol_grosir) > 0 ||
-    Number(produk.harga_botol_lusin) > 0 ||
-    (Number(produk.harga_botol_dus) > 0 && Number(produk.isi_per_dus) > 0)
-  )
-
-  const hitungHargaBotol = (produk, satuan) => {
-    const ecer = Number(produk.harga_eceran_asli ?? produk.jual) || 0
-    const modalPcs = Number(produk.modal_asli ?? produk.modal) || 0
-    const hGrosir = Number(produk.harga_botol_grosir) || 0
-    const hLusin = Number(produk.harga_botol_lusin) || 0
-    const hDus = Number(produk.harga_botol_dus) || 0
-    const isiDus = Number(produk.isi_per_dus) || 0
-
-    if (satuan === 'grosir' && hGrosir > 0) {
-      return { satuan_botol: 'grosir', harga: hGrosir, modal: modalPcs, qty_per_unit: 1, satuan_label: 'pcs', labelTier: 'Grosir' }
-    }
-    if (satuan === 'lusin' && hLusin > 0) {
-      return { satuan_botol: 'lusin', harga: hLusin, modal: modalPcs * 12, qty_per_unit: 12, satuan_label: 'lusin', labelTier: 'Lusin (12 pcs)' }
-    }
-    if (satuan === 'dus' && hDus > 0 && isiDus > 0) {
-      return { satuan_botol: 'dus', harga: hDus, modal: modalPcs * isiDus, qty_per_unit: isiDus, satuan_label: 'dus', labelTier: `Dus (${isiDus} pcs)` }
-    }
-    return { satuan_botol: 'ecer', harga: ecer, modal: modalPcs, qty_per_unit: 1, satuan_label: 'pcs', labelTier: 'Eceran' }
-  }
-
-  const getDefaultSatuanBotol = (produk, mode) => {
-    const stok = Number(produk.stok_toko) || 0
-    if (mode === 'lusinan' && Number(produk.harga_botol_lusin) > 0 && stok >= 12) return 'lusin'
-    if ((mode === 'lusinan' || mode === 'grosir_50' || mode === 'grosir_250') && Number(produk.harga_botol_grosir) > 0) return 'grosir'
-    return 'ecer'
-  }
-
-  const ubahSatuanBotol = (id, satuanBaru) => {
-    const itemTarget = keranjang.find(i => i.id === id)
-    if (!itemTarget || itemTarget.kategori !== 'Botol') return
-
-    const produkMaster = produkList.find(p => p.id === (itemTarget.real_id || itemTarget.id)) || itemTarget
-    const info = hitungHargaBotol({
-      ...produkMaster,
-      harga_eceran_asli: itemTarget.harga_eceran_asli ?? produkMaster.jual,
-      modal_asli: itemTarget.modal_asli ?? produkMaster.modal
-    }, satuanBaru)
-
-    const stokToko = Number(produkMaster.stok_toko ?? itemTarget.stok_toko) || 0
-    if (info.qty_per_unit > stokToko) {
-      return Swal.fire({
-        toast: true, position: 'top', icon: 'warning',
-        title: `Stok toko sisa ${stokToko} pcs (kurang untuk 1 ${info.satuan_label} = ${info.qty_per_unit} pcs)`,
-        showConfirmButton: false, timer: 2000
-      })
-    }
-
-    const oldQpu = Number(itemTarget.qty_per_unit) || 1
-    const qtyLama = parseQty(itemTarget.qty)
-    let qtyBaru = oldQpu !== info.qty_per_unit ? 1 : qtyLama
-    if (qtyBaru * info.qty_per_unit > stokToko) qtyBaru = 1
-
-    setKeranjang(prev => prev.map(item =>
-      item.id === id
-        ? {
-            ...item,
-            jual: info.harga,
-            modal: info.modal,
-            satuan_botol: info.satuan_botol,
-            qty_per_unit: info.qty_per_unit,
-            satuan_label: info.satuan_label,
-            tier_label: info.labelTier,
-            stok_toko: stokToko,
-            qty: qtyBaru
-          }
-        : item
-    ))
+    return { harga: hargaEceran, labelTier: 'Eceran' }
   }
 
   const gantiModeTransaksi = (modeBaru) => {
@@ -279,7 +260,7 @@ function POS() {
       setKeranjang([])
       setDiskonPersen('')
       setModeTransaksi(modeBaru)
-      if (isNowSegel) setKategoriAktif('Bibit')
+      setKategoriAktif(isNowSegel ? 'Bibit' : 'Semua')
       return
     }
 
@@ -287,35 +268,63 @@ function POS() {
     if (modeBaru !== 'eceran') setDiskonPersen('')
 
     setKeranjang(prev => prev.map(item => {
+      const produkMaster = produkList.find(p => p.id === (item.real_id || item.id)) || item
+
       if (item.kategori === 'Botol') {
-        if (item.satuan_botol === 'dus') return item
-        const produkMaster = produkList.find(p => p.id === (item.real_id || item.id)) || item
-        const targetSatuan = getDefaultSatuanBotol(produkMaster, modeBaru)
-        const infoBotol = hitungHargaBotol({
+        const stokToko = Number(produkMaster.stok_toko ?? item.stok_toko) || 0
+        const sumberBotol = {
           ...produkMaster,
-          harga_eceran_asli: item.harga_eceran_asli ?? produkMaster.jual,
-          modal_asli: item.modal_asli ?? produkMaster.modal
-        }, targetSatuan)
-        const oldQpu = Number(item.qty_per_unit) || 1
-        const stok = Number(produkMaster.stok_toko ?? item.stok_toko) || 0
-        const qtyLama = parseQty(item.qty)
-        let qtyBaru = oldQpu !== infoBotol.qty_per_unit ? 1 : qtyLama
-        if (stok > 0 && qtyBaru * infoBotol.qty_per_unit > stok) qtyBaru = Math.max(1, Math.floor(stok / infoBotol.qty_per_unit))
+          harga_eceran_asli: Number(produkMaster.jual ?? item.harga_eceran_asli ?? item.jual) || 0,
+          modal_asli: Number(produkMaster.modal ?? item.modal_asli ?? item.modal) || 0
+        }
+
+        if (modeBaru === 'lusinan' && item.satuan_botol !== 'dus' && stokToko >= 12) {
+          const infoBotol = getInfoSatuanBotol(sumberBotol, 'lusin')
+          return {
+            ...item,
+            ...infoBotol,
+            qty: 1,
+            qty_pcs: 12,
+            stok_toko: stokToko
+          }
+        }
+
+        if (modeBaru === 'eceran' && item.satuan_botol && item.satuan_botol !== 'ecer') {
+          const infoBotol = getInfoSatuanBotol(sumberBotol, 'ecer')
+          const totalPcsSaatIni = Number((parseQty(item.qty) * (Number(item.qty_per_unit) || 1)).toFixed(2)) || 1
+          return {
+            ...item,
+            ...infoBotol,
+            qty: totalPcsSaatIni,
+            qty_pcs: totalPcsSaatIni,
+            stok_toko: stokToko
+          }
+        }
+
+        const infoBotol = getInfoSatuanBotol(sumberBotol, item.satuan_botol || 'ecer')
+        const qtyVal = parseQty(item.qty)
         return {
           ...item,
-          jual: infoBotol.harga,
-          modal: infoBotol.modal,
-          satuan_botol: infoBotol.satuan_botol,
-          qty_per_unit: infoBotol.qty_per_unit,
-          satuan_label: infoBotol.satuan_label,
-          tier_label: infoBotol.labelTier,
-          stok_toko: stok,
-          qty: qtyBaru
+          ...infoBotol,
+          qty_pcs: Number((qtyVal * infoBotol.qty_per_unit).toFixed(2)),
+          stok_toko: stokToko
         }
       }
+
       if (item.kategori !== 'Bibit') return item
-      const info = hitungHargaItem(item, modeBaru)
-      return { ...item, jual: info.harga, tier_label: info.labelTier }
+      const sumberHarga = {
+        ...produkMaster,
+        harga_eceran_asli: Number(produkMaster.jual ?? item.harga_eceran_asli ?? item.jual) || 0
+      }
+      const info = hitungHargaItem(sumberHarga, modeBaru)
+      return {
+        ...item,
+        harga_eceran_asli: sumberHarga.harga_eceran_asli,
+        jual: info.harga,
+        modal: Number(produkMaster.modal ?? item.modal) || 0,
+        tier_label: info.labelTier,
+        stok_toko: Number(produkMaster.stok_toko ?? item.stok_toko) || 0
+      }
     }))
   }
 
@@ -381,7 +390,7 @@ function POS() {
         return Swal.fire({
           icon: 'warning',
           title: 'No. HP Sudah Terdaftar!',
-          html: `Nomor <b>${hpBersih}</b> sudah dipakai oleh member <b>${hpDuplikat.nama}</b>.<br/>Silakan pilih member tersebut dari daftar.`
+          html: `Nomor <b>${escapeHtml(hpBersih)}</b> sudah dipakai oleh member <b>${escapeHtml(hpDuplikat.nama)}</b>.<br/>Silakan pilih member tersebut dari daftar.`
         })
       }
     }
@@ -393,7 +402,7 @@ function POS() {
       return Swal.fire({
         icon: 'warning',
         title: 'Nama Sudah Ada!',
-        html: `Member bernama <b>${namaDuplikat.nama}</b> sudah terdaftar (${namaDuplikat.alamat || namaDuplikat.no_hp || 'tanpa info tambahan'}).<br/><br/>Tambahkan pembeda di belakang nama (misal: <i>${namaBersih} - Alamat</i>) agar poin tidak tertukar.`
+        html: `Member bernama <b>${escapeHtml(namaDuplikat.nama)}</b> sudah terdaftar (${escapeHtml(namaDuplikat.alamat || namaDuplikat.no_hp || 'tanpa info tambahan')}).<br/><br/>Tambahkan pembeda di belakang nama (misal: <i>${escapeHtml(namaBersih)} - Alamat</i>) agar poin tidak tertukar.`
       })
     }
 
@@ -438,8 +447,15 @@ function POS() {
   let estimasiTunaiBaru = 0
   let pengeluaranShiftIni = 0
 
-  const trxShiftIni = transaksiList.filter(t => t.sumber === 'Toko (Kasir)' && !t.is_rekapan_shift && statusLaci?.isOpen && new Date(t.tanggal) >= new Date(statusLaci.waktu_buka))
-  const pengeluaranShiftIniList = pengeluaranTokoList.filter(p => !p.is_rekapan_shift && p.sumber === 'Toko Fisik' && statusLaci?.isOpen && new Date(p.tanggal) >= new Date(statusLaci.waktu_buka))
+  const waktuBukaShift = statusLaci?.isOpen && statusLaci.waktu_buka ? new Date(statusLaci.waktu_buka) : null
+  const trxShiftIni = waktuBukaShift
+    ? transaksiList.filter(t => t.sumber === 'Toko (Kasir)' && !t.is_rekapan_shift && new Date(t.tanggal) >= waktuBukaShift)
+    : []
+  const pengeluaranShiftIniList = waktuBukaShift
+    ? pengeluaranTokoList
+        .filter(p => !p.is_rekapan_shift && p.sumber === 'Toko Fisik' && new Date(p.tanggal) >= waktuBukaShift)
+        .sort((a, b) => new Date(b.tanggal) - new Date(a.tanggal))
+    : []
 
   if (statusLaci && statusLaci.isOpen) {
     estimasiTunaiBaru = trxShiftIni.reduce((sum, trx) => {
@@ -453,7 +469,7 @@ function POS() {
 
   const prosesBukaLaci = async () => {
     const modalAwal = parseRibuan(modalLaciBaru)
-    if (modalAwal < 0 || modalLaciBaru === '') return Swal.fire('Error', 'Masukkan modal awal receh (Boleh 0).', 'error')
+    if (modalLaciBaru === '' || modalAwal < 0) return Swal.fire('Error', 'Masukkan modal awal receh (Boleh 0).', 'error')
     try {
       await setDoc(doc(db, 'status_laci', 'sekarang'), { isOpen: true, modal_awal: modalAwal, petugas_buka: userNama, waktu_buka: new Date().toISOString() }, { merge: true })
       rekamAktivitas('Buka Laci Kasir', `Memulai Shift dengan modal receh Rp ${modalAwal.toLocaleString('id-ID')}`)
@@ -464,15 +480,21 @@ function POS() {
   }
 
   const prosesTutupLaci = async () => {
+    if (sedangTutupShift) return
     const setoran = parseRibuan(formTutupShift.setoran)
     const sisa = parseRibuan(formTutupShift.sisaLaci)
 
-    if (formTutupShift.setoran === '' || formTutupShift.sisaLaci === '') return Swal.fire('Error', 'Isi nominal setoran tunai dan uang sisa laci secara lengkap.', 'error')
+    if (formTutupShift.setoran === '' || formTutupShift.sisaLaci === '') {
+      return Swal.fire('Error', 'Isi nominal setoran tunai dan uang sisa laci secara lengkap.', 'error')
+    }
 
+    setSedangTutupShift(true)
     try {
-      Swal.fire({ title: 'Menutup Shift Kasir...', didOpen: () => Swal.showLoading() })
+      Swal.fire({ title: 'Menutup Shift Kasir...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
 
-      let totalTunaiTrx = 0; let totalQRIS = 0; let totalTF = 0
+      let totalTunaiTrx = 0
+      let totalQRIS = 0
+      let totalTF = 0
       trxShiftIni.forEach(t => {
         if (t.metode === 'Campuran') {
           totalTunaiTrx += (Number(t.omset_tunai) || 0)
@@ -485,11 +507,11 @@ function POS() {
         }
       })
 
-      await addDoc(collection(db, 'laporan_shift'), {
+      const laporanShiftPayload = {
         waktu_buka: statusLaci.waktu_buka,
         waktu_tutup: new Date().toISOString(),
         petugas: userNama,
-        modal_awal: statusLaci.modal_awal,
+        modal_awal: Number(statusLaci.modal_awal) || 0,
         setoran_tunai: setoran,
         sisa_di_laci: sisa,
         pengeluaran_laci: pengeluaranShiftIni,
@@ -497,45 +519,89 @@ function POS() {
         total_transfer: totalTF,
         total_tunai_sistem: totalTunaiTrx,
         total_struk: trxShiftIni.length
-      })
+      }
+
+      const statusLaciTutupPayload = {
+        isOpen: false,
+        modal_awal: sisa,
+        petugas_tutup_terakhir: userNama,
+        waktu_tutup_terakhir: new Date().toISOString()
+      }
+
+      const operasiBatch = []
+      trxShiftIni.forEach(trx => operasiBatch.push({ col: 'transaksi', id: trx.id }))
+      pengeluaranShiftIniList.forEach(p => operasiBatch.push({ col: 'pengeluaran', id: p.id }))
+
+      const laporanRef = doc(collection(db, 'laporan_shift'))
+      const laciRef = doc(db, 'status_laci', 'sekarang')
+      const CHUNK_SIZE = 450
+
+      if (operasiBatch.length <= CHUNK_SIZE) {
+        const batch = writeBatch(db)
+        batch.set(laporanRef, laporanShiftPayload)
+        operasiBatch.forEach(op => batch.update(doc(db, op.col, op.id), { is_rekapan_shift: true }))
+        batch.set(laciRef, statusLaciTutupPayload)
+        await batch.commit()
+      } else {
+        for (let i = 0; i < operasiBatch.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db)
+          operasiBatch.slice(i, i + CHUNK_SIZE).forEach(op => {
+            batch.update(doc(db, op.col, op.id), { is_rekapan_shift: true })
+          })
+          await batch.commit()
+        }
+        const finalBatch = writeBatch(db)
+        finalBatch.set(laporanRef, laporanShiftPayload)
+        finalBatch.set(laciRef, statusLaciTutupPayload)
+        await finalBatch.commit()
+      }
+
       rekamAktivitas('Tutup Shift Kasir', `Menyetorkan tunai Rp ${setoran.toLocaleString('id-ID')} dan menyisakan laci Rp ${sisa.toLocaleString('id-ID')}`)
-
-      for (const trx of trxShiftIni) await updateDoc(doc(db, 'transaksi', trx.id), { is_rekapan_shift: true })
-      for (const p of pengeluaranShiftIniList) await updateDoc(doc(db, 'pengeluaran', p.id), { is_rekapan_shift: true })
-
-      await setDoc(doc(db, 'status_laci', 'sekarang'), { isOpen: false, modal_awal: sisa, petugas_tutup_terakhir: userNama, waktu_tutup_terakhir: new Date().toISOString() })
-
-      Swal.fire({ icon: 'success', title: 'Shift Berakhir!', text: 'Laporan shift dan setoran tunai berhasil dikirim ke Owner.', confirmButtonText: 'Kembali ke Dashboard', allowOutsideClick: false })
-        .then(() => { navigate('/dashboard') })
 
       setShowModalShift(false)
       setFormTutupShift({ setoran: '', sisaLaci: '' })
+
+      Swal.fire({
+        icon: 'success',
+        title: 'Shift Berakhir!',
+        text: 'Laporan shift dan setoran tunai berhasil dikirim ke Owner.',
+        confirmButtonText: 'Kembali ke Dashboard',
+        allowOutsideClick: false
+      }).then(() => { navigate('/dashboard') })
     } catch (err) {
       Swal.fire('Error', err.message, 'error')
+    } finally {
+      setSedangTutupShift(false)
     }
   }
 
   const simpanPengeluaranToko = async () => {
     const nom = parseRibuan(formPengeluaranToko.nominal)
-    if (nom <= 0 || !formPengeluaranToko.keterangan) return Swal.fire('Error', 'Data tidak valid!', 'error')
-    Swal.showLoading()
+    const ketBersih = formPengeluaranToko.keterangan.trim()
+    if (nom <= 0 || !ketBersih) return Swal.fire('Error', 'Data tidak valid!', 'error')
+    Swal.fire({ title: 'Menyimpan pengeluaran...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
     try {
       await addDoc(collection(db, 'pengeluaran'), {
         tanggal: new Date().toISOString(),
         petugas: userNama,
         nominal: nom,
-        keterangan: formPengeluaranToko.keterangan,
+        keterangan: ketBersih,
         sumber: 'Toko Fisik',
         is_rekapan_shift: false
       })
-      rekamAktivitas('Pengeluaran Toko', `Mencatat kas keluar Rp ${nom.toLocaleString('id-ID')} untuk ${formPengeluaranToko.keterangan}`)
-      Swal.fire('Tersimpan', `${formPengeluaranToko.keterangan} Rp ${nom.toLocaleString('id-ID')} dicatat.`, 'success')
+      rekamAktivitas('Pengeluaran Toko', `Mencatat kas keluar Rp ${nom.toLocaleString('id-ID')} untuk ${ketBersih}`)
+      Swal.fire('Tersimpan', `${ketBersih} Rp ${nom.toLocaleString('id-ID')} dicatat.`, 'success')
       setShowModalPengeluaranToko(false)
       setFormPengeluaranToko({ nominal: '', keterangan: '' })
     } catch (err) {
       Swal.fire('Gagal', err.message, 'error')
     }
   }
+
+  // Sinkronkan pelanggan terpilih dengan data terbaru dari Firestore
+  const pelangganAktif = pelangganTerpilih
+    ? (pelangganList.find(p => p.id === pelangganTerpilih.id) || pelangganTerpilih)
+    : null
 
   // ==================== KALKULASI DANA OPERASIONAL & POIN POTONGAN OTOMATIS ====================
   const isModeGrosir = modeTransaksi !== 'eceran'
@@ -553,7 +619,7 @@ function POS() {
   const rateOperasionalPerMl = isModeGrosir ? 0 : (Number(pengaturanToko.dana_operasional_per_ml) || 0)
   const totalUp = Math.round(totalCairanBibit * rateOperasionalPerMl)
 
-  const persenAktif = isModeGrosir ? 0 : (Number(diskonPersen) || 0)
+  const persenAktif = isModeGrosir ? 0 : Math.min(100, Math.max(0, Number(diskonPersen) || 0))
   const nominalDiskon = Math.round((subTotal * persenAktif) / 100)
   const totalSetelahDiskonPersen = Math.max(0, subTotal - nominalDiskon)
 
@@ -566,21 +632,21 @@ function POS() {
   const kelipatanPoinRp = Number(pengaturanPoin.kelipatan_poin_rp) || 10000
   const poinDidapat = (!isModeGrosir && kelipatanPoinRp > 0) ? Math.floor(nominalBibitSetelahDiskon / kelipatanPoinRp) : 0
 
-  const poinAwalPelanggan = pelangganTerpilih ? (Number(pelangganTerpilih.poin) || 0) : 0
-  const totalAkumulasiPoin = (!isModeGrosir && pelangganTerpilih) ? (poinAwalPelanggan + poinDidapat) : 0
-  const jumlahKelipatan10 = (!isModeGrosir && pelangganTerpilih) ? Math.floor(totalAkumulasiPoin / 10) : 0
+  const poinAwalPelanggan = pelangganAktif ? (Number(pelangganAktif.poin) || 0) : 0
+  const totalAkumulasiPoin = (!isModeGrosir && pelangganAktif) ? (poinAwalPelanggan + poinDidapat) : 0
+  const jumlahKelipatan10 = (!isModeGrosir && pelangganAktif) ? Math.floor(totalAkumulasiPoin / 10) : 0
 
   const maksimalPotongan = Math.floor(totalSetelahDiskonPersen / 10000)
   const paketPotonganTerpakai = Math.min(jumlahKelipatan10, maksimalPotongan)
   const poinDigunakan = paketPotonganTerpakai * 10
   const potonganPoinRp = paketPotonganTerpakai * 10000
-  const sisaPoinAkhir = (!isModeGrosir && pelangganTerpilih) ? (totalAkumulasiPoin - poinDigunakan) : poinAwalPelanggan
+  const sisaPoinAkhir = (!isModeGrosir && pelangganAktif) ? (totalAkumulasiPoin - poinDigunakan) : poinAwalPelanggan
 
   const grandTotal = Math.max(0, totalSetelahDiskonPersen - potonganPoinRp)
   const labaKotor = grandTotal - totalModal
   const labaBersihFinal = labaKotor - totalUp
 
-  // Indikator info cepat di nota (non-blocking)
+  // Indikator info cepat di nota (menghitung total pcs botol termasuk Lsn/Dus)
   const totalBotolKeranjang = keranjang
     .filter(i => i.kategori === 'Botol' && !i.isBonus)
     .reduce((sum, i) => sum + (parseQty(i.qty) * (Number(i.qty_per_unit) || 1)), 0)
@@ -599,8 +665,9 @@ function POS() {
     let totalKapasitas = 0
     let semuaDikenali = true
     itemBotol.forEach(botol => {
-      const match = botol.nama.match(/(\d+)\s*ml/i)
-      if (match) totalKapasitas += parseInt(match[1], 10) * parseQty(botol.qty) * (Number(botol.qty_per_unit) || 1)
+      const match = (botol.nama || '').match(/(\d+)\s*ml/i)
+      const totalPcsBotol = parseQty(botol.qty) * (Number(botol.qty_per_unit) || 1)
+      if (match) totalKapasitas += parseInt(match[1], 10) * totalPcsBotol
       else semuaDikenali = false
     })
     if (!semuaDikenali) return null
@@ -619,7 +686,7 @@ function POS() {
 
     if (modeTransaksi === 'segel_500') {
       if (produk.kategori !== 'Bibit') return
-      const stokGudang = produk.stok_gudang || 0
+      const stokGudang = Number(produk.stok_gudang) || 0
       const segelKey = `segel-${produk.id}-500`
       const ada = keranjang.find(i => i.id === segelKey)
       const qtySekarang = ada ? parseQty(ada.qty) : 0
@@ -629,14 +696,17 @@ function POS() {
       }
 
       if (ada) {
-        setKeranjang(keranjang.map(i => i.id === segelKey ? { ...i, qty: qtySekarang + 1 } : i))
+        setKeranjang(prev => prev.map(i =>
+          i.id === segelKey ? { ...i, qty: Number((qtySekarang + 1).toFixed(2)), stok_gudang: stokGudang } : i
+        ))
       } else {
         const infoHarga = hitungHargaItem(produk, 'segel_500')
-        setKeranjang([...keranjang, {
+        setKeranjang(prev => [...prev, {
           id: segelKey,
           real_id: produk.id,
           nama: `${produk.nama} (Segel 500ml)`,
           kategori: 'Bibit',
+          harga_eceran_asli: Number(produk.jual) || 0,
           jual: infoHarga.harga,
           modal: (Number(produk.modal) || 0) * 500,
           qty: 1,
@@ -650,117 +720,232 @@ function POS() {
       return
     }
 
-    if (!produk.stok_toko || produk.stok_toko <= 0) {
+    const stokToko = Number(produk.stok_toko) || 0
+    if (stokToko <= 0) {
       return Swal.fire({ toast: true, position: 'top', icon: 'error', title: 'Stok toko habis!', showConfirmButton: false, timer: 1300 })
     }
 
     const ada = keranjang.find(item => (item.real_id || item.id) === produk.id && !item.isSegel)
-      if (ada && produk.kategori === 'Botol') {
-        const qtyBaru = parseQty(ada.qty) + 1
-        const qpu = Number(ada.qty_per_unit) || 1
-        if (qtyBaru * qpu > produk.stok_toko) {
-          const maksUnit = Math.floor(produk.stok_toko / qpu)
-          return Swal.fire({
-            toast: true, position: 'top', icon: 'warning',
-            title: `Stok toko sisa ${produk.stok_toko} pcs (maks ${maksUnit} ${ada.satuan_label || 'pcs'})`,
-            showConfirmButton: false, timer: 1600
-          })
-        }
-        setKeranjang(keranjang.map(item =>
-          item.id === ada.id ? { ...item, qty: qtyBaru, stok_toko: produk.stok_toko } : item
-        ))
-        return
-      }
-      if (!ada && produk.kategori === 'Botol') {
-        const satuanAwal = getDefaultSatuanBotol(produk, modeTransaksi)
-        const infoBotol = hitungHargaBotol(produk, satuanAwal)
-        setKeranjang([...keranjang, {
-          ...produk,
-          real_id: produk.id,
-          harga_eceran_asli: Number(produk.jual) || 0,
-          modal_asli: Number(produk.modal) || 0,
-          jual: infoBotol.harga,
-          modal: infoBotol.modal,
-          satuan_botol: infoBotol.satuan_botol,
-          qty_per_unit: infoBotol.qty_per_unit,
-          satuan_label: infoBotol.satuan_label,
-          tier_label: infoBotol.labelTier,
-          qty: 1
-        }])
-        return
+
+    // Penanganan khusus kategori Botol (mendukung satuan Ecer / Lsn / Dus dengan harga eceran normal)
+    if (produk.kategori === 'Botol') {
+      const sumberBotol = {
+        ...produk,
+        harga_eceran_asli: Number(produk.jual) || 0,
+        modal_asli: Number(produk.modal) || 0
       }
 
-    if (ada) {
-      const qtyLama = parseQty(ada.qty)
-      const qtyBaru = qtyLama + 1
-      if (qtyBaru > produk.stok_toko) {
-        return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: `Maksimal stok ${produk.stok_toko}`, showConfirmButton: false, timer: 1300 })
+      if (ada) {
+        const satuanAktif = ada.satuan_botol || 'ecer'
+        const infoBotol = getInfoSatuanBotol(sumberBotol, satuanAktif)
+        const qtyBaru = Number((parseQty(ada.qty) + 1).toFixed(2))
+        const qtyPcsBaru = Number((qtyBaru * infoBotol.qty_per_unit).toFixed(2))
+
+        if (qtyPcsBaru > stokToko) {
+          return Swal.fire({
+            toast: true, position: 'top', icon: 'warning',
+            title: `Maksimal stok ${stokToko} pcs`,
+            showConfirmButton: false, timer: 1300
+          })
+        }
+
+        setKeranjang(prev => prev.map(item =>
+          item.id === ada.id
+            ? {
+                ...item,
+                ...infoBotol,
+                qty: qtyBaru,
+                qty_pcs: qtyPcsBaru,
+                stok_toko: stokToko
+              }
+            : item
+        ))
+      } else {
+        const satuanAwal = (modeTransaksi === 'lusinan' && stokToko >= 12) ? 'lusin' : 'ecer'
+        const infoBotol = getInfoSatuanBotol(sumberBotol, satuanAwal)
+        setKeranjang(prev => [...prev, {
+          ...produk,
+          real_id: produk.id,
+          ...infoBotol,
+          tier_label: 'Normal',
+          stok_toko: stokToko,
+          qty: 1,
+          qty_pcs: infoBotol.qty_per_unit
+        }])
       }
-      const infoHarga = hitungHargaItem(produk, modeTransaksi)
-      setKeranjang(keranjang.map(item =>
-        item.id === produk.id && !item.isSegel
-          ? { ...item, qty: qtyBaru, jual: infoHarga.harga, tier_label: infoHarga.labelTier }
+      return
+    }
+
+    const sumberHarga = { ...produk, harga_eceran_asli: Number(produk.jual) || 0 }
+    const infoHarga = hitungHargaItem(sumberHarga, modeTransaksi)
+
+    if (ada) {
+      const qtyBaru = Number((parseQty(ada.qty) + 1).toFixed(2))
+      if (qtyBaru > stokToko) {
+        return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: `Maksimal stok ${stokToko}`, showConfirmButton: false, timer: 1300 })
+      }
+      setKeranjang(prev => prev.map(item =>
+        item.id === ada.id
+          ? {
+              ...item,
+              qty: qtyBaru,
+              harga_eceran_asli: sumberHarga.harga_eceran_asli,
+              jual: infoHarga.harga,
+              modal: Number(produk.modal) || 0,
+              tier_label: infoHarga.labelTier,
+              stok_toko: stokToko
+            }
           : item
       ))
     } else {
       let qtyAwal = 1
       if (produk.kategori === 'Bibit') {
-        if (modeTransaksi === 'grosir_50' && produk.stok_toko >= 50) qtyAwal = 50
-        else if (modeTransaksi === 'grosir_250' && produk.stok_toko >= 250) qtyAwal = 250
+        if (modeTransaksi === 'grosir_50' && stokToko >= 50) qtyAwal = 50
+        else if (modeTransaksi === 'grosir_250' && stokToko >= 250) qtyAwal = 250
       }
-      const infoHarga = hitungHargaItem(produk, modeTransaksi)
-      setKeranjang([...keranjang, {
+      setKeranjang(prev => [...prev, {
         ...produk,
-        harga_eceran_asli: Number(produk.jual) || 0,
+        real_id: produk.id,
+        harga_eceran_asli: sumberHarga.harga_eceran_asli,
         jual: infoHarga.harga,
+        modal: Number(produk.modal) || 0,
         tier_label: infoHarga.labelTier,
+        stok_toko: stokToko,
         qty: qtyAwal
       }])
     }
   }
 
+  // Ubah satuan Botol (Ecer / Lsn / Dus) di dalam keranjang dengan harga eceran normal
+  const ubahSatuanBotol = (itemId, satuanBaru) => {
+    const itemTarget = keranjang.find(i => i.id === itemId)
+    if (!itemTarget || itemTarget.kategori !== 'Botol') return
+
+    const produkMaster = produkList.find(p => p.id === (itemTarget.real_id || itemTarget.id)) || itemTarget
+    const stokToko = Number(produkMaster.stok_toko ?? itemTarget.stok_toko) || 0
+    const sumberBotol = {
+      ...produkMaster,
+      harga_eceran_asli: Number(produkMaster.jual ?? itemTarget.harga_eceran_asli ?? itemTarget.jual) || 0,
+      modal_asli: Number(produkMaster.modal ?? itemTarget.modal_asli ?? itemTarget.modal) || 0
+    }
+
+    if (satuanBaru === 'dus' && (Number(sumberBotol.isi_per_dus) || 0) <= 0) {
+      return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: 'Isi per dus belum diatur di Gudang', showConfirmButton: false, timer: 1600 })
+    }
+
+    const infoBotol = getInfoSatuanBotol(sumberBotol, satuanBaru)
+    if (stokToko < infoBotol.qty_per_unit) {
+      return Swal.fire({
+        toast: true, position: 'top', icon: 'warning',
+        title: `Stok toko tidak cukup untuk 1 ${infoBotol.satuan_label} (butuh ${infoBotol.qty_per_unit} pcs, sisa ${stokToko} pcs)`,
+        showConfirmButton: false, timer: 1800
+      })
+    }
+
+    const qtySaatIni = parseQty(itemTarget.qty) || 1
+    const qtyFinal = (qtySaatIni * infoBotol.qty_per_unit > stokToko) ? 1 : qtySaatIni
+    const qtyPcsFinal = Number((qtyFinal * infoBotol.qty_per_unit).toFixed(2))
+
+    setKeranjang(prev => prev.map(item =>
+      item.id === itemId
+        ? {
+            ...item,
+            ...infoBotol,
+            qty: qtyFinal,
+            qty_pcs: qtyPcsFinal,
+            stok_toko: stokToko
+          }
+        : item
+    ))
+  }
+
   const hapusItem = (item) => {
-    setKeranjang(keranjang.filter(i => i.id !== item.id))
+    setKeranjang(prev => prev.filter(i => i.id !== item.id))
   }
 
   const ubahQtyItem = (id, newQty) => {
-    const inputBersih = String(newQty).replace(/[^0-9.,]/g, '')
+    let inputBersih = String(newQty).replace(/[^0-9.,]/g, '')
+    const firstSep = inputBersih.search(/[.,]/)
+    if (firstSep !== -1) {
+      inputBersih = inputBersih.slice(0, firstSep + 1) + inputBersih.slice(firstSep + 1).replace(/[.,]/g, '')
+    }
     const numVal = parseQty(inputBersih)
 
     const itemTarget = keranjang.find(i => i.id === id)
     if (!itemTarget) return
 
-    if (itemTarget.isSegel) {
-      if (numVal * 500 > itemTarget.stok_gudang) {
-        return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: `Maksimal stok gudang ${Math.floor(itemTarget.stok_gudang / 500)} btl segel`, showConfirmButton: false, timer: 1500 })
-      }
-      setKeranjang(keranjang.map(item => item.id === id ? { ...item, qty: inputBersih } : item))
-      return
-    }
+    const produkMaster = produkList.find(p => p.id === (itemTarget.real_id || itemTarget.id)) || itemTarget
 
-    if (itemTarget.kategori === 'Botol') {
-      const qpu = Number(itemTarget.qty_per_unit) || 1
-      const stokTerbaru = produkList.find(p => p.id === (itemTarget.real_id || itemTarget.id))?.stok_toko ?? itemTarget.stok_toko
-      if (numVal * qpu > stokTerbaru) {
-        const maksUnit = Math.floor(stokTerbaru / qpu)
+    if (itemTarget.isSegel) {
+      const stokGudang = Number(produkMaster.stok_gudang ?? itemTarget.stok_gudang) || 0
+      const beratMl = Number(itemTarget.berat_ml) || 500
+      if (numVal * beratMl > stokGudang) {
         return Swal.fire({
           toast: true, position: 'top', icon: 'warning',
-          title: `Stok sisa ${stokTerbaru} pcs (maks ${maksUnit} ${itemTarget.satuan_label || 'pcs'})`,
-          showConfirmButton: false, timer: 1600
+          title: `Maksimal stok gudang ${Math.floor(stokGudang / beratMl)} btl segel`,
+          showConfirmButton: false, timer: 1500
         })
       }
-      setKeranjang(keranjang.map(item => item.id === id ? { ...item, qty: inputBersih, stok_toko: stokTerbaru } : item))
+      setKeranjang(prev => prev.map(item =>
+        item.id === id ? { ...item, qty: inputBersih, stok_gudang: stokGudang } : item
+      ))
       return
     }
 
-    if (numVal > itemTarget.stok_toko) {
-      return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: `Stok sisa ${itemTarget.stok_toko}`, showConfirmButton: false, timer: 1300 })
+    const stokToko = Number(produkMaster.stok_toko ?? itemTarget.stok_toko) || 0
+
+    if (itemTarget.kategori === 'Botol') {
+      const sumberBotol = {
+        ...produkMaster,
+        harga_eceran_asli: Number(produkMaster.jual ?? itemTarget.harga_eceran_asli ?? itemTarget.jual) || 0,
+        modal_asli: Number(produkMaster.modal ?? itemTarget.modal_asli ?? itemTarget.modal) || 0
+      }
+      const infoBotol = getInfoSatuanBotol(sumberBotol, itemTarget.satuan_botol || 'ecer')
+      const totalPcsBaru = Number((numVal * infoBotol.qty_per_unit).toFixed(2))
+
+      if (totalPcsBaru > stokToko) {
+        const maksUnit = Math.floor(stokToko / infoBotol.qty_per_unit)
+        return Swal.fire({
+          toast: true, position: 'top', icon: 'warning',
+          title: `Stok sisa ${stokToko} pcs (maks ${maksUnit} ${infoBotol.satuan_label})`,
+          showConfirmButton: false, timer: 1500
+        })
+      }
+
+      setKeranjang(prev => prev.map(item =>
+        item.id === id
+          ? {
+              ...item,
+              ...infoBotol,
+              qty: inputBersih,
+              qty_pcs: totalPcsBaru,
+              stok_toko: stokToko
+            }
+          : item
+      ))
+      return
     }
 
-    const infoHarga = hitungHargaItem(itemTarget, modeTransaksi)
-    setKeranjang(keranjang.map(item =>
+    if (numVal > stokToko) {
+      return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: `Stok sisa ${stokToko}`, showConfirmButton: false, timer: 1300 })
+    }
+
+    const sumberHarga = {
+      ...produkMaster,
+      harga_eceran_asli: Number(produkMaster.jual ?? itemTarget.harga_eceran_asli ?? itemTarget.jual) || 0
+    }
+    const infoHarga = hitungHargaItem(sumberHarga, modeTransaksi)
+    setKeranjang(prev => prev.map(item =>
       item.id === id
-        ? { ...item, qty: inputBersih, jual: infoHarga.harga, tier_label: infoHarga.labelTier }
+        ? {
+            ...item,
+            qty: inputBersih,
+            harga_eceran_asli: sumberHarga.harga_eceran_asli,
+            jual: infoHarga.harga,
+            modal: Number(produkMaster.modal ?? item.modal) || 0,
+            tier_label: infoHarga.labelTier,
+            stok_toko: stokToko
+          }
         : item
     ))
   }
@@ -776,7 +961,19 @@ function POS() {
   }
 
   const prosesKlikBayar = async () => {
+    if (!statusLaci?.isOpen) {
+      return Swal.fire({ toast: true, position: 'top', icon: 'warning', title: 'Buka laci shift dulu!', showConfirmButton: false, timer: 1500 })
+    }
     if (keranjang.length === 0) return
+
+    const itemKosong = keranjang.find(item => parseQty(item.qty) <= 0)
+    if (itemKosong) {
+      return Swal.fire({
+        icon: 'warning',
+        title: 'Jumlah Item Belum Valid',
+        text: `Jumlah untuk "${itemKosong.nama}" masih 0 atau kosong. Isi jumlah atau hapus item tersebut terlebih dahulu.`
+      })
+    }
 
     if (infoKapasitasBotol && (infoKapasitasBotol.bibitMelebihi || infoKapasitasBotol.luber)) {
       const hasil = await Swal.fire({
@@ -811,29 +1008,32 @@ function POS() {
   const nominalNonTunaiCampuran = parseRibuan(nominalCampuranNonTunai)
 
   let isUangKurang = false
+  let isNonTunaiBerlebih = false
   let totalDiterima = 0
   let kembalianTrx = 0
 
   if (metodeBayar === 'Tunai') {
     isUangKurang = nominalDiterima < grandTotal
     totalDiterima = nominalDiterima
-    kembalianTrx = nominalDiterima - grandTotal
+    kembalianTrx = grandTotal === 0 ? 0 : nominalDiterima - grandTotal
   } else if (metodeBayar === 'Campuran') {
+    isNonTunaiBerlebih = nominalNonTunaiCampuran > grandTotal
     totalDiterima = nominalDiterima + nominalNonTunaiCampuran
     isUangKurang = totalDiterima < grandTotal
-    kembalianTrx = totalDiterima - grandTotal
+    kembalianTrx = grandTotal === 0 ? 0 : totalDiterima - grandTotal
   }
 
   const simpanHoldBill = () => {
     if (keranjang.length === 0) return
     const waktu = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-    setHoldBills([...holdBills, {
+    setHoldBills(prev => [...prev, {
       id: Date.now(),
       waktu,
-      nama: pelangganTerpilih ? pelangganTerpilih.nama : 'Tamu Umum',
+      nama: pelangganAktif ? pelangganAktif.nama : 'Tamu Umum',
       items: keranjang,
-      pelanggan: pelangganTerpilih,
-      modeTransaksi
+      pelanggan: pelangganAktif,
+      modeTransaksi,
+      diskonPersen
     }])
     setKeranjang([])
     setPelangganTerpilih(null)
@@ -843,10 +1043,13 @@ function POS() {
   }
 
   const bukaHoldBill = (bill) => {
+    const modeBill = bill.modeTransaksi || 'eceran'
     setKeranjang(bill.items)
     setPelangganTerpilih(bill.pelanggan)
-    setModeTransaksi(bill.modeTransaksi || 'eceran')
-    setHoldBills(holdBills.filter(b => b.id !== bill.id))
+    setModeTransaksi(modeBill)
+    setDiskonPersen(modeBill === 'eceran' ? (bill.diskonPersen || '') : '')
+    setKategoriAktif(modeBill === 'segel_500' ? 'Bibit' : 'Semua')
+    setHoldBills(prev => prev.filter(b => b.id !== bill.id))
     setShowModalHold(false)
     setMobileView('keranjang')
   }
@@ -856,10 +1059,19 @@ function POS() {
     const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
     const printWindow = window.open('', 'PRINT', 'height=600,width=400')
 
+    if (!printWindow) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Pop-up Diblokir Browser',
+        text: 'Transaksi sudah tersimpan. Izinkan pop-up untuk mencetak struk, lalu gunakan tombol Cetak di menu Riwayat.'
+      })
+      return
+    }
+
     const htmlContent = `
       <html>
         <head>
-          <title>Struk - ${pengaturanToko.nama_toko}</title>
+          <title>Struk - ${escapeHtml(pengaturanToko.nama_toko)}</title>
           <style>
             @page { margin: 0; size: auto; }
             body { font-family: 'Courier New', Courier, monospace; width: ${maxWidth}; margin: 0; padding: 0 5px; font-size: ${fontSize}; color: #000; line-height: 1.2; }
@@ -869,40 +1081,48 @@ function POS() {
           </style>
         </head>
         <body>
-          <h2>${pengaturanToko.nama_toko}</h2>
-          ${pengaturanToko.no_wa ? `<p class="center">WA: ${pengaturanToko.no_wa}</p>` : ''}
+          <h2>${escapeHtml(pengaturanToko.nama_toko)}</h2>
+          ${pengaturanToko.no_wa ? `<p class="center">WA: ${escapeHtml(pengaturanToko.no_wa)}</p>` : ''}
           <div class="divider"></div>
-          <p>Tgl : ${dataTrx.tanggal}</p>
-          <p>Kasir: ${userNama}</p>
-          <p>Plg  : ${dataTrx.pelanggan}</p>
-          ${dataTrx.jenisPenjualan && dataTrx.jenisPenjualan !== 'Eceran' ? `<p class="bold">Jenis: ${dataTrx.jenisPenjualan.toUpperCase()}</p>` : ''}
+          <p>Tgl : ${escapeHtml(dataTrx.tanggal)}</p>
+          <p>Kasir: ${escapeHtml(dataTrx.petugas || userNama)}</p>
+          <p>Plg  : ${escapeHtml(dataTrx.pelanggan)}</p>
+          ${dataTrx.jenisPenjualan && dataTrx.jenisPenjualan !== 'Eceran' ? `<p class="bold">Jenis: ${escapeHtml(dataTrx.jenisPenjualan.toUpperCase())}</p>` : ''}
           <div class="divider"></div>
 
-          ${dataTrx.items.map(item => `
-            <div>
-              <p class="item-name">${item.nama}${item.kategori === 'Botol' && item.satuan_botol && item.satuan_botol !== 'ecer' ? ` (${item.tier_label})` : ''}</p>
-              <div class="flex">
-                <span>${String(item.qty).replace('.', ',')}${item.satuan_label && item.satuan_label !== 'pcs' ? ` ${item.satuan_label}` : ''} x${item.jual.toLocaleString('id-ID')}</span>
-                <span>${(item.qty * item.jual).toLocaleString('id-ID')}</span>
+          ${(dataTrx.items || []).map(item => {
+            const qtyNum = Number(item.qty) || 0
+            const jualNum = Number(item.jual) || 0
+            const qtyPerUnit = Number(item.qty_per_unit) || 1
+            const infoSatuan = item.kategori === 'Botol' && qtyPerUnit > 1
+              ? `${String(qtyNum).replace('.', ',')} ${escapeHtml(item.satuan_label || '')} (${qtyNum * qtyPerUnit} pcs)`
+              : `${String(qtyNum).replace('.', ',')}`
+            return `
+              <div>
+                <p class="item-name">${escapeHtml(item.nama)}</p>
+                <div class="flex">
+                  <span>${infoSatuan} x${jualNum.toLocaleString('id-ID')}</span>
+                  <span>${Math.round(qtyNum * jualNum).toLocaleString('id-ID')}</span>
+                </div>
               </div>
-            </div>
-          `).join('')}
+            `
+          }).join('')}
 
           <div class="divider"></div>
-          <div class="flex"><span>Subtotal:</span><span>${dataTrx.subTotal.toLocaleString('id-ID')}</span></div>
-          ${dataTrx.diskon > 0 ? `<div class="flex"><span>Diskon (${dataTrx.persenDiskon}%):</span><span>-${dataTrx.diskon.toLocaleString('id-ID')}</span></div>` : ''}
-          ${dataTrx.potonganPoin > 0 ? `<div class="flex"><span>Pot. Poin (${dataTrx.poinDipakai}pt):</span><span>-${dataTrx.potonganPoin.toLocaleString('id-ID')}</span></div>` : ''}
+          <div class="flex"><span>Subtotal:</span><span>${Math.round(Number(dataTrx.subTotal) || 0).toLocaleString('id-ID')}</span></div>
+          ${dataTrx.diskon > 0 ? `<div class="flex"><span>Diskon (${dataTrx.persenDiskon}%):</span><span>-${Math.round(dataTrx.diskon).toLocaleString('id-ID')}</span></div>` : ''}
+          ${dataTrx.potonganPoin > 0 ? `<div class="flex"><span>Pot. Poin (${dataTrx.poinDipakai}pt):</span><span>-${Math.round(dataTrx.potonganPoin).toLocaleString('id-ID')}</span></div>` : ''}
 
           <div class="divider"></div>
-          <div class="flex bold"><span>TOTAL:</span><span>${dataTrx.grandTotal.toLocaleString('id-ID')}</span></div>
+          <div class="flex bold"><span>TOTAL:</span><span>${Math.round(Number(dataTrx.grandTotal) || 0).toLocaleString('id-ID')}</span></div>
 
           ${dataTrx.metode === 'Campuran' ? `
-            <div class="flex"><span>Tunai:</span><span>${(dataTrx.omset_tunai || 0).toLocaleString('id-ID')}</span></div>
-            <div class="flex"><span>${dataTrx.metodeCampuranNonTunai || 'Non-Tunai'}:</span><span>${(dataTrx.omset_non_tunai || 0).toLocaleString('id-ID')}</span></div>
-            <div class="flex"><span>Kembali:</span><span>${dataTrx.kembalian.toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>Tunai:</span><span>${Math.round(dataTrx.omset_tunai || 0).toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>${escapeHtml(dataTrx.metodeCampuranNonTunai || 'Non-Tunai')}:</span><span>${Math.round(dataTrx.omset_non_tunai || 0).toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>Kembali:</span><span>${Math.round(dataTrx.kembalian || 0).toLocaleString('id-ID')}</span></div>
           ` : `
-            <div class="flex"><span>Bayar (${dataTrx.metode}):</span><span>${dataTrx.uangDiterima.toLocaleString('id-ID')}</span></div>
-            ${dataTrx.metode === 'Tunai' ? `<div class="flex"><span>Kembali:</span><span>${dataTrx.kembalian.toLocaleString('id-ID')}</span></div>` : ''}
+            <div class="flex"><span>Bayar (${escapeHtml(dataTrx.metode)}):</span><span>${Math.round(Number(dataTrx.uangDiterima) || 0).toLocaleString('id-ID')}</span></div>
+            ${dataTrx.metode === 'Tunai' ? `<div class="flex"><span>Kembali:</span><span>${Math.round(dataTrx.kembalian || 0).toLocaleString('id-ID')}</span></div>` : ''}
           `}
 
           ${dataTrx.sisaPoin !== undefined && dataTrx.pelanggan !== 'Umum' ? `
@@ -911,7 +1131,7 @@ function POS() {
           ` : ''}
 
           <div class="divider"></div>
-          <p class="center mt-2">Terima Kasih</p>
+          <p class="center" style="margin-top:8px;">Terima Kasih</p>
           <p class="center">Barang yang sudah dibeli tidak dapat ditukar.</p>
           <br/><br/><br/><br/><br/>
         </body>
@@ -928,32 +1148,43 @@ function POS() {
     const tanggalFormat = new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
     const dataTrxStruk = {
       tanggal: tanggalFormat,
+      petugas: trx.petugas || userNama,
       pelanggan: trx.pelanggan || 'Umum',
       jenisPenjualan: trx.jenis_penjualan || 'Eceran',
       items: trx.items || [],
       subTotal: subTotalTrx,
-      diskon: trx.diskon || 0,
-      persenDiskon: trx.diskon_persen || 0,
-      potonganPoin: trx.potongan_poin || 0,
-      poinDipakai: trx.poin_dipakai || 0,
-      grandTotal: trx.omset || 0,
+      diskon: Number(trx.diskon) || 0,
+      persenDiskon: Number(trx.diskon_persen) || 0,
+      potonganPoin: Number(trx.potongan_poin) || 0,
+      poinDipakai: Number(trx.poin_dipakai) || 0,
+      grandTotal: Number(trx.omset) || 0,
       metode: trx.metode || 'Tunai',
       kembalian: 0,
-      omset_tunai: trx.omset_tunai || 0,
-      omset_non_tunai: trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer || 0,
+      omset_tunai: Number(trx.omset_tunai) || 0,
+      omset_non_tunai: Number(trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer) || 0,
       metodeCampuranNonTunai: trx.metode_non_tunai || 'Non-Tunai',
-      uangDiterima: trx.omset || 0
+      uangDiterima: Number(trx.omset) || 0
     }
     cetakStruk(dataTrxStruk)
   }
 
   const handleProsesBayar = async (shouldPrint = true) => {
-    if (grandTotal > 0 && isUangKurang) return
-    Swal.showLoading()
+    if (sedangBayar) return
+    if (keranjang.length === 0) return
+    if (keranjang.some(i => parseQty(i.qty) <= 0)) {
+      return Swal.fire({ icon: 'warning', title: 'Jumlah Item Tidak Valid', text: 'Pastikan semua item di keranjang memiliki jumlah lebih dari 0.' })
+    }
+    if (grandTotal > 0 && (isUangKurang || isNonTunaiBerlebih)) return
+
+    setSedangBayar(true)
+    Swal.fire({ title: 'Menyimpan Transaksi...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
 
     try {
       const waktuTrx = new Date()
-      let omset_tunai = 0; let omset_qris = 0; let omset_transfer = 0; let omset_non_tunai = 0
+      let omset_tunai = 0
+      let omset_qris = 0
+      let omset_transfer = 0
+      let omset_non_tunai = 0
 
       if (metodeBayar === 'Tunai') {
         omset_tunai = grandTotal
@@ -963,17 +1194,18 @@ function POS() {
         omset_transfer = grandTotal
       } else if (metodeBayar === 'Campuran') {
         omset_non_tunai = nominalNonTunaiCampuran
-        omset_tunai = grandTotal - omset_non_tunai
+        omset_tunai = Math.max(0, grandTotal - omset_non_tunai)
         if (metodeCampuranNonTunai === 'QRIS') omset_qris = omset_non_tunai
         else omset_transfer = omset_non_tunai
       }
 
       const keranjangFinal = keranjang.map(item => {
         const qtyNum = parseQty(item.qty)
+        const qtyPerUnit = item.kategori === 'Botol' ? (Number(item.qty_per_unit) || 1) : 1
         return {
           ...item,
           qty: qtyNum,
-          ...(item.kategori === 'Botol' ? { qty_pcs: qtyNum * (Number(item.qty_per_unit) || 1) } : {})
+          qty_pcs: Number((qtyNum * qtyPerUnit).toFixed(2))
         }
       })
 
@@ -985,8 +1217,8 @@ function POS() {
         segel_500: 'Grosir Segel 500ml'
       }[modeTransaksi] || 'Eceran'
 
-      const labelPelangganStruk = pelangganTerpilih
-        ? `${pelangganTerpilih.nomor_pelanggan ? `[${pelangganTerpilih.nomor_pelanggan}] ` : ''}${pelangganTerpilih.nama}`
+      const labelPelangganStruk = pelangganAktif
+        ? `${pelangganAktif.nomor_pelanggan ? `[${pelangganAktif.nomor_pelanggan}] ` : ''}${pelangganAktif.nama}`
         : 'Umum'
 
       const dbPayload = {
@@ -1008,8 +1240,8 @@ function POS() {
         poin_dipakai: poinDigunakan,
         poin_didapat: poinDidapat,
         pelanggan: labelPelangganStruk,
-        pelanggan_id: pelangganTerpilih ? pelangganTerpilih.id : '',
-        nomor_pelanggan: pelangganTerpilih?.nomor_pelanggan || '',
+        pelanggan_id: pelangganAktif ? pelangganAktif.id : '',
+        nomor_pelanggan: pelangganAktif?.nomor_pelanggan || '',
         items: keranjangFinal,
         is_rekapan_shift: false,
         omset_tunai,
@@ -1019,9 +1251,10 @@ function POS() {
         metode_non_tunai: metodeBayar === 'Campuran' ? metodeCampuranNonTunai : ''
       }
 
-      await addDoc(collection(db, 'transaksi'), dbPayload)
-
       const batch = writeBatch(db)
+      const trxRef = doc(collection(db, 'transaksi'))
+      batch.set(trxRef, dbPayload)
+
       const stokTokoUpdates = {}
       const stokGudangUpdates = {}
 
@@ -1032,24 +1265,21 @@ function POS() {
           stokGudangUpdates[targetId] = (stokGudangUpdates[targetId] || 0) + qtyMlGudang
         } else {
           const targetId = item.real_id || item.id
-          const qtyDeduct = item.qty * (Number(item.qty_per_unit) || 1)
-          stokTokoUpdates[targetId] = (stokTokoUpdates[targetId] || 0) + qtyDeduct
+          const qtyPotong = item.kategori === 'Botol' ? (Number(item.qty_pcs) || item.qty) : item.qty
+          stokTokoUpdates[targetId] = (stokTokoUpdates[targetId] || 0) + qtyPotong
         }
       })
 
       for (const [id, qtyDeduct] of Object.entries(stokTokoUpdates)) {
-        const produkRef = doc(db, 'produk', id)
-        batch.update(produkRef, { stok_toko: increment(-qtyDeduct) })
+        batch.update(doc(db, 'produk', id), { stok_toko: increment(-qtyDeduct) })
       }
 
       for (const [id, qtyDeductGudang] of Object.entries(stokGudangUpdates)) {
-        const produkRef = doc(db, 'produk', id)
-        batch.update(produkRef, { stok_gudang: increment(-qtyDeductGudang) })
+        batch.update(doc(db, 'produk', id), { stok_gudang: increment(-qtyDeductGudang) })
       }
 
-      if (pelangganTerpilih && !isModeGrosir) {
-        const pelangganRef = doc(db, 'pelanggan', pelangganTerpilih.id)
-        batch.update(pelangganRef, {
+      if (pelangganAktif && !isModeGrosir) {
+        batch.update(doc(db, 'pelanggan', pelangganAktif.id), {
           poin: sisaPoinAkhir,
           total_belanja: increment(grandTotal)
         })
@@ -1059,6 +1289,7 @@ function POS() {
 
       const dataTrxStruk = {
         tanggal: waktuTrx.toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        petugas: userNama,
         pelanggan: labelPelangganStruk,
         jenisPenjualan: labelJenisPenjualan,
         items: [...keranjangFinal],
@@ -1074,8 +1305,10 @@ function POS() {
         omset_tunai,
         omset_non_tunai,
         metodeCampuranNonTunai,
-        uangDiterima: metodeBayar === 'Campuran' ? totalDiterima : (nominalDiterima || grandTotal)
+        uangDiterima: grandTotal === 0 ? 0 : metodeBayar === 'Campuran' ? totalDiterima : metodeBayar === 'Tunai' ? nominalDiterima : grandTotal
       }
+
+      Swal.close()
 
       if (shouldPrint) cetakStruk(dataTrxStruk)
 
@@ -1088,7 +1321,7 @@ function POS() {
               Potongan Poin otomatis sebesar <b style="color:#059669;">Rp ${potonganPoinRp.toLocaleString('id-ID')}</b> (${poinDigunakan} poin) telah diterapkan.
               <div style="margin-top:14px; background:#ecfdf5; border:2px solid #10b981; border-radius:14px; padding:12px;">
                 <div style="font-size:12px; font-weight:700; color:#047857; text-transform:uppercase; letter-spacing:0.5px;">
-                  Sisa Poin ${pelangganTerpilih.nama}
+                  Sisa Poin ${escapeHtml(pelangganAktif?.nama || 'Member')}
                 </div>
                 <div style="font-size:32px; font-weight:900; color:#059669; margin-top:4px;">
                   ${sisaPoinAkhir} Poin
@@ -1107,12 +1340,17 @@ function POS() {
       setPelangganTerpilih(null)
       setDiskonPersen('')
       setModeTransaksi('eceran')
+      setKategoriAktif('Semua')
+      setMetodeBayar('Tunai')
+      setMetodeCampuranNonTunai('QRIS')
       setShowModalBayar(false)
       setUangDiterima('')
       setNominalCampuranNonTunai('')
       setMobileView('produk')
     } catch (error) {
       Swal.fire({ icon: 'error', title: 'Gagal', text: error.message })
+    } finally {
+      setSedangBayar(false)
     }
   }
 
@@ -1121,12 +1359,15 @@ function POS() {
       if (modeTransaksi === 'segel_500' && p.kategori !== 'Bibit') return false
       const cocokKategori = kategoriAktif === 'Semua' ? true : p.kategori === kategoriAktif
       const kata = pencarianProduk.toLowerCase()
-      const cocokCari = p.nama.toLowerCase().includes(kata) || (p.pabrik && p.pabrik.toLowerCase().includes(kata)) || (p.jenis && p.jenis.toLowerCase().includes(kata))
+      const cocokCari =
+        (p.nama || '').toLowerCase().includes(kata) ||
+        (p.pabrik || '').toLowerCase().includes(kata) ||
+        (p.jenis || '').toLowerCase().includes(kata)
       return cocokKategori && cocokCari
     })
     .sort((a, b) => {
-      const stokA = modeTransaksi === 'segel_500' ? (a.stok_gudang || 0) : (a.stok_toko || 0)
-      const stokB = modeTransaksi === 'segel_500' ? (b.stok_gudang || 0) : (b.stok_toko || 0)
+      const stokA = modeTransaksi === 'segel_500' ? (Number(a.stok_gudang) || 0) : (Number(a.stok_toko) || 0)
+      const stokB = modeTransaksi === 'segel_500' ? (Number(b.stok_gudang) || 0) : (Number(b.stok_toko) || 0)
       if (stokA <= 0 && stokB > 0) return 1
       if (stokB <= 0 && stokA > 0) return -1
       return stokA - stokB
@@ -1183,7 +1424,7 @@ function POS() {
       </div>
 
       {statusLaci && !statusLaci.isOpen && (
-        <div className="absolute inset-0 z-40 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center p-4">
+        <div className="fixed inset-0 z-40 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center p-4">
           <div className="bg-white p-8 rounded-3xl shadow-2xl max-w-sm w-full text-center border-t-8 border-emerald-500 animate-in zoom-in duration-300">
             <div className="text-6xl mb-4 animate-bounce">🏪</div>
             <h2 className="text-2xl font-black text-slate-800 mb-2">Mulai Shift Kasir</h2>
@@ -1236,7 +1477,7 @@ function POS() {
                 <div className="flex justify-between items-center mt-2">
                   <span className="text-[10px] font-black text-indigo-800 uppercase">TOTAL FISIK SEHARUSNYA:</span>
                   <span className="font-black text-indigo-700 text-lg">
-                    Rp {formatRibuanHTML((statusLaci.modal_awal || 0) + estimasiTunaiBaru - pengeluaranShiftIni)}
+                    Rp {formatRibuanHTML((Number(statusLaci.modal_awal) || 0) + estimasiTunaiBaru - pengeluaranShiftIni)}
                   </span>
                 </div>
               </div>
@@ -1265,7 +1506,13 @@ function POS() {
                 />
               </div>
 
-              <button onClick={prosesTutupLaci} className="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-4 rounded-xl shadow-md transition-colors mt-2 text-lg">Tutup Shift & Rekap 🔒</button>
+              <button
+                onClick={prosesTutupLaci}
+                disabled={sedangTutupShift}
+                className="w-full bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-bold py-4 rounded-xl shadow-md transition-colors mt-2 text-lg"
+              >
+                {sedangTutupShift ? 'Memproses...' : 'Tutup Shift & Rekap 🔒'}
+              </button>
             </div>
           </div>
         </div>
@@ -1424,15 +1671,13 @@ function POS() {
                 }
 
                 const isSegelMode = modeTransaksi === 'segel_500'
-                const stokAktif = isSegelMode ? (produk.stok_gudang || 0) : (produk.stok_toko || 0)
+                const stokAktif = isSegelMode ? (Number(produk.stok_gudang) || 0) : (Number(produk.stok_toko) || 0)
                 const limitKritis = produk.kategori === 'Botol' ? pengaturanKasir.limit_stok_kritis_botol : pengaturanKasir.limit_stok_kritis_bibit
                 const isHabis = isSegelMode ? stokAktif < 500 : stokAktif <= 0
                 const isKritis = !isHabis && !isSegelMode && stokAktif <= limitKritis
                 const imgUrl = produk.gambar || produk.foto || produk.image_url || produk.logo_url
-
-                const infoHargaKartu = produk.kategori === 'Botol'
-                  ? hitungHargaBotol(produk, getDefaultSatuanBotol(produk, modeTransaksi))
-                  : hitungHargaItem(produk, modeTransaksi)
+                const infoHargaKartu = hitungHargaItem(produk, modeTransaksi)
+                const isiPerDus = produk.kategori === 'Botol' ? (Number(produk.isi_per_dus) || 0) : 0
 
                 if (viewMode === 'list') {
                   return (
@@ -1449,21 +1694,15 @@ function POS() {
                         <div className="flex items-center gap-1 mb-0.5 flex-wrap">
                           <span className={`text-[8px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shadow-sm border ${tema.badge}`}>{produk.kategori}</span>
                           {produk.pabrik && <span className="text-[8px] bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded font-bold">{produk.pabrik}</span>}
+                          {isiPerDus > 0 && <span className="text-[8px] bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded font-bold">1 Dus = {isiPerDus} pcs</span>}
                           {isKritis && <span className="text-[8px] bg-red-500 text-white px-1.5 py-0.5 rounded font-bold uppercase animate-pulse shadow-sm">Sisa {stokAktif}</span>}
                         </div>
                         <h3 className="font-extrabold text-slate-800 text-xs truncate">{produk.nama}</h3>
                         <p className="text-indigo-600 font-black text-xs">
                           {infoHargaKartu.harga > 0
-                            ? `Rp ${infoHargaKartu.harga.toLocaleString('id-ID')}${isSegelMode ? ' /btl 500ml' : infoHargaKartu.satuan_botol === 'lusin' ? ' /lsn' : ''}`
+                            ? `Rp ${infoHargaKartu.harga.toLocaleString('id-ID')}${isSegelMode ? ' /btl 500ml' : ''}`
                             : 'Gratis (Rp 0)'}
                         </p>
-                        {hasHargaGrosirBotol(produk) && (
-                          <div className="flex flex-wrap gap-1 mt-0.5 text-[9px] font-bold">
-                            {Number(produk.harga_botol_grosir) > 0 && <span className="bg-blue-50 text-blue-700 px-1 rounded">Grs: {Number(produk.harga_botol_grosir).toLocaleString('id-ID')}</span>}
-                            {Number(produk.harga_botol_lusin) > 0 && <span className="bg-indigo-50 text-indigo-700 px-1 rounded">Lsn: {Number(produk.harga_botol_lusin).toLocaleString('id-ID')}</span>}
-                            {Number(produk.harga_botol_dus) > 0 && Number(produk.isi_per_dus) > 0 && <span className="bg-sky-50 text-sky-700 px-1 rounded">Dus({produk.isi_per_dus}): {Number(produk.harga_botol_dus).toLocaleString('id-ID')}</span>}
-                          </div>
-                        )}
                       </div>
                       <div className="text-right shrink-0">
                         <p className="text-[8px] font-bold text-slate-400">{isSegelMode ? 'Gudang' : 'Stok'}</p>
@@ -1499,18 +1738,14 @@ function POS() {
                       {produk.pabrik && (
                         <p className="text-[9px] font-bold text-amber-700 truncate mb-0.5">🏭 {produk.pabrik}</p>
                       )}
+                      {isiPerDus > 0 && (
+                        <p className="text-[9px] font-bold text-blue-700 truncate mb-0.5">📦 1 Dus = {isiPerDus} pcs</p>
+                      )}
                       <p className="text-indigo-600 font-black text-xs">
                         {infoHargaKartu.harga > 0
-                          ? `Rp ${infoHargaKartu.harga.toLocaleString('id-ID')}${isSegelMode ? ' /btl' : infoHargaKartu.satuan_botol === 'lusin' ? ' /lsn' : ''}`
+                          ? `Rp ${infoHargaKartu.harga.toLocaleString('id-ID')}${isSegelMode ? ' /btl' : ''}`
                           : 'Gratis (Rp 0)'}
                       </p>
-                      {hasHargaGrosirBotol(produk) && (
-                        <div className="flex flex-wrap gap-1 mt-0.5 text-[9px] font-bold">
-                          {Number(produk.harga_botol_grosir) > 0 && <span className="bg-blue-50 text-blue-700 px-1 rounded">Grs: {Number(produk.harga_botol_grosir).toLocaleString('id-ID')}</span>}
-                          {Number(produk.harga_botol_lusin) > 0 && <span className="bg-indigo-50 text-indigo-700 px-1 rounded">Lsn: {Number(produk.harga_botol_lusin).toLocaleString('id-ID')}</span>}
-                          {Number(produk.harga_botol_dus) > 0 && Number(produk.isi_per_dus) > 0 && <span className="bg-sky-50 text-sky-700 px-1 rounded">Dus({produk.isi_per_dus}): {Number(produk.harga_botol_dus).toLocaleString('id-ID')}</span>}
-                        </div>
-                      )}
                     </div>
                     <div className="mt-1 pt-1 border-t border-slate-100 flex justify-between items-center">
                       <span className="text-[9px] font-bold text-slate-500">{isSegelMode ? 'Gudang' : 'Stok'}</span>
@@ -1577,18 +1812,18 @@ function POS() {
               <button
                 onClick={() => { setModeTambahPelanggan(false); setShowModalPelanggan(true) }}
                 className={`flex-1 py-3 px-4 rounded-xl border-2 font-black text-sm sm:text-base flex justify-between items-center transition-all min-w-0 shadow-sm active:scale-[0.99] ${
-                  pelangganTerpilih
+                  pelangganAktif
                     ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
                     : 'bg-indigo-600 border-indigo-700 text-white hover:bg-indigo-700'
                 }`}
               >
                 <span className="truncate">
-                  {pelangganTerpilih
-                    ? `👥 ${pelangganTerpilih.nomor_pelanggan ? `[${pelangganTerpilih.nomor_pelanggan}] ` : ''}${pelangganTerpilih.nama}`
+                  {pelangganAktif
+                    ? `👥 ${pelangganAktif.nomor_pelanggan ? `[${pelangganAktif.nomor_pelanggan}] ` : ''}${pelangganAktif.nama}`
                     : '+ Pilih Pelanggan Member (Poin & Potongan 10rb)'}
                 </span>
 
-                {pelangganTerpilih && (
+                {pelangganAktif && (
                   <div className="flex items-center gap-1.5 shrink-0 ml-2">
                     {!isModeGrosir && (
                       <span className="text-[11px] font-bold text-emerald-100 hidden sm:inline">
@@ -1596,13 +1831,13 @@ function POS() {
                       </span>
                     )}
                     <span className="bg-white text-emerald-700 text-xs font-black px-2.5 py-1 rounded-lg shadow-sm">
-                      {totalAkumulasiPoin} Poin
+                      {isModeGrosir ? poinAwalPelanggan : totalAkumulasiPoin} Poin
                     </span>
                   </div>
                 )}
               </button>
 
-              {pelangganTerpilih && !isModeGrosir && potonganPoinRp > 0 && (
+              {pelangganAktif && !isModeGrosir && potonganPoinRp > 0 && (
                 <span className="bg-emerald-600 text-white px-2 py-1.5 rounded-lg text-[10px] font-black shrink-0 shadow-sm">
                   🎁 -Rp {potonganPoinRp.toLocaleString('id-ID')}
                 </span>
@@ -1628,7 +1863,7 @@ function POS() {
             )}
           </div>
 
-          {/* AREA DAFTAR PRODUK YANG DIBELI (INPUT ANGKA DIPERBESAR MAKSIMAL, TOMBOL CEPAT DI-HIDE) */}
+          {/* AREA DAFTAR PRODUK YANG DIBELI (INPUT ANGKA DIPERBESAR MAKSIMAL + TOMBOL SATUAN ECER/LSN/DUS UNTUK BOTOL) */}
           <div className="flex-1 overflow-y-auto p-2 bg-slate-50 space-y-2">
             {keranjang.length === 0 ? (
               <div className="h-full flex flex-col justify-center items-center text-slate-400">
@@ -1637,18 +1872,12 @@ function POS() {
               </div>
             ) : (
               keranjang.map(item => {
-                const produkBotol = item.kategori === 'Botol'
-                  ? (produkList.find(p => p.id === (item.real_id || item.id)) || item)
-                  : item
-                const satuanAktif = item.satuan_botol || 'ecer'
-                const hargaEcer = Number(item.harga_eceran_asli ?? produkBotol.jual) || 0
-                const hargaGrosir = Number(produkBotol.harga_botol_grosir) || 0
-                const hargaLusin = Number(produkBotol.harga_botol_lusin) || 0
-                const hargaDus = Number(produkBotol.harga_botol_dus) || 0
-                const isiDus = Number(produkBotol.isi_per_dus) || 0
-                const stokTokoBotol = Number(produkBotol.stok_toko ?? item.stok_toko) || 0
-                const labelSatuan = item.isSegel ? 'btl' : item.kategori === 'Botol' ? (item.satuan_label || 'pcs') : 'ml'
-                const totalPcsBotol = item.kategori === 'Botol' ? parseQty(item.qty) * (Number(item.qty_per_unit) || 1) : 0
+                const isBotol = item.kategori === 'Botol'
+                const labelSatuan = item.isSegel ? 'btl' : isBotol ? (item.satuan_label || 'pcs') : 'ml'
+                const qtyPerUnit = isBotol ? (Number(item.qty_per_unit) || 1) : 1
+                const totalPcsBotol = isBotol ? Number((parseQty(item.qty) * qtyPerUnit).toFixed(2)) : 0
+                const isiPerDusItem = isBotol ? (Number(item.isi_per_dus) || 0) : 0
+                const satuanBotolAktif = item.satuan_botol || 'ecer'
 
                 return (
                   <div key={item.id} className={`px-3 py-2.5 rounded-xl border flex flex-col gap-2 shadow-sm ${item.isSegel ? 'bg-purple-50/50 border-purple-200' : 'bg-white border-slate-200'}`}>
@@ -1658,7 +1887,7 @@ function POS() {
                           <img src={item.gambar || item.foto || item.image_url || item.logo_url} alt={item.nama} className="w-full h-full object-cover" />
                         ) : (
                           <span className="text-base opacity-50">
-                            {item.isSegel ? '🔒' : item.kategori === 'Botol' ? '🧪' : item.kategori === 'Campuran' ? '⚗️' : '💧'}
+                            {item.isSegel ? '🔒' : isBotol ? '🧪' : item.kategori === 'Campuran' ? '⚗️' : '💧'}
                           </span>
                         )}
                       </div>
@@ -1674,8 +1903,8 @@ function POS() {
                         </div>
                         <p className="text-[11px] font-semibold text-slate-500">
                           Rp {(Number(item.jual) || 0).toLocaleString('id-ID')} / {labelSatuan}
-                          {item.kategori === 'Botol' && (Number(item.qty_per_unit) || 1) > 1 && (
-                            <span className="ml-1 text-[10px] font-bold text-indigo-600">
+                          {isBotol && qtyPerUnit > 1 && (
+                            <span className="ml-1.5 text-blue-600 font-bold">
                               (= {totalPcsBotol} pcs)
                             </span>
                           )}
@@ -1698,7 +1927,7 @@ function POS() {
                       </div>
 
                       <p className="text-sm sm:text-base font-black text-indigo-700 whitespace-nowrap min-w-[88px] text-right shrink-0">
-                        Rp {((Number(item.jual) || 0) * parseQty(item.qty)).toLocaleString('id-ID')}
+                        Rp {Math.round((Number(item.jual) || 0) * parseQty(item.qty)).toLocaleString('id-ID')}
                       </p>
 
                       <button onClick={() => hapusItem(item)} className="text-red-500 hover:bg-red-100 font-bold px-2.5 py-2 bg-red-50 rounded-lg text-xs shrink-0" title="Hapus item">
@@ -1706,84 +1935,59 @@ function POS() {
                       </button>
                     </div>
 
-                    {/* PEMILIH SATUAN BOTOL: ECER / GROSIR / LUSIN / DUS */}
-                    {hasHargaGrosirBotol(produkBotol) && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
+                    {/* PEMILIH SATUAN BOTOL (ECER / LUSIN / DUS) DENGAN HARGA NORMAL */}
+                    {isBotol && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
                         <span className="text-[10px] font-bold text-slate-400 mr-0.5">Satuan:</span>
-
                         <button
                           type="button"
                           onClick={() => ubahSatuanBotol(item.id, 'ecer')}
-                          className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-all active:scale-95 ${
-                            satuanAktif === 'ecer'
-                              ? 'bg-slate-800 text-white border-slate-900 shadow-sm'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all active:scale-95 ${
+                            satuanBotolAktif === 'ecer'
+                              ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                              : 'bg-slate-50 hover:bg-blue-50 text-slate-600 border-slate-200'
                           }`}
                         >
-                          Ecer · {hargaEcer.toLocaleString('id-ID')}
+                          Ecer (1 pcs)
                         </button>
-
-                        {hargaGrosir > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => ubahSatuanBotol(item.id, 'grosir')}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-all active:scale-95 ${
-                              satuanAktif === 'grosir'
-                                ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
-                                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
-                            }`}
-                          >
-                            Grs · {hargaGrosir.toLocaleString('id-ID')}
-                          </button>
-                        )}
-
-                        {hargaLusin > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => ubahSatuanBotol(item.id, 'lusin')}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-all active:scale-95 ${
-                              satuanAktif === 'lusin'
-                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
-                                : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
-                            } ${stokTokoBotol < 12 ? 'opacity-50' : ''}`}
-                            title={stokTokoBotol < 12 ? `Stok sisa ${stokTokoBotol} pcs (kurang untuk 1 lusin)` : '12 pcs per lusin'}
-                          >
-                            Lsn (12) · {hargaLusin.toLocaleString('id-ID')}
-                          </button>
-                        )}
-
-                        {hargaDus > 0 && isiDus > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => ubahSatuanBotol(item.id, 'lusin')}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all active:scale-95 ${
+                            satuanBotolAktif === 'lusin'
+                              ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                              : 'bg-slate-50 hover:bg-blue-50 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          Lusin (12 pcs)
+                        </button>
+                        {isiPerDusItem > 0 && (
                           <button
                             type="button"
                             onClick={() => ubahSatuanBotol(item.id, 'dus')}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-all active:scale-95 ${
-                              satuanAktif === 'dus'
-                                ? 'bg-sky-600 text-white border-sky-700 shadow-sm'
-                                : 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
-                            } ${stokTokoBotol < isiDus ? 'opacity-50' : ''}`}
-                            title={stokTokoBotol < isiDus ? `Stok sisa ${stokTokoBotol} pcs (kurang untuk 1 dus)` : `${isiDus} pcs per dus`}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all active:scale-95 ${
+                              satuanBotolAktif === 'dus'
+                                ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                                : 'bg-slate-50 hover:bg-blue-50 text-slate-600 border-slate-200'
+                            }`}
                           >
-                            Dus ({isiDus}) · {hargaDus.toLocaleString('id-ID')}
+                            Dus ({isiPerDusItem} pcs)
                           </button>
                         )}
-
-                        <span className="ml-auto text-[10px] font-bold text-slate-400">
-                          Stok: {stokTokoBotol} pcs
-                        </span>
                       </div>
                     )}
 
                     {/* TOMBOL CEPAT (+5ml, +10ml, DST.) DI-HIDE SESUAI PERMINTAAN OWNER */}
                     {SHOW_PRESET_BUTTONS && !item.isSegel && (
                       <div className="flex gap-1 flex-wrap items-center">
-                        {(item.kategori === 'Botol' ? [1, 6, 12] : [5, 10, 15, 30, 50, 100, 250]).map(preset => (
+                        {(isBotol ? [1, 6, 12] : [5, 10, 15, 30, 50, 100, 250]).map(preset => (
                           <button
                             key={preset}
                             type="button"
                             onClick={() => tambahPresetQtyItem(item, preset)}
                             className="px-2 py-0.5 rounded text-[10px] font-black border bg-slate-100 hover:bg-indigo-100 hover:text-indigo-700 hover:border-indigo-300 text-slate-700 border-slate-200 transition-colors active:scale-95"
                           >
-                            +{preset}{item.kategori === 'Botol' ? '' : 'ml'}
+                            +{preset}{isBotol ? '' : 'ml'}
                           </button>
                         ))}
                         <button
@@ -1815,7 +2019,13 @@ function POS() {
                   <input
                     type="number"
                     value={diskonPersen}
-                    onChange={e => setDiskonPersen(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value
+                      if (val === '') { setDiskonPersen(''); return }
+                      const num = Number(val)
+                      if (Number.isNaN(num)) return
+                      setDiskonPersen(String(Math.min(100, Math.max(0, num))))
+                    }}
                     placeholder="0"
                     max="100"
                     min="0"
@@ -1869,14 +2079,14 @@ function POS() {
       </div>
 
       {showModalPengeluaranToko && (
-        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
-          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col max-h-[92vh]">
             <div className="bg-rose-500 p-4 flex justify-between items-center text-white shrink-0">
               <h3 className="font-bold text-lg flex items-center gap-2"><span>💸</span> Catat Keluar (Kasir)</h3>
               <button onClick={() => setShowModalPengeluaranToko(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
 
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-4 overflow-y-auto">
               <div className="bg-rose-50 border border-rose-200 p-3 rounded-lg text-[10px] text-rose-700 font-bold leading-tight">
                 Penting: Pengeluaran ini akan langsung dipotong dari total uang tunai yang wajib disetorkan pada saat tutup shift nanti.
               </div>
@@ -1895,13 +2105,13 @@ function POS() {
       )}
 
       {showModalBayar && (
-        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
-          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200">
-            <div className="bg-indigo-600 p-4 flex justify-between items-center text-white">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200 flex flex-col max-h-[92vh]">
+            <div className="bg-indigo-600 p-4 flex justify-between items-center text-white shrink-0">
               <h3 className="font-bold text-lg">Proses Pembayaran</h3>
               <button onClick={() => setShowModalBayar(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold">X</button>
             </div>
-            <div className="p-6">
+            <div className="p-6 overflow-y-auto">
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 mb-5 text-center shadow-inner">
                 <span className="font-bold text-slate-500 text-sm block mb-1">TOTAL TAGIHAN</span>
                 <span className="font-black text-4xl text-indigo-700">Rp {grandTotal > 0 ? grandTotal.toLocaleString('id-ID') : 0}</span>
@@ -1980,7 +2190,12 @@ function POS() {
                         <input type="text" inputMode="numeric" value={uangDiterima} onChange={(e) => setUangDiterima(formatRibuan(e.target.value))} placeholder="Uang tunai dari pembeli..." className="w-full bg-white border border-indigo-200 p-3 rounded-xl font-black text-xl text-emerald-700 text-center shadow-inner focus:outline-none focus:border-emerald-500" />
                       </div>
 
-                      {nominalDiterima > 0 || nominalNonTunaiCampuran > 0 ? (
+                      {isNonTunaiBerlebih ? (
+                        <div className="p-3 rounded-xl flex justify-between items-center bg-red-100 text-red-700 border-red-300 border gap-2">
+                          <span className="font-bold text-xs">Nominal {metodeCampuranNonTunai} melebihi total tagihan!</span>
+                          <span className="font-black text-xs shrink-0">Maks Rp {grandTotal.toLocaleString('id-ID')}</span>
+                        </div>
+                      ) : (nominalDiterima > 0 || nominalNonTunaiCampuran > 0) ? (
                         <div className={`p-3 rounded-xl flex justify-between items-center ${isUangKurang ? 'bg-red-100 text-red-700 border-red-300 border' : 'bg-emerald-100 text-emerald-800 border-emerald-300 border'}`}>
                           <span className="font-bold text-sm">Kembalian (Tunai)</span>
                           <span className="font-black text-lg">{isUangKurang ? 'Uang Kurang!' : `Rp ${(totalDiterima - grandTotal).toLocaleString('id-ID')}`}</span>
@@ -1992,11 +2207,19 @@ function POS() {
               )}
 
               <div className="flex gap-2 mt-2">
-                <button onClick={() => handleProsesBayar(false)} disabled={grandTotal > 0 && isUangKurang} className={`w-1/3 py-3 rounded-xl font-bold text-sm shadow-md transition-all ${grandTotal > 0 && isUangKurang ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-slate-800 hover:bg-slate-900 text-white'}`}>
+                <button
+                  onClick={() => handleProsesBayar(false)}
+                  disabled={sedangBayar || (grandTotal > 0 && (isUangKurang || isNonTunaiBerlebih))}
+                  className={`w-1/3 py-3 rounded-xl font-bold text-sm shadow-md transition-all ${sedangBayar || (grandTotal > 0 && (isUangKurang || isNonTunaiBerlebih)) ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-slate-800 hover:bg-slate-900 text-white'}`}
+                >
                   Simpan Saja
                 </button>
-                <button onClick={() => handleProsesBayar(true)} disabled={grandTotal > 0 && isUangKurang} className={`w-2/3 py-3 rounded-xl font-bold text-sm shadow-md transition-all ${grandTotal > 0 && isUangKurang ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}>
-                  🖨️ Cetak & Simpan
+                <button
+                  onClick={() => handleProsesBayar(true)}
+                  disabled={sedangBayar || (grandTotal > 0 && (isUangKurang || isNonTunaiBerlebih))}
+                  className={`w-2/3 py-3 rounded-xl font-bold text-sm shadow-md transition-all ${sedangBayar || (grandTotal > 0 && (isUangKurang || isNonTunaiBerlebih)) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'}`}
+                >
+                  {sedangBayar ? 'Menyimpan...' : '🖨️ Cetak & Simpan'}
                 </button>
               </div>
             </div>
@@ -2005,7 +2228,7 @@ function POS() {
       )}
 
       {showModalHold && (
-        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[80vh]">
             <div className="bg-amber-500 p-4 flex justify-between items-center text-white">
               <h3 className="font-bold text-lg">Daftar Hold Bill</h3>
@@ -2031,7 +2254,7 @@ function POS() {
       )}
 
       {showModalPelanggan && (
-        <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden flex flex-col h-[82vh] animate-in zoom-in duration-200">
             <div className={`p-4 flex justify-between items-center text-white shrink-0 ${modeTambahPelanggan ? 'bg-emerald-600' : 'bg-indigo-600'}`}>
               <h3 className="font-bold text-lg">

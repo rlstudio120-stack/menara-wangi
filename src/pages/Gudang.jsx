@@ -35,7 +35,6 @@ function Gudang() {
     harga_grosir_50: '',
     harga_grosir_250: '',
     harga_segel_500: '',
-    harga_botol_grosir: '',
     harga_botol_lusin: '',
     harga_botol_dus: '',
     isi_per_dus: '',
@@ -173,7 +172,6 @@ function Gudang() {
       harga_grosir_50: '',
       harga_grosir_250: '',
       harga_segel_500: '',
-      harga_botol_grosir: '',
       harga_botol_lusin: '',
       harga_botol_dus: '',
       isi_per_dus: '',
@@ -203,7 +201,6 @@ function Gudang() {
       harga_grosir_50: item.harga_grosir_50 ? formatRibuan(item.harga_grosir_50) : '',
       harga_grosir_250: item.harga_grosir_250 ? formatRibuan(item.harga_grosir_250) : '',
       harga_segel_500: item.harga_segel_500 ? formatRibuan(item.harga_segel_500) : '',
-      harga_botol_grosir: item.harga_botol_grosir ? formatRibuan(item.harga_botol_grosir) : '',
       harga_botol_lusin: item.harga_botol_lusin ? formatRibuan(item.harga_botol_lusin) : '',
       harga_botol_dus: item.harga_botol_dus ? formatRibuan(item.harga_botol_dus) : '',
       isi_per_dus: item.isi_per_dus ? formatRibuan(item.isi_per_dus) : '',
@@ -215,44 +212,41 @@ function Gudang() {
   }
 
   const buildPayloadHargaGrosir = () => {
-      if (formBaru.kategori === 'Bibit') {
-        return {
-          pabrik: formBaru.pabrik.trim(),
-          harga_lusinan: parseRibuan(formBaru.harga_lusinan),
-          harga_grosir_50: parseRibuan(formBaru.harga_grosir_50),
-          harga_grosir_250: parseRibuan(formBaru.harga_grosir_250),
-          harga_segel_500: parseRibuan(formBaru.harga_segel_500),
-          harga_botol_grosir: 0,
-          harga_botol_lusin: 0,
-          harga_botol_dus: 0,
-          isi_per_dus: 0
-        }
+    if (formBaru.kategori === 'Bibit') {
+      return {
+        pabrik: formBaru.pabrik.trim(),
+        harga_lusinan: parseRibuan(formBaru.harga_lusinan),
+        harga_grosir_50: parseRibuan(formBaru.harga_grosir_50),
+        harga_grosir_250: parseRibuan(formBaru.harga_grosir_250),
+        harga_segel_500: parseRibuan(formBaru.harga_segel_500),
+        harga_botol_lusin: 0,
+        harga_botol_dus: 0,
+        isi_per_dus: 0
       }
-      if (formBaru.kategori === 'Botol') {
-        return {
-          pabrik: '',
-          harga_lusinan: 0,
-          harga_grosir_50: 0,
-          harga_grosir_250: 0,
-          harga_segel_500: 0,
-          harga_botol_grosir: parseRibuan(formBaru.harga_botol_grosir),
-          harga_botol_lusin: parseRibuan(formBaru.harga_botol_lusin),
-          harga_botol_dus: parseRibuan(formBaru.harga_botol_dus),
-          isi_per_dus: parseRibuan(formBaru.isi_per_dus)
-        }
-      }
+    }
+    if (formBaru.kategori === 'Botol') {
       return {
         pabrik: '',
         harga_lusinan: 0,
         harga_grosir_50: 0,
         harga_grosir_250: 0,
         harga_segel_500: 0,
-        harga_botol_grosir: 0,
-        harga_botol_lusin: 0,
-        harga_botol_dus: 0,
-        isi_per_dus: 0
+        harga_botol_lusin: parseRibuan(formBaru.harga_botol_lusin),
+        harga_botol_dus: parseRibuan(formBaru.harga_botol_dus),
+        isi_per_dus: parseRibuan(formBaru.isi_per_dus)
       }
     }
+    return {
+      pabrik: '',
+      harga_lusinan: 0,
+      harga_grosir_50: 0,
+      harga_grosir_250: 0,
+      harga_segel_500: 0,
+      harga_botol_lusin: 0,
+      harga_botol_dus: 0,
+      isi_per_dus: 0
+    }
+  }
 
   const handleProsesRestockBaru = async () => {
     if (!isOwner) return
@@ -325,6 +319,9 @@ function Gudang() {
     if (!formBaru.nama || formBaru.modal === '' || formBaru.jual === '') {
       return Swal.fire('Error', 'Nama, Modal, dan Jual tidak boleh kosong! (Isi 0 jika gratis)', 'error')
     }
+    if (formBaru.kategori === 'Botol' && parseRibuan(formBaru.harga_botol_dus) > 0 && parseRibuan(formBaru.isi_per_dus) <= 0) {
+      return Swal.fire('Error', 'Isi per Dus (pcs) wajib diisi jika Harga per Dus diisi!', 'error')
+    }
     try {
       await updateDoc(doc(db, 'produk', activeItem.id), {
         nama: formBaru.nama,
@@ -377,10 +374,9 @@ function Gudang() {
         'Harga 50ml-100ml (/ml)': 2000,
         'Harga 250ml Up (/ml)': 1800,
         'Harga Segel 500ml (/btl)': 800000,
-        'Harga Grosir Botol (/pcs)': 4000,
-        'Harga Lusin Botol (/12 pcs)': 42000,
-        'Harga Dus Botol (/dus)': 400000,
-        'Isi Botol per Dus (pcs)': 120,
+        'Harga Lusin Botol (/12 pcs)': 0,
+        'Harga Dus Botol (/dus)': 0,
+        'Isi Botol per Dus (pcs)': 0,
         'Stok Gudang': 1000
       },
       {
@@ -394,6 +390,9 @@ function Gudang() {
         'Harga 50ml-100ml (/ml)': 0,
         'Harga 250ml Up (/ml)': 0,
         'Harga Segel 500ml (/btl)': 0,
+        'Harga Lusin Botol (/12 pcs)': 42000,
+        'Harga Dus Botol (/dus)': 400000,
+        'Isi Botol per Dus (pcs)': 120,
         'Stok Gudang': 200
       },
       {
@@ -407,6 +406,9 @@ function Gudang() {
         'Harga 50ml-100ml (/ml)': 0,
         'Harga 250ml Up (/ml)': 0,
         'Harga Segel 500ml (/btl)': 0,
+        'Harga Lusin Botol (/12 pcs)': 0,
+        'Harga Dus Botol (/dus)': 0,
+        'Isi Botol per Dus (pcs)': 0,
         'Stok Gudang': 1000
       }
     ]
@@ -454,7 +456,6 @@ function Gudang() {
           const harga_grosir_250 = isBibit ? parseExcelNum(row['Harga 250ml Up (/ml)'] ?? row['Harga 250g Up (/ml)']) : 0
           const harga_segel_500 = isBibit ? parseExcelNum(row['Harga Segel 500ml (/btl)'] ?? row['Harga Segel 500g (/btl)']) : 0
           const isBotol = kategoriRaw === 'Botol'
-          const harga_botol_grosir = isBotol ? parseExcelNum(row['Harga Grosir Botol (/pcs)']) : 0
           const harga_botol_lusin = isBotol ? parseExcelNum(row['Harga Lusin Botol (/12 pcs)']) : 0
           const harga_botol_dus = isBotol ? parseExcelNum(row['Harga Dus Botol (/dus)']) : 0
           const isi_per_dus = isBotol ? parseExcelNum(row['Isi Botol per Dus (pcs)']) : 0
@@ -475,6 +476,9 @@ function Gudang() {
               harga_grosir_50,
               harga_grosir_250,
               harga_segel_500,
+              harga_botol_lusin,
+              harga_botol_dus,
+              isi_per_dus,
               stok_gudang: stok,
               stok_toko: 0,
               gambar: ''
@@ -691,11 +695,10 @@ function Gudang() {
                           </div>
                         </div>
 
-                        {item.kategori === 'Botol' && (item.harga_botol_grosir > 0 || item.harga_botol_lusin > 0 || (item.harga_botol_dus > 0 && item.isi_per_dus > 0)) && (
+                        {item.kategori === 'Botol' && (item.harga_botol_lusin > 0 || (item.harga_botol_dus > 0 && item.isi_per_dus > 0)) && (
                           <div className="mb-3 bg-blue-50/70 border border-blue-100 rounded-lg p-2 text-[9px] space-y-0.5 text-slate-600">
-                            <p className="font-black text-blue-800 uppercase">📦 Harga Grosir Botol:</p>
+                            <p className="font-black text-blue-800 uppercase">📦 Harga Lusin & Dus Botol:</p>
                             <div className="flex flex-wrap gap-x-2 gap-y-0.5 font-bold">
-                              {item.harga_botol_grosir > 0 && <span>Grosir: Rp {item.harga_botol_grosir.toLocaleString('id-ID')}/pcs</span>}
                               {item.harga_botol_lusin > 0 && <span>Lusin: Rp {item.harga_botol_lusin.toLocaleString('id-ID')}</span>}
                               {item.harga_botol_dus > 0 && item.isi_per_dus > 0 && <span>Dus ({item.isi_per_dus}): Rp {item.harga_botol_dus.toLocaleString('id-ID')}</span>}
                             </div>
@@ -774,14 +777,11 @@ function Gudang() {
                             {item.kategori === 'Bibit' && item.harga_segel_500 > 0 && (
                               <span className="hidden xl:inline text-purple-600 font-bold">• Sgl 500ml: {item.harga_segel_500.toLocaleString('id-ID')}</span>
                             )}
-                            {item.kategori === 'Botol' && item.harga_botol_grosir > 0 && (
-                              <span className="hidden md:inline text-blue-600 font-bold">• Grs: {item.harga_botol_grosir.toLocaleString('id-ID')}</span>
-                            )}
                             {item.kategori === 'Botol' && item.harga_botol_lusin > 0 && (
-                              <span className="hidden lg:inline text-indigo-600 font-bold">• Lsn: {item.harga_botol_lusin.toLocaleString('id-ID')}</span>
+                              <span className="hidden md:inline text-indigo-600 font-bold">• Lsn: {item.harga_botol_lusin.toLocaleString('id-ID')}</span>
                             )}
                             {item.kategori === 'Botol' && item.harga_botol_dus > 0 && item.isi_per_dus > 0 && (
-                              <span className="hidden xl:inline text-sky-700 font-bold">• Dus({item.isi_per_dus}): {item.harga_botol_dus.toLocaleString('id-ID')}</span>
+                              <span className="hidden lg:inline text-sky-700 font-bold">• Dus({item.isi_per_dus}): {item.harga_botol_dus.toLocaleString('id-ID')}</span>
                             )}
                           </div>
                         </div>
@@ -947,34 +947,46 @@ function Gudang() {
                   </div>
 
                   {/* NAMA PABRIK / PERUSAHAAN PEMBUAT BIBIT */}
+                  {formBaru.kategori === 'Bibit' && (
+                    <div className="bg-amber-50/80 border border-amber-200 p-3 rounded-xl">
+                      <label className="block text-xs font-bold text-amber-900 mb-1">
+                        🏭 Pabrik / Perusahaan Pembuat Bibit (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={formBaru.pabrik}
+                        onChange={e => setFormBaru({ ...formBaru, pabrik: e.target.value })}
+                        placeholder="Misal: Mane, Luzi, Iberchem, Parfex..."
+                        className="w-full bg-white border border-amber-200 p-2.5 rounded-lg font-bold text-sm text-amber-950 outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                    </div>
+                  )}
+
+                  {/* HARGA LUSIN & DUS KHUSUS BOTOL */}
                   {formBaru.kategori === 'Botol' && (
                     <div className="bg-blue-50/80 border border-blue-200 p-3.5 rounded-2xl space-y-2.5">
                       <div className="flex justify-between items-center border-b border-blue-200 pb-1.5">
-                        <span className="text-[11px] font-black text-blue-900 uppercase">📦 Harga Grosir Botol</span>
+                        <span className="text-[11px] font-black text-blue-900 uppercase">📦 Harga Lusin & Dus Botol</span>
                         <span className="text-[9px] font-bold text-blue-600">Kosongkan jika tidak ada</span>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[10px] font-bold text-blue-800 mb-1">1. Harga Grosir (/pcs)</label>
-                          <input type="text" inputMode="numeric" value={formBaru.harga_botol_grosir} onChange={e => setFormBaru({ ...formBaru, harga_botol_grosir: formatRibuan(e.target.value) })} placeholder="0" className="w-full bg-white border border-blue-200 p-2.5 rounded-lg font-black text-xs text-blue-800 outline-none focus:border-blue-500" />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-bold text-blue-800 mb-1">2. Harga Lusinan (/12 pcs)</label>
+                        <div className="col-span-2">
+                          <label className="block text-[10px] font-bold text-blue-800 mb-1">1. Harga Lusinan (/12 pcs)</label>
                           <input type="text" inputMode="numeric" value={formBaru.harga_botol_lusin} onChange={e => setFormBaru({ ...formBaru, harga_botol_lusin: formatRibuan(e.target.value) })} placeholder="0" className="w-full bg-white border border-blue-200 p-2.5 rounded-lg font-black text-xs text-blue-800 outline-none focus:border-blue-500" />
                           {parseRibuan(formBaru.harga_botol_lusin) > 0 && (
                             <p className="text-[9px] font-bold text-blue-600 mt-0.5">≈ Rp {formatRupiah(parseRibuan(formBaru.harga_botol_lusin) / 12)} /pcs</p>
                           )}
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold text-sky-800 mb-1">3. Harga per Dus (/dus)</label>
+                          <label className="block text-[10px] font-bold text-sky-800 mb-1">2. Harga per Dus (/dus)</label>
                           <input type="text" inputMode="numeric" value={formBaru.harga_botol_dus} onChange={e => setFormBaru({ ...formBaru, harga_botol_dus: formatRibuan(e.target.value) })} placeholder="0" className="w-full bg-white border border-sky-200 p-2.5 rounded-lg font-black text-xs text-sky-800 outline-none focus:border-sky-500" />
                           {parseRibuan(formBaru.harga_botol_dus) > 0 && parseRibuan(formBaru.isi_per_dus) > 0 && (
                             <p className="text-[9px] font-bold text-sky-700 mt-0.5">≈ Rp {formatRupiah(parseRibuan(formBaru.harga_botol_dus) / parseRibuan(formBaru.isi_per_dus))} /pcs</p>
                           )}
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold text-sky-800 mb-1">4. Isi per Dus (pcs)</label>
+                          <label className="block text-[10px] font-bold text-sky-800 mb-1">3. Isi per Dus (pcs)</label>
                           <input type="text" inputMode="numeric" value={formBaru.isi_per_dus} onChange={e => setFormBaru({ ...formBaru, isi_per_dus: formatRibuan(e.target.value) })} placeholder="Misal: 120" className="w-full bg-white border border-sky-200 p-2.5 rounded-lg font-black text-xs text-sky-800 outline-none focus:border-sky-500" />
                           {parseRibuan(formBaru.harga_botol_dus) > 0 && parseRibuan(formBaru.isi_per_dus) <= 0 && (
                             <p className="text-[9px] font-bold text-red-500 mt-0.5">Wajib diisi untuk hitung stok!</p>
