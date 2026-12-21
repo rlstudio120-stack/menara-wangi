@@ -13,6 +13,7 @@ function Absensi() {
   const [absensiList, setAbsensiList] = useState([])
   const [usersList, setUsersList] = useState([])
   const [pengeluaranList, setPengeluaranList] = useState([])
+  const [fotoRusak, setFotoRusak] = useState({})
 
   const [pengaturanGlobal, setPengaturanGlobal] = useState({
     uang_makan_harian: 15000,
@@ -119,6 +120,14 @@ function Absensi() {
       return new Date(y, m - 1, d, 12, 0, 0)
     }
     return new Date(tglStr)
+  }
+
+  const hitungUmurHari = (tglStr) => {
+    const tgl = parseTanggalLokal(tglStr)
+    if (!tgl) return 999
+    const now = new Date()
+    const hariIni = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0)
+    return Math.floor((hariIni - tgl) / (1000 * 60 * 60 * 24))
   }
 
   const getSiklusByTanggal = (tglGajianRaw) => {
@@ -329,6 +338,43 @@ function Absensi() {
     return `https://www.google.com/maps?q=${lokasi.replace(/\s+/g, '')}`
   }
 
+  const escapeHtml = (str) => String(str || '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]))
+
+  const tampilkanPreviewFoto = (absen, tipe) => {
+    const isMasuk = tipe === 'masuk'
+    const url = isMasuk ? absen.foto_masuk_url : absen.foto_pulang_url
+    const jam = isMasuk ? absen.waktu_masuk : absen.waktu_pulang
+    const lokasi = isMasuk ? absen.lokasi_masuk : (absen.lokasi_pulang || absen.lokasi_masuk)
+    const jarak = isMasuk ? absen.jarak_masuk_meter : absen.jarak_pulang_meter
+    const mapLink = getMapLink(lokasi)
+    const tglLabel = parseTanggalLokal(absen.tanggal)?.toLocaleDateString('id-ID', {
+      weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
+    }) || absen.tanggal
+    const umur = hitungUmurHari(absen.tanggal)
+    const sisaHari = Math.max(0, 30 - umur)
+
+    Swal.fire({
+      title: `Selfie Absen ${isMasuk ? 'Masuk' : 'Pulang'}`,
+      html: `
+        <div style="text-align:center;">
+          <img src="${url}" alt="Foto Selfie" style="width:100%; max-height:360px; object-fit:contain; border-radius:12px; background:#0f172a; margin-bottom:12px;" />
+          <div style="text-align:left; font-size:13px; color:#334155; line-height:1.6; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px;">
+            <b>Nama:</b> ${escapeHtml(absen.user)} (${escapeHtml(absen.rolePegawai)})<br/>
+            <b>Tanggal:</b> ${escapeHtml(tglLabel)}<br/>
+            <b>Jam ${isMasuk ? 'Masuk' : 'Pulang'}:</b> <b style="color:${isMasuk ? '#2563eb' : '#ea580c'};">${escapeHtml(jam || '--:--')} WIB</b><br/>
+            ${jarak !== undefined && jarak !== null ? `<b>Jarak dari toko:</b> ${Math.round(jarak)} meter<br/>` : ''}
+            <b>Retensi foto:</b> Terhapus otomatis dalam ±${sisaHari} hari
+          </div>
+          ${mapLink ? `<a href="${mapLink}" target="_blank" rel="noopener noreferrer" style="display:inline-block; margin-top:12px; background:#2563eb; color:#fff; padding:8px 16px; border-radius:10px; font-weight:700; font-size:13px; text-decoration:none;">📍 Buka Titik di Google Maps</a>` : ''}
+        </div>
+      `,
+      confirmButtonColor: '#0f172a',
+      confirmButtonText: 'Tutup'
+    })
+  }
+
   const handleToggleUangMakan = (absen) => {
     const statusBaru = !absen.uang_makan_cair
     const infoDurasi = absen.durasi ? absen.durasi.label : 'Belum absen pulang'
@@ -499,15 +545,16 @@ function Absensi() {
             </div>
           )}
 
-          {/* TABEL ABSENSI & GPS */}
+          {/* TABEL ABSENSI, FOTO SELFIE & GPS */}
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[60vh]">
             <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-col sm:flex-row justify-between sm:items-center gap-1 shrink-0">
               <h3 className="font-bold text-slate-800 flex items-center gap-2">
-                <span>🏪</span> Tabel Absensi & GPS ({dataTampil.length} Rekord)
+                <span>🏪</span> Tabel Absensi, Foto & GPS ({dataTampil.length} Rekord)
               </h3>
-              <p className="text-[10px] font-bold text-slate-400">
-                💡 Klik status Uang Makan untuk ubah manual (Minimal {pengaturanGlobal.min_jam_kerja_kasir} jam/shift)
-              </p>
+              <div className="text-[10px] font-bold text-slate-400 sm:text-right">
+                <p>📸 Foto selfie otomatis dihapus setelah 30 hari (data teks & GPS permanen)</p>
+                <p>💡 Klik status Uang Makan untuk ubah manual (Minimal {pengaturanGlobal.min_jam_kerja_kasir} jam/shift)</p>
+              </div>
             </div>
 
             <div className="overflow-x-auto overflow-y-auto flex-1">
@@ -518,6 +565,7 @@ function Absensi() {
                     <th className="p-4 bg-white">Nama Pegawai</th>
                     <th className="p-4 bg-white text-center text-blue-600">Jam Masuk</th>
                     <th className="p-4 bg-white text-center">Lokasi GPS Masuk</th>
+                    <th className="p-4 bg-white text-center text-indigo-600">Foto Selfie (30 Hr)</th>
                     <th className="p-4 bg-white text-center text-orange-600">Jam Pulang</th>
                     <th className="p-4 bg-white text-center text-indigo-600">Total Kehadiran</th>
                     <th className="p-4 bg-white text-center text-emerald-600">Status Uang Makan</th>
@@ -526,13 +574,19 @@ function Absensi() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
-                    <tr><td colSpan={8} className="p-10 text-center text-slate-400 font-bold">Memuat koordinat GPS...</td></tr>
+                    <tr><td colSpan={9} className="p-10 text-center text-slate-400 font-bold">Memuat koordinat GPS...</td></tr>
                   ) : dataTampil.length === 0 ? (
-                    <tr><td colSpan={8} className="p-10 text-center text-slate-400 font-bold">Tidak ada data absensi untuk periode ini.</td></tr>
+                    <tr><td colSpan={9} className="p-10 text-center text-slate-400 font-bold">Tidak ada data absensi untuk periode ini.</td></tr>
                   ) : (
                     dataTampil.map((absen, idx) => {
                       const minMenit = (Number(pengaturanGlobal.min_jam_kerja_kasir) || 6) * 60
                       const memenuhiJam = absen.durasi && absen.durasi.totalMenit >= minMenit
+                      const umurHari = hitungUmurHari(absen.tanggal)
+                      const keyMasuk = `${absen.id}_masuk`
+                      const keyPulang = `${absen.id}_pulang`
+                      const adaMasuk = Boolean(absen.foto_masuk_url) && umurHari <= 30 && !fotoRusak[keyMasuk]
+                      const adaPulang = Boolean(absen.foto_pulang_url) && umurHari <= 30 && !fotoRusak[keyPulang]
+                      const pernahAdaFoto = Boolean(absen.foto_masuk_url || absen.foto_pulang_url)
 
                       return (
                         <tr key={absen.id || idx} className="hover:bg-slate-50 transition-colors">
@@ -548,20 +602,79 @@ function Absensi() {
                           </td>
                           <td className="p-4 text-center">
                             {absen.lokasi_masuk ? (
-                              <a
-                                href={getMapLink(absen.lokasi_masuk)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border border-slate-200 hover:border-blue-300 shadow-sm"
-                              >
-                                <span>📍</span> Buka Peta
-                              </a>
+                              <div className="flex flex-col items-center gap-1">
+                                <a
+                                  href={getMapLink(absen.lokasi_masuk)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border border-slate-200 hover:border-blue-300 shadow-sm"
+                                >
+                                  <span>📍</span> Buka Peta
+                                </a>
+                                {absen.jarak_masuk_meter !== undefined && absen.jarak_masuk_meter !== null && (
+                                  <span className="text-[10px] font-bold text-slate-500">
+                                    ±{Math.round(absen.jarak_masuk_meter)} m dari toko
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               <span className="text-xs text-slate-400 font-bold">Tidak Terdeteksi</span>
                             )}
                           </td>
+                          <td className="p-4 text-center">
+                            {!pernahAdaFoto ? (
+                              <span className="text-xs text-slate-400 font-bold">Tanpa Foto</span>
+                            ) : !adaMasuk && !adaPulang ? (
+                              <span className="bg-slate-100 text-slate-500 px-2.5 py-1 rounded-lg text-[10px] font-bold border border-slate-200 inline-block">
+                                🗑️ &gt; 30 Hr (Terhapus)
+                              </span>
+                            ) : (
+                              <div className="flex items-center justify-center gap-2">
+                                {adaMasuk && (
+                                  <button
+                                    onClick={() => tampilkanPreviewFoto(absen, 'masuk')}
+                                    title="Lihat selfie masuk"
+                                    className="group relative rounded-lg overflow-hidden border-2 border-blue-200 hover:border-blue-500 shadow-sm transition-all active:scale-95"
+                                  >
+                                    <img
+                                      src={absen.foto_masuk_url}
+                                      alt="Masuk"
+                                      onError={() => setFotoRusak(prev => ({ ...prev, [keyMasuk]: true }))}
+                                      className="w-11 h-11 object-cover"
+                                    />
+                                    <span className="block bg-blue-600 text-white text-[8px] font-black leading-tight py-0.5">MASUK</span>
+                                  </button>
+                                )}
+                                {adaPulang && (
+                                  <button
+                                    onClick={() => tampilkanPreviewFoto(absen, 'pulang')}
+                                    title="Lihat selfie pulang"
+                                    className="group relative rounded-lg overflow-hidden border-2 border-orange-200 hover:border-orange-500 shadow-sm transition-all active:scale-95"
+                                  >
+                                    <img
+                                      src={absen.foto_pulang_url}
+                                      alt="Pulang"
+                                      onError={() => setFotoRusak(prev => ({ ...prev, [keyPulang]: true }))}
+                                      className="w-11 h-11 object-cover"
+                                    />
+                                    <span className="block bg-orange-500 text-white text-[8px] font-black leading-tight py-0.5">PULANG</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
                           <td className="p-4 text-center font-black text-orange-600 text-lg bg-orange-50/30">
-                            {absen.waktu_pulang || '--:--'}
+                            <div>{absen.waktu_pulang || '--:--'}</div>
+                            {absen.lokasi_pulang && (
+                              <a
+                                href={getMapLink(absen.lokasi_pulang)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[10px] font-bold text-orange-700 hover:underline block mt-0.5"
+                              >
+                                📍 Peta Pulang
+                              </a>
+                            )}
                           </td>
                           <td className="p-4 text-center">
                             {absen.durasi ? (
