@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc, addDoc, updateDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { signOut, updatePassword } from 'firebase/auth'
 import Swal from 'sweetalert2'
+import ModalAbsenSelfie from '../components/ModalAbsenSelfie'
 
 function Dashboard() {
   const navigate = useNavigate()
@@ -17,6 +18,7 @@ function Dashboard() {
 
   const [transaksiSemua, setTransaksiSemua] = useState([])
   const [logoToko, setLogoToko] = useState('')
+  const [tokoLokasi, setTokoLokasi] = useState({ lat: null, lng: null, radiusMeter: 100 })
   const [viewLaba, setViewLaba] = useState(false)
 
   const [pengaturanGlobal, setPengaturanGlobal] = useState({
@@ -38,10 +40,12 @@ function Dashboard() {
     id: '',
     tanggal_gajian: 1,
     gaji_pokok: 1000000,
-    potongan_per_hari: 35000
+    potongan_per_hari: 35000,
+    no_wa: ''
   })
 
   const [absensiSemua, setAbsensiSemua] = useState([])
+  const [modalAbsen, setModalAbsen] = useState({ open: false, tipe: 'masuk' })
 
   const hour = new Date().getHours()
   const sapaan = hour < 11 ? 'Selamat Pagi' : hour < 15 ? 'Selamat Siang' : hour < 18 ? 'Selamat Sore' : 'Selamat Malam'
@@ -83,7 +87,15 @@ function Dashboard() {
   useEffect(() => {
     const fetchPengaturan = async () => {
       const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
-      if (docToko.exists()) setLogoToko(docToko.data().logo_url || '')
+      if (docToko.exists()) {
+        const td = docToko.data()
+        setLogoToko(td.logo_url || '')
+        setTokoLokasi({
+          lat: td.lat ?? td.latitude ?? null,
+          lng: td.lng ?? td.longitude ?? null,
+          radiusMeter: Number(td.radius_absen ?? td.radius_meter) || 100
+        })
+      }
 
       const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
       if (docKasir.exists()) {
@@ -132,7 +144,8 @@ function Dashboard() {
             id: userSaya.id,
             tanggal_gajian: Number(userSaya.tanggal_gajian) || 1,
             gaji_pokok: Number(userSaya.gaji_pokok) || 1000000,
-            potongan_per_hari: userSaya.potongan_per_hari !== undefined ? Number(userSaya.potongan_per_hari) : 35000
+            potongan_per_hari: userSaya.potongan_per_hari !== undefined ? Number(userSaya.potongan_per_hari) : 35000,
+            no_wa: userSaya.no_wa || userSaya.no_hp || userSaya.whatsapp || userSaya.telepon || ''
           })
         }
       })
@@ -212,38 +225,7 @@ function Dashboard() {
 
   const handleAbsen = () => {
     if (!statusAbsenHariIni) {
-      Swal.fire({
-        title: 'Konfirmasi Absen Masuk',
-        html: `Jadwal Anda pekan ini: <b>${infoShiftSaya.nama} (${infoShiftSaya.jam})</b>.<br/>Lakukan Absen Masuk sekarang?`,
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonColor: '#10b981',
-        cancelButtonColor: '#94a3b8',
-        confirmButtonText: 'Ya, Absen Sekarang',
-        cancelButtonText: 'Batal'
-      }).then((res) => {
-        if (res.isConfirmed) {
-          Swal.fire({ title: 'Mencari Sinyal GPS...', text: 'Mohon izinkan akses lokasi.', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
-          if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(async (position) => {
-              try {
-                await addDoc(collection(db, 'absensi'), {
-                  user: userNama,
-                  tanggal: todayStr,
-                  shift: infoShiftSaya.nama,
-                  waktu_masuk: new Date().toLocaleTimeString('id-ID'),
-                  lokasi_masuk: `${position.coords.latitude}, ${position.coords.longitude}`,
-                  waktu_pulang: null,
-                  uang_makan_cair: false
-                })
-                Swal.fire('Hadir!', 'Absen masuk berhasil dikunci dengan koordinat GPS Anda.', 'success')
-              } catch (error) { Swal.fire('Error', error.message, 'error') }
-            }, () => Swal.fire('GPS Ditolak!', 'Izinkan akses lokasi (Location/GPS) di perangkat untuk Absen Masuk!', 'error'))
-          } else {
-            Swal.fire('Tidak Mendukung', 'Browser Anda tidak memiliki fitur GPS.', 'error')
-          }
-        }
-      })
+      setModalAbsen({ open: true, tipe: 'masuk' })
     } else if (!statusAbsenHariIni.waktu_pulang) {
       const rawMasuk = (statusAbsenHariIni.waktu_masuk || '00:00').replace(/\./g, ':').split(':')
       const jamMasuk = parseInt(rawMasuk[0], 10) || 0
@@ -266,7 +248,7 @@ function Dashboard() {
       let judulPopup = 'Konfirmasi Absen Pulang'
       let ikonPopup = 'question'
       let warnaTombol = '#10b981'
-      let teksTombolYa = 'Ya, Absen Pulang'
+      let teksTombolYa = 'Lanjut Selfie Pulang'
       let teksTombolBatal = 'Batal'
       let isiHtml = ''
 
@@ -295,7 +277,7 @@ function Dashboard() {
         judulPopup = 'Perhatian! Jam Kerja Kurang'
         ikonPopup = 'warning'
         warnaTombol = '#ef4444'
-        teksTombolYa = 'Ya, Tetap Pulang'
+        teksTombolYa = 'Tetap Selfie Pulang'
         teksTombolBatal = 'Batal, Lanjut Kerja'
         isiHtml = `
           <div style="text-align:left; font-size:13px; line-height:1.6;">
@@ -325,13 +307,9 @@ function Dashboard() {
         cancelButtonColor: '#94a3b8',
         confirmButtonText: teksTombolYa,
         cancelButtonText: teksTombolBatal
-      }).then(async (result) => {
+      }).then((result) => {
         if (result.isConfirmed) {
-          await updateDoc(doc(db, 'absensi', statusAbsenHariIni.id), {
-            waktu_pulang: new Date().toLocaleTimeString('id-ID'),
-            uang_makan_cair: dapatUangMakan
-          })
-          Swal.fire('Selamat Istirahat!', 'Absen pulang berhasil direkam.', 'success')
+          setModalAbsen({ open: true, tipe: 'pulang' })
         }
       })
     }
@@ -503,7 +481,7 @@ function Dashboard() {
             <div className="bg-white rounded-[32px] shadow-xl shadow-teal-100/50 border border-slate-100 relative overflow-hidden flex flex-col md:flex-row mb-6">
               <div className="p-6 md:p-8 flex-1 border-b md:border-b-0 md:border-r border-slate-100 relative text-center flex flex-col justify-center items-center">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-teal-400 opacity-10 rounded-full blur-2xl transform translate-x-1/3 -translate-y-1/3"></div>
-                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">Absensi Kehadiran GPS</h2>
+                <h2 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">Absensi Kehadiran Selfie & GPS</h2>
 
                 {/* BADGE SHIFT PEKAN INI */}
                 <div className={`text-[11px] font-black px-3 py-1 rounded-full border mb-3 ${infoShiftSaya.warna}`}>
@@ -608,6 +586,24 @@ function Dashboard() {
                 ))}
               </div>
             </div>
+
+            <ModalAbsenSelfie
+              isOpen={modalAbsen.open}
+              onClose={() => setModalAbsen(prev => ({ ...prev, open: false }))}
+              tipe={modalAbsen.tipe}
+              userData={{
+                nama: userNama,
+                shift: infoShiftSaya.nama,
+                noWa: profilSaya.no_wa
+              }}
+              absenHariIni={statusAbsenHariIni}
+              pengaturanToko={{
+                lat: tokoLokasi.lat,
+                lng: tokoLokasi.lng,
+                radiusMeter: tokoLokasi.radiusMeter,
+                minJamKerja: pengaturanGlobal.min_jam_kerja_kasir
+              }}
+            />
           </>
         )}
       </div>

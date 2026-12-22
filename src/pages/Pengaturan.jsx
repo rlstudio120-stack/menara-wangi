@@ -9,19 +9,31 @@ function Pengaturan() {
   const userRole = localStorage.getItem('userRole') || 'Kasir'
   const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
 
+  const parseJamDesimal = (val, fallback = 6) => {
+    const cleaned = String(val ?? '').trim().replace(',', '.')
+    const num = parseFloat(cleaned)
+    if (!Number.isFinite(num) || num <= 0) return fallback
+    return Math.min(24, Number(num.toFixed(2)))
+  }
+
+  const [loadingLokasi, setLoadingLokasi] = useState(false)
+
   const [form, setForm] = useState({
     nama_toko: 'Menara Wangi',
     no_wa: '08123456789',
     logo_url: '',
     ukuran_kertas: '58mm',
     dana_operasional_per_ml: 250,
+    lat: '',
+    lng: '',
+    radiusMeter: 100,
 
     limit_stok_kritis_bibit: 10,
     limit_stok_kritis_botol: 10,
     kelipatan_poin_rp: 10000,
     uang_makan_harian: 15000,
     bonus_full_bulanan: 50000,
-    min_jam_kerja_kasir: 6
+    min_jam_kerja_kasir: '6'
   })
 
   const [shiftConfig, setShiftConfig] = useState({
@@ -57,7 +69,10 @@ function Pengaturan() {
           ...dataBaru,
           ...td,
           ukuran_kertas: td.ukuran_kertas || '58mm',
-          dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250
+          dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250,
+          lat: td.lat !== undefined && td.lat !== null && td.lat !== '' ? String(td.lat) : '',
+          lng: td.lng !== undefined && td.lng !== null && td.lng !== '' ? String(td.lng) : '',
+          radiusMeter: td.radiusMeter !== undefined && td.radiusMeter !== null && td.radiusMeter !== '' ? Number(td.radiusMeter) : 100
         }
       }
 
@@ -72,7 +87,10 @@ function Pengaturan() {
         dataBaru.limit_stok_kritis_botol = kd.limit_stok_kritis_botol || kd.limit_stok_kritis || 10
         dataBaru.uang_makan_harian = kd.uang_makan_harian !== undefined ? Number(kd.uang_makan_harian) : 15000
         dataBaru.bonus_full_bulanan = kd.bonus_full_bulanan !== undefined ? Number(kd.bonus_full_bulanan) : 50000
-        dataBaru.min_jam_kerja_kasir = kd.min_jam_kerja_kasir || 6
+        const jamRaw = kd.min_jam_kerja_kasir !== undefined && kd.min_jam_kerja_kasir !== null && kd.min_jam_kerja_kasir !== ''
+          ? kd.min_jam_kerja_kasir
+          : 6
+        dataBaru.min_jam_kerja_kasir = String(jamRaw).replace('.', ',')
       }
 
       if (docShift.exists()) {
@@ -149,7 +167,64 @@ function Pengaturan() {
     })
   }
 
+  const handleUbahLat = (val) => {
+    const match = val.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/)
+    if (match) {
+      setForm(prev => ({ ...prev, lat: match[1], lng: match[2] }))
+      return
+    }
+    setForm(prev => ({ ...prev, lat: val }))
+  }
+
+  const handleAmbilLokasiToko = () => {
+    if (!navigator.geolocation) {
+      return Swal.fire('Tidak Mendukung', 'Browser/HP tidak mendukung GPS.', 'error')
+    }
+    setLoadingLokasi(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setForm(prev => ({
+          ...prev,
+          lat: pos.coords.latitude.toFixed(6),
+          lng: pos.coords.longitude.toFixed(6)
+        }))
+        setLoadingLokasi(false)
+        Swal.fire({
+          toast: true, position: 'top-end', icon: 'success',
+          title: `GPS toko didapat (akurasi ±${Math.round(pos.coords.accuracy)} m)`,
+          showConfirmButton: false, timer: 2200
+        })
+      },
+      (err) => {
+        setLoadingLokasi(false)
+        Swal.fire(
+          'Gagal Mengambil GPS',
+          err.code === 1
+            ? 'Izin lokasi ditolak. Aktifkan izin lokasi browser lalu coba lagi.'
+            : 'Sinyal GPS gagal dibaca. Coba ulangi di area lebih terbuka.',
+          'error'
+        )
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    )
+  }
+
   const handleSimpan = async () => {
+    const latRaw = String(form.lat ?? '').trim().replace(',', '.')
+    const lngRaw = String(form.lng ?? '').trim().replace(',', '.')
+    const latFinal = latRaw === '' ? null : parseFloat(latRaw)
+    const lngFinal = lngRaw === '' ? null : parseFloat(lngRaw)
+
+    if ((latRaw !== '' && !Number.isFinite(latFinal)) || (lngRaw !== '' && !Number.isFinite(lngFinal))) {
+      return Swal.fire('Koordinat Tidak Valid', 'Pastikan Latitude & Longitude berupa angka (contoh: -7.17447 dan 113.47480).', 'warning')
+    }
+    if ((latFinal !== null && lngFinal === null) || (latFinal === null && lngFinal !== null)) {
+      return Swal.fire('Koordinat Belum Lengkap', 'Isi keduanya (Latitude & Longitude), atau kosongkan keduanya untuk menonaktifkan geofencing.', 'warning')
+    }
+
+    const radiusFinal = Math.max(10, Number(form.radiusMeter) || 100)
+    const jamFinal = parseJamDesimal(form.min_jam_kerja_kasir, 6)
+
     Swal.showLoading()
     try {
       await setDoc(doc(db, 'pengaturan', 'toko'), {
@@ -157,8 +232,11 @@ function Pengaturan() {
         no_wa: form.no_wa,
         logo_url: form.logo_url,
         ukuran_kertas: form.ukuran_kertas,
-        dana_operasional_per_ml: Number(form.dana_operasional_per_ml) || 0
-      })
+        dana_operasional_per_ml: Number(form.dana_operasional_per_ml) || 0,
+        lat: latFinal,
+        lng: lngFinal,
+        radiusMeter: radiusFinal
+      }, { merge: true })
 
       await setDoc(doc(db, 'pengaturan', 'poin'), {
         kelipatan_poin_rp: Number(form.kelipatan_poin_rp) || 10000
@@ -169,18 +247,30 @@ function Pengaturan() {
         limit_stok_kritis_botol: Number(form.limit_stok_kritis_botol),
         uang_makan_harian: Number(form.uang_makan_harian) || 0,
         bonus_full_bulanan: Number(form.bonus_full_bulanan) || 0,
-        min_jam_kerja_kasir: Number(form.min_jam_kerja_kasir) || 6
-      })
+        min_jam_kerja_kasir: jamFinal
+      }, { merge: true })
 
       await setDoc(doc(db, 'pengaturan', 'shift'), shiftConfig)
 
-      Swal.fire('Tersimpan!', 'Semua pengaturan toko & jadwal shift telah diperbarui.', 'success')
+      setForm(prev => ({
+        ...prev,
+        radiusMeter: radiusFinal,
+        min_jam_kerja_kasir: String(jamFinal).replace('.', ',')
+      }))
+
+      Swal.fire('Tersimpan!', 'Semua pengaturan toko, lokasi GPS & jadwal shift telah diperbarui.', 'success')
     } catch (error) {
       Swal.fire('Gagal', error.message, 'error')
     }
   }
 
   const fnNum = (val, key) => setForm({ ...form, [key]: Number(val.replace(/\D/g, '')) })
+  const minJamNum = parseJamDesimal(form.min_jam_kerja_kasir, 0)
+  const totalMenitMin = Math.round(minJamNum * 60)
+  const jamBulatPreview = Math.floor(totalMenitMin / 60)
+  const sisaMenitPreview = totalMenitMin % 60
+  const latValid = form.lat !== '' && Number.isFinite(parseFloat(String(form.lat).replace(',', '.')))
+  const lngValid = form.lng !== '' && Number.isFinite(parseFloat(String(form.lng).replace(',', '.')))
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -225,6 +315,77 @@ function Pengaturan() {
                   <div>
                     <label className="block text-sm font-bold text-slate-600 mb-1">No. WhatsApp</label>
                     <input type="tel" value={form.no_wa} onChange={e => setForm({ ...form, no_wa: e.target.value })} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+                  </div>
+                </div>
+              </div>
+              <div className="bg-white rounded-2xl p-6 shadow-sm border border-emerald-200 relative overflow-hidden">
+                <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Geofencing</div>
+                <h2 className="text-lg font-black text-emerald-800 mb-1 flex items-center gap-2">📍 Titik Lokasi Toko (Absensi GPS)</h2>
+                <p className="text-xs text-slate-500 mb-4">
+                  Klik tombol GPS saat Anda berada di dalam toko, atau tempel koordinat dari Google Maps (contoh: <b>-7.17447, 113.47480</b>) ke kolom Latitude.
+                </p>
+
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAmbilLokasiToko}
+                      disabled={loadingLokasi}
+                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-sm transition-colors"
+                    >
+                      {loadingLokasi ? '📡 Mengambil GPS...' : '📍 Ambil Lokasi Sekarang (GPS)'}
+                    </button>
+                    {latValid && lngValid && (
+                      <a
+                        href={`https://www.google.com/maps?q=${String(form.lat).replace(',', '.')},${String(form.lng).replace(',', '.')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center"
+                      >
+                        🗺️ Cek Peta
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Latitude</label>
+                      <input
+                        type="text"
+                        value={form.lat}
+                        onChange={e => handleUbahLat(e.target.value)}
+                        placeholder="-7.174470"
+                        className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-emerald-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Longitude</label>
+                      <input
+                        type="text"
+                        value={form.lng}
+                        onChange={e => setForm({ ...form, lng: e.target.value })}
+                        placeholder="113.474800"
+                        className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-emerald-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200 flex items-center justify-between gap-3">
+                    <div>
+                      <label className="block text-[10px] font-black text-emerald-900 uppercase">Radius Maksimal Absen</label>
+                      <span className="text-[9px] font-bold text-emerald-700">Disarankan 50–100 m agar sinyal GPS HP indoor tidak ditolak</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="number"
+                        min="10"
+                        max="5000"
+                        value={form.radiusMeter}
+                        onChange={e => setForm({ ...form, radiusMeter: e.target.value })}
+                        className="w-20 bg-white border border-emerald-300 p-1.5 rounded-lg font-black text-emerald-800 text-center text-sm"
+                      />
+                      <span className="text-[10px] font-bold text-emerald-700">meter</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -432,13 +593,25 @@ function Pengaturan() {
                   </div>
                 </div>
 
-                <div className="bg-amber-50 p-3.5 rounded-xl border border-amber-200 flex justify-between items-center">
+                <div className="bg-amber-50 p-3.5 rounded-xl border border-amber-200 flex justify-between items-center gap-3">
                   <div>
                     <label className="block text-[10px] font-bold text-amber-900 uppercase">Syarat Minimal Jam Kerja / Shift</label>
-                    <span className="text-[9px] text-amber-700">Untuk pencairan otomatis uang makan saat absen pulang</span>
+                    <span className="text-[9px] text-amber-700 block">Bisa desimal, contoh: <b>6,5</b> untuk 6 jam 30 menit</span>
+                    {totalMenitMin > 0 && (
+                      <span className="text-[10px] font-black text-amber-800 mt-0.5 block">
+                        = {jamBulatPreview} jam{sisaMenitPreview > 0 ? ` ${sisaMenitPreview} menit` : ''} ({totalMenitMin} menit)
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1">
-                    <input type="number" value={form.min_jam_kerja_kasir} onChange={e => setForm({ ...form, min_jam_kerja_kasir: e.target.value })} className="w-14 bg-white border border-amber-300 p-1.5 rounded font-black text-amber-800 text-center" min="1" max="24" />
+                  <div className="flex items-center gap-1 shrink-0">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={form.min_jam_kerja_kasir}
+                      onChange={e => setForm({ ...form, min_jam_kerja_kasir: e.target.value.replace(/[^0-9.,]/g, '') })}
+                      placeholder="6,5"
+                      className="w-16 bg-white border border-amber-300 p-1.5 rounded font-black text-amber-800 text-center outline-none focus:ring-2 focus:ring-amber-400"
+                    />
                     <span className="text-[10px] font-bold text-amber-700">Jam</span>
                   </div>
                 </div>
