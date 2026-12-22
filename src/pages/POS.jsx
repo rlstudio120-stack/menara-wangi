@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, addDoc, doc, setDoc, increment, writeBatch, query, where } from 'firebase/firestore'
+import { collection, onSnapshot, addDoc, doc, setDoc, increment, writeBatch, runTransaction, query, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
@@ -1398,7 +1398,7 @@ function POS() {
     }
     if (grandTotal > 0 && (isUangKurang || isNonTunaiBerlebih || isCampuranTidakValid)) return
 
-    // Validasi stok terbaru terhadap produkList (mencegah stok minus akibat hold bill / perubahan di tab lain)
+    // Validasi awal terhadap produkList (mencegah stok minus / produk terhapus akibat hold bill atau tab lain)
     const stokTokoCek = {}
     const stokGudangCek = {}
     for (const item of keranjang) {
@@ -1414,10 +1414,23 @@ function POS() {
         stokTokoCek[targetId] = round2((stokTokoCek[targetId] || 0) + qtyPotong)
       }
     }
+
+    const cariNamaItem = (id, isSegel) => {
+      const found = keranjang.find(i => (isSegel ? i.isSegel && i.real_id === id : !i.isSegel && (i.real_id || i.id) === id))
+      return found?.nama || id
+    }
+
     for (const [id, butuh] of Object.entries(stokTokoCek)) {
       const master = produkList.find(p => p.id === id)
-      const tersedia = master ? round2(master.stok_toko) : 0
-      if (master && butuh > tersedia) {
+      if (!master) {
+        return Swal.fire({
+          icon: 'warning',
+          title: 'Produk Tidak Ditemukan!',
+          text: `Produk "${cariNamaItem(id, false)}" sudah dihapus dari database. Hapus item tersebut dari keranjang terlebih dahulu.`
+        })
+      }
+      const tersedia = round2(master.stok_toko)
+      if (butuh > tersedia) {
         return Swal.fire({
           icon: 'warning',
           title: 'Stok Toko Berubah!',
@@ -1425,10 +1438,18 @@ function POS() {
         })
       }
     }
+
     for (const [id, butuh] of Object.entries(stokGudangCek)) {
       const master = produkList.find(p => p.id === id)
-      const tersedia = master ? round2(master.stok_gudang) : 0
-      if (master && butuh > tersedia) {
+      if (!master) {
+        return Swal.fire({
+          icon: 'warning',
+          title: 'Produk Tidak Ditemukan!',
+          text: `Produk "${cariNamaItem(id, true)}" sudah dihapus dari database. Hapus item tersebut dari keranjang terlebih dahulu.`
+        })
+      }
+      const tersedia = round2(master.stok_gudang)
+      if (butuh > tersedia) {
         return Swal.fire({
           icon: 'warning',
           title: 'Stok Gudang Berubah!',
@@ -1437,16 +1458,16 @@ function POS() {
       }
     }
 
-    // Snapshot seluruh angka penting & member sebelum async batch + reset state
+    // Snapshot seluruh angka penting & member sebelum async transaction + reset state
     const metodeFinal = grandTotal === 0 ? 'Tunai' : metodeBayar
     const memberSnapshot = pelangganAktif ? { ...pelangganAktif } : null
-    const isMemberEceranSnapshot = Boolean(memberSnapshot && !isModeGrosir)
-    const isMemberGrosirSnapshot = Boolean(memberSnapshot && isModeGrosir)
+    const isModeGrosirSnapshot = isModeGrosir
+    const isMemberEceranSnapshot = Boolean(memberSnapshot && !isModeGrosirSnapshot)
+    const isMemberGrosirSnapshot = Boolean(memberSnapshot && isModeGrosirSnapshot)
     const poinAwalSnapshot = poinAwalPelanggan
     const poinDidapatSnapshot = poinDidapat
     const poinDigunakanSnapshot = poinDigunakan
     const potonganPoinSnapshot = potonganPoinRp
-    const sisaPoinAkhirSnapshot = sisaPoinAkhir
     const grandTotalSnapshot = grandTotal
     const kembalianSnapshot = grandTotal === 0 ? 0 : kembalianTrx
     const metodeCampuranLabelSnapshot = metodeCampuranNonTunai
@@ -1505,7 +1526,7 @@ function POS() {
         ? `${memberSnapshot.nomor_pelanggan ? `[${memberSnapshot.nomor_pelanggan}] ` : ''}${memberSnapshot.nama}`
         : 'Umum'
 
-      const dbPayload = {
+      const baseDbPayload = {
         tanggal: waktuTrx.toISOString(),
         sumber: 'Toko (Kasir)',
         jenis_penjualan: labelJenisPenjualan,
@@ -1523,8 +1544,6 @@ function POS() {
         potongan_poin: potonganPoinSnapshot,
         poin_dipakai: poinDigunakanSnapshot,
         poin_didapat: poinDidapatSnapshot,
-        poin_awal: memberSnapshot ? poinAwalSnapshot : 0,
-        sisa_poin: memberSnapshot ? sisaPoinAkhirSnapshot : 0,
         uang_diterima: uangDiterimaFinal,
         kembalian: kembalianSnapshot,
         pelanggan: labelPelangganStruk,
@@ -1539,48 +1558,97 @@ function POS() {
         metode_non_tunai: metodeFinal === 'Campuran' ? metodeCampuranLabelSnapshot : ''
       }
 
-      const batch = writeBatch(db)
-      const trxRef = doc(collection(db, 'transaksi'))
-      batch.set(trxRef, dbPayload)
+      const trxResult = await runTransaction(db, async (transaction) => {
+        // 1. Semua pembacaan (get) wajib selesai sebelum penulisan (set/update)
+        const allProdukIds = [...new Set([...Object.keys(stokTokoCek), ...Object.keys(stokGudangCek)])]
+        const produkSnaps = await Promise.all(
+          allProdukIds.map(id => transaction.get(doc(db, 'produk', id)))
+        )
 
-      const stokTokoUpdates = {}
-      const stokGudangUpdates = {}
+        const memberRef = memberSnapshot ? doc(db, 'pelanggan', memberSnapshot.id) : null
+        const memberSnap = memberRef ? await transaction.get(memberRef) : null
 
-      keranjangFinal.forEach(item => {
-        if (item.isSegel) {
-          const targetId = item.real_id
-          const qtyMlGudang = round2((Number(item.berat_ml) || 500) * item.qty)
-          stokGudangUpdates[targetId] = round2((stokGudangUpdates[targetId] || 0) + qtyMlGudang)
-        } else {
-          const targetId = item.real_id || item.id
-          const qtyPotong = item.kategori === 'Botol' ? round2(item.qty_pcs || item.qty) : round2(item.qty)
-          stokTokoUpdates[targetId] = round2((stokTokoUpdates[targetId] || 0) + qtyPotong)
+        // 2. Validasi ulang keberadaan & stok terbaru langsung dari server
+        const produkMap = {}
+        allProdukIds.forEach((id, idx) => {
+          produkMap[id] = produkSnaps[idx]
+        })
+
+        for (const [id, butuh] of Object.entries(stokTokoCek)) {
+          const snap = produkMap[id]
+          if (!snap.exists()) {
+            throw new Error(`Produk "${cariNamaItem(id, false)}" sudah dihapus dari database. Hapus item tersebut dari keranjang.`)
+          }
+          const tersedia = round2(snap.data().stok_toko)
+          if (butuh > tersedia) {
+            throw new Error(`Stok "${snap.data().nama || cariNamaItem(id, false)}" tinggal ${tersedia}, tidak cukup untuk kebutuhan ${butuh}.`)
+          }
         }
+
+        for (const [id, butuh] of Object.entries(stokGudangCek)) {
+          const snap = produkMap[id]
+          if (!snap.exists()) {
+            throw new Error(`Produk "${cariNamaItem(id, true)}" sudah dihapus dari database. Hapus item tersebut dari keranjang.`)
+          }
+          const tersedia = round2(snap.data().stok_gudang)
+          if (butuh > tersedia) {
+            throw new Error(`Stok gudang "${snap.data().nama || cariNamaItem(id, true)}" tinggal ${tersedia} ml, tidak cukup untuk kebutuhan ${butuh} ml.`)
+          }
+        }
+
+        // 3. Validasi & sinkronisasi poin member dari server (aman untuk multi-perangkat)
+        let poinAwalFinal = 0
+        let sisaPoinAkhirFinal = 0
+        if (memberSnapshot) {
+          if (!memberSnap.exists()) {
+            throw new Error(`Data member "${memberSnapshot.nama || 'terpilih'}" tidak ditemukan di database (mungkin sudah dihapus). Pilih ulang pelanggan atau kosongkan ke Tamu Umum.`)
+          }
+          poinAwalFinal = Math.max(0, Math.round(Number(memberSnap.data().poin) || 0))
+          if (!isModeGrosirSnapshot) {
+            const totalAkumulasiFinal = poinAwalFinal + poinDidapatSnapshot
+            if (totalAkumulasiFinal < poinDigunakanSnapshot) {
+              throw new Error(`Poin member berubah di perangkat lain (poin saat ini ${poinAwalFinal} pt, tidak cukup untuk potongan ${poinDigunakanSnapshot} pt). Tutup modal bayar lalu cek ulang nota.`)
+            }
+            sisaPoinAkhirFinal = totalAkumulasiFinal - poinDigunakanSnapshot
+          } else {
+            sisaPoinAkhirFinal = poinAwalFinal
+          }
+        }
+
+        // 4. Penulisan atomik
+        const trxRef = doc(collection(db, 'transaksi'))
+        transaction.set(trxRef, {
+          ...baseDbPayload,
+          poin_awal: memberSnapshot ? poinAwalFinal : 0,
+          sisa_poin: memberSnapshot ? sisaPoinAkhirFinal : 0
+        })
+
+        for (const id of allProdukIds) {
+          const updateProduk = {}
+          if (stokTokoCek[id] > 0) updateProduk.stok_toko = increment(-round2(stokTokoCek[id]))
+          if (stokGudangCek[id] > 0) updateProduk.stok_gudang = increment(-round2(stokGudangCek[id]))
+          if (Object.keys(updateProduk).length > 0) {
+            transaction.update(doc(db, 'produk', id), updateProduk)
+          }
+        }
+
+        if (memberRef) {
+          if (!isModeGrosirSnapshot) {
+            transaction.update(memberRef, {
+              poin: sisaPoinAkhirFinal,
+              total_belanja: increment(grandTotalSnapshot)
+            })
+          } else {
+            transaction.update(memberRef, {
+              total_belanja: increment(grandTotalSnapshot)
+            })
+          }
+        }
+
+        return { poinAwalFinal, sisaPoinAkhirFinal }
       })
 
-      for (const [id, qtyDeduct] of Object.entries(stokTokoUpdates)) {
-        batch.update(doc(db, 'produk', id), { stok_toko: increment(-round2(qtyDeduct)) })
-      }
-
-      for (const [id, qtyDeductGudang] of Object.entries(stokGudangUpdates)) {
-        batch.update(doc(db, 'produk', id), { stok_gudang: increment(-round2(qtyDeductGudang)) })
-      }
-
-      // Perbarui total_belanja pelanggan untuk eceran maupun grosir; poin hanya berubah saat mode eceran
-      if (memberSnapshot) {
-        if (!isModeGrosir) {
-          batch.update(doc(db, 'pelanggan', memberSnapshot.id), {
-            poin: sisaPoinAkhirSnapshot,
-            total_belanja: increment(grandTotalSnapshot)
-          })
-        } else {
-          batch.update(doc(db, 'pelanggan', memberSnapshot.id), {
-            total_belanja: increment(grandTotalSnapshot)
-          })
-        }
-      }
-
-      await batch.commit()
+      const { poinAwalFinal, sisaPoinAkhirFinal } = trxResult
 
       const dataTrxStruk = {
         tanggal: waktuTrx.toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
@@ -1593,7 +1661,7 @@ function POS() {
         persenDiskon: persenAktif,
         potonganPoin: potonganPoinSnapshot,
         poinDipakai: poinDigunakanSnapshot,
-        sisaPoin: memberSnapshot ? sisaPoinAkhirSnapshot : undefined,
+        sisaPoin: memberSnapshot ? sisaPoinAkhirFinal : undefined,
         grandTotal: grandTotalSnapshot,
         metode: metodeFinal,
         kembalian: kembalianSnapshot,
@@ -1614,14 +1682,9 @@ function POS() {
       resetStatePembayaran()
       setMobileView('produk')
 
-      // Buka jendela cetak jika diminta — TANPA memanggil Swal.close() agar transisi Swal.fire tidak terputus/hilang
-      const popupCetakDiblokir = shouldPrint && !cetakStruk(dataTrxStruk, false)
-
-      const bannerPopupDiblokir = popupCetakDiblokir
-        ? `<div style="margin-top:12px; background:#fffbeb; border:1px solid #f59e0b; color:#92400e; border-radius:10px; padding:8px 10px; font-size:12px; font-weight:700; text-align:left;">
-            ⚠️ Pop-up cetak diblokir browser. Tekan tombol <b>Cetak Struk</b> di bawah atau lewat menu Riwayat.
-          </div>`
-        : ''
+      // Untuk Member Eceran, pop-up poin tampil dulu sebelum dialog cetak agar tidak tertutupi fokus browser.
+      // Untuk non-member-eceran (Umum/Grosir), cetak langsung dijalankan seperti semula.
+      const popupCetakDiblokir = !isMemberEceranSnapshot && shouldPrint && !cetakStruk(dataTrxStruk, false)
 
       const rincianMetodeHtml = (() => {
         if (grandTotalSnapshot === 0) {
@@ -1652,11 +1715,14 @@ function POS() {
       if (isMemberEceranSnapshot) {
         const namaMember = escapeHtml(memberSnapshot.nama || 'Member')
         const judulLabel = potonganPoinSnapshot > 0 ? 'Sisa Poin' : 'Total Poin Sekarang'
-        const pesanInfoPoin = sisaPoinAkhirSnapshot >= 10
+        const pesanInfoPoin = sisaPoinAkhirFinal >= 10
           ? 'Poin siap digunakan pada transaksi berikutnya.'
-          : sisaPoinAkhirSnapshot === 0
+          : sisaPoinAkhirFinal === 0
             ? 'Kumpulkan 10 poin lagi untuk potongan Rp 10.000.'
-            : `Kurang ${10 - sisaPoinAkhirSnapshot} poin lagi untuk potongan Rp 10.000.`
+            : `Kurang ${10 - sisaPoinAkhirFinal} poin lagi untuk potongan Rp 10.000.`
+        const infoSinkronPoin = poinAwalFinal !== poinAwalSnapshot
+          ? `<div style="margin-top:6px; font-size:11px; color:#0369a1; font-weight:700;">ℹ️ Poin awal disinkronkan dari server (${poinAwalSnapshot} → ${poinAwalFinal} pt).</div>`
+          : ''
 
         await Swal.fire({
           icon: 'success',
@@ -1668,35 +1734,47 @@ function POS() {
                 ${rincianMetodeHtml}
               </div>
               <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; text-align:left; font-size:13px;">
-                <div style="display:flex; justify-content:space-between;"><span>Poin Awal:</span><b>${poinAwalSnapshot} Poin</b></div>
+                <div style="display:flex; justify-content:space-between;"><span>Poin Awal:</span><b>${poinAwalFinal} Poin</b></div>
                 <div style="display:flex; justify-content:space-between; color:#059669;"><span>Poin Masuk:</span><b>+${poinDidapatSnapshot} Poin</b></div>
                 ${potonganPoinSnapshot > 0
                   ? `<div style="display:flex; justify-content:space-between; color:#d97706;"><span>Potongan Otomatis:</span><b>-${poinDigunakanSnapshot} Poin (-Rp ${potonganPoinSnapshot.toLocaleString('id-ID')})</b></div>`
                   : ''
                 }
+                ${infoSinkronPoin}
               </div>
               <div style="margin-top:12px; background:#ecfdf5; border:2px solid #10b981; border-radius:14px; padding:12px;">
                 <div style="font-size:12px; font-weight:700; color:#047857; text-transform:uppercase; letter-spacing:0.5px;">
                   ${judulLabel} ${namaMember}
                 </div>
                 <div style="font-size:32px; font-weight:900; color:#059669; margin-top:4px;">
-                  ${sisaPoinAkhirSnapshot} Poin
+                  ${sisaPoinAkhirFinal} Poin
                 </div>
                 <div style="font-size:11px; font-weight:700; color:#047857; margin-top:4px;">
                   ${pesanInfoPoin}
                 </div>
               </div>
-              ${bannerPopupDiblokir}
             </div>
           `,
-          confirmButtonColor: '#059669',
-          confirmButtonText: 'OK, Selesai',
+          confirmButtonColor: shouldPrint ? '#4f46e5' : '#059669',
+          confirmButtonText: shouldPrint ? '🖨️ Cetak Struk & Selesai' : 'OK, Selesai',
           showDenyButton: true,
-          denyButtonColor: '#4f46e5',
-          denyButtonText: popupCetakDiblokir ? '🖨️ Cetak Struk' : '🖨️ Cetak Ulang',
+          denyButtonColor: shouldPrint ? '#64748b' : '#4f46e5',
+          denyButtonText: shouldPrint ? 'Tutup Tanpa Cetak' : '🖨️ Cetak Struk',
+          preConfirm: () => {
+            if (!shouldPrint) return true
+            const berhasil = cetakStruk(dataTrxStruk, false)
+            if (!berhasil) {
+              Swal.showValidationMessage('Pop-up cetak diblokir browser. Izinkan pop-up lalu klik lagi, atau pilih Tutup Tanpa Cetak lalu cetak ulang dari menu Riwayat.')
+              return false
+            }
+            return true
+          },
           preDeny: () => {
-            cetakStruk(dataTrxStruk, true)
-            return false // Biarkan popup poin tetap terbuka sampai kasir menekan OK, Selesai
+            if (!shouldPrint) {
+              cetakStruk(dataTrxStruk, true)
+              return false // Biarkan popup poin tetap terbuka sampai kasir menekan OK, Selesai
+            }
+            return true
           },
           allowOutsideClick: false
         })
@@ -1710,7 +1788,7 @@ function POS() {
                 <div style="display:flex; justify-content:space-between;"><span>Total Tagihan:</span><b>Rp ${grandTotalSnapshot.toLocaleString('id-ID')}</b></div>
                 ${rincianMetodeHtml}
               </div>
-              ${isMemberGrosirSnapshot ? `<p style="color:#7e22ce; font-weight:700; margin-bottom:8px;">ℹ️ Mode Grosir: total belanja member diperbarui (poin tidak berubah: ${poinAwalSnapshot} Poin).</p>` : ''}
+              ${isMemberGrosirSnapshot ? `<p style="color:#7e22ce; font-weight:700; margin-bottom:8px;">ℹ️ Mode Grosir: total belanja member diperbarui (poin tidak berubah: ${poinAwalFinal} Poin).</p>` : ''}
               <p>Transaksi sudah tersimpan, tetapi jendela cetak diblokir browser. Tekan tombol cetak di bawah atau cetak ulang dari menu Riwayat.</p>
             </div>
           `,
@@ -1761,10 +1839,13 @@ function POS() {
       return cocokKategori && cocokCari
     })
     .sort((a, b) => {
-      const stokA = modeTransaksi === 'segel_500' ? round2(a.stok_gudang) : round2(a.stok_toko)
-      const stokB = modeTransaksi === 'segel_500' ? round2(b.stok_gudang) : round2(b.stok_toko)
-      if (stokA <= 0 && stokB > 0) return 1
-      if (stokB <= 0 && stokA > 0) return -1
+      const isSegelMode = modeTransaksi === 'segel_500'
+      const stokA = isSegelMode ? round2(a.stok_gudang) : round2(a.stok_toko)
+      const stokB = isSegelMode ? round2(b.stok_gudang) : round2(b.stok_toko)
+      const habisA = isSegelMode ? stokA < 500 : stokA <= 0
+      const habisB = isSegelMode ? stokB < 500 : stokB <= 0
+      if (habisA && !habisB) return 1
+      if (!habisA && habisB) return -1
       return stokA - stokB
     })
 
