@@ -2376,16 +2376,18 @@ function POS() {
             </div>
 
             {modeTransaksi !== 'segel_500' && (
-              <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 shadow-sm">
-                <span className="text-[10px] font-black text-slate-500 uppercase tracking-wide shrink-0">Input Bibit</span>
-                <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <div className="bg-white p-2 rounded-xl border-2 border-slate-200 shadow-sm space-y-1.5">
+                <span className="block text-[11px] font-black text-slate-600 uppercase tracking-wide px-1">
+                  Mode Input Bibit
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
                   <button
                     type="button"
                     onClick={() => setInputBibitMode('ml')}
-                    className={`px-3 py-1 rounded-md text-[11px] font-black transition-all ${
+                    className={`py-3 px-3 rounded-lg text-sm sm:text-base font-black transition-all active:scale-95 flex items-center justify-center gap-1.5 ${
                       inputBibitMode === 'ml'
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-200'
+                        ? 'bg-indigo-600 text-white shadow-md ring-2 ring-indigo-300'
+                        : 'bg-white/80 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
                     💧 By ml
@@ -2393,10 +2395,10 @@ function POS() {
                   <button
                     type="button"
                     onClick={() => setInputBibitMode('nominal')}
-                    className={`px-3 py-1 rounded-md text-[11px] font-black transition-all ${
+                    className={`py-3 px-3 rounded-lg text-sm sm:text-base font-black transition-all active:scale-95 flex items-center justify-center gap-1.5 ${
                       inputBibitMode === 'nominal'
-                        ? 'bg-amber-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-200'
+                        ? 'bg-amber-600 text-white shadow-md ring-2 ring-amber-300'
+                        : 'bg-white/80 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
                     💰 By Rp

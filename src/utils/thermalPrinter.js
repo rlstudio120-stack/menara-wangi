@@ -14,8 +14,8 @@ export const getSavedPrinter = () => {
 
 export const savePrinter = (printer) => {
   if (!printer?.address) return
-  localStorage.setItem(STORAGE_MAC_KEY, printer.address)
-  localStorage.setItem(STORAGE_NAME_KEY, printer.name || printer.address)
+  localStorage.setItem(STORAGE_MAC_KEY, String(printer.address).trim())
+  localStorage.setItem(STORAGE_NAME_KEY, String(printer.name || printer.address).trim())
 }
 
 export const clearSavedPrinter = () => {
@@ -23,12 +23,17 @@ export const clearSavedPrinter = () => {
   localStorage.removeItem(STORAGE_NAME_KEY)
 }
 
+// Bungkus rejection string polos dari cordova-plugin-bluetooth-serial ke Error object
 const btCall = (fn) =>
   new Promise((resolve, reject) => {
     try {
-      fn(resolve, reject)
+      fn(resolve, (err) => {
+        if (err instanceof Error) reject(err)
+        else if (typeof err === 'string' && err.trim()) reject(new Error(err.trim()))
+        else reject(new Error(err?.message || 'Operasi Bluetooth gagal.'))
+      })
     } catch (err) {
-      reject(err)
+      reject(err instanceof Error ? err : new Error(String(err || 'Bluetooth error')))
     }
   })
 
@@ -47,12 +52,16 @@ export const getPairedPrinters = async () => {
   await ensureBluetoothEnabled()
   const devices = await btCall((ok, err) => window.bluetoothSerial.list(ok, err))
   return Array.isArray(devices)
-    ? devices.map((d) => ({
-        name: d.name || 'Printer Bluetooth',
-        address: d.address || d.id
-      }))
+    ? devices
+        .map((d) => ({
+          name: String(d.name || 'Printer Bluetooth').trim(),
+          address: String(d.address || d.id || '').trim()
+        }))
+        .filter((d) => Boolean(d.address))
     : []
 }
+
+const round2 = (num) => Number((Number(num) || 0).toFixed(2))
 
 // Bersihkan karakter non-ASCII supaya tidak muncul simbol aneh di printer thermal
 const cleanText = (str) =>
@@ -199,13 +208,13 @@ const writeBytesToPrinter = async (macAddress, bytes) => {
   await delay(150)
 
   const u8 = new Uint8Array(bytes)
-  const chunkSize = 512
+  const chunkSize = 256
   try {
     for (let offset = 0; offset < u8.length; offset += chunkSize) {
       const slice = u8.subarray(offset, offset + chunkSize)
       const ab = slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength)
       await btCall((ok, err) => window.bluetoothSerial.write(ab, ok, err))
-      await delay(25)
+      await delay(30)
     }
     await delay(400)
   } finally {
@@ -233,7 +242,7 @@ const buildEscPosCommands = async (trx, pengaturanToko, { isCetakUlang = false }
     if (logoBytes.length > 0) bytes.push(...logoBytes)
   }
 
-  // Nama Toko (Bold + Tinggi ganda jika muat)
+  // Nama Toko (Bold + Tinggi ganda)
   bytes.push(0x1b, 0x45, 0x01, 0x1d, 0x21, 0x01)
   wrapText((pengaturanToko?.nama_toko || 'Menara Wangi').toUpperCase(), lineWidth).forEach((ln) => {
     bytes.push(...textToBytes(ln + '\n'))
@@ -253,63 +262,149 @@ const buildEscPosCommands = async (trx, pengaturanToko, { isCetakUlang = false }
   // Left align + Header transaksi
   bytes.push(0x1b, 0x61, 0x00)
   bytes.push(...textToBytes(divider))
-  const tgl = new Date(trx.tanggal || Date.now()).toLocaleString('id-ID', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  const tgl = typeof trx.tanggal === 'string' && /^\d{2}\/\d{2}\/\d{4}/.test(trx.tanggal)
+    ? trx.tanggal
+    : new Date(trx.tanggal || Date.now()).toLocaleString('id-ID', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+  const jenisPenjualan = trx.jenis_penjualan ?? trx.jenisPenjualan ?? 'Eceran'
+
   bytes.push(...textToBytes(`Tgl  : ${tgl}\n`))
   bytes.push(...textToBytes(`Kasir: ${trx.petugas || 'Kasir'}\n`))
   bytes.push(...textToBytes(`Plg  : ${trx.pelanggan || 'Umum'}\n`))
-  if (trx.jenis_penjualan && trx.jenis_penjualan !== 'Eceran') {
+  if (jenisPenjualan && jenisPenjualan !== 'Eceran') {
     bytes.push(0x1b, 0x45, 0x01)
-    bytes.push(...textToBytes(`Jenis: ${String(trx.jenis_penjualan).toUpperCase()}\n`))
+    bytes.push(...textToBytes(`Jenis: ${String(jenisPenjualan).toUpperCase()}\n`))
     bytes.push(0x1b, 0x45, 0x00)
   }
   bytes.push(...textToBytes(divider))
 
-  // Daftar barang
+  // Daftar barang (mendukung mode normal, Botol/Dus/Lusin, Segel 500ml, dan Beli Nominal [Rp])
   ;(trx.items || []).forEach((item) => {
-    wrapText(item.nama || '-', lineWidth).forEach((ln) => {
+    const isNominal = item.mode_input === 'nominal'
+    const namaLine = `${item.nama || '-'}${isNominal ? ' [Rp]' : ''}`
+    wrapText(namaLine, lineWidth).forEach((ln) => {
       bytes.push(...textToBytes(ln + '\n'))
     })
+
     const qtyNum = Number(String(item.qty ?? 0).replace(',', '.')) || 0
     const jualNum = Number(item.jual) || 0
-    const kiri = `${String(item.qty ?? 0).replace('.', ',')} x ${formatRupiah(jualNum)}`
-    const kanan = formatRupiah(Math.round(qtyNum * jualNum))
+    const qtyPerUnit = Number(item.qty_per_unit) || 1
+    const qtyText = String(qtyNum).replace('.', ',')
+
+    let infoSatuan = qtyText
+    if (item.isSegel) {
+      infoSatuan = `${qtyText} btl`
+    } else if (item.kategori === 'Botol') {
+      const labelUnit = item.satuan_label || 'pcs'
+      infoSatuan = qtyPerUnit > 1
+        ? `${qtyText} ${labelUnit} (${round2(qtyNum * qtyPerUnit)} pcs)`
+        : `${qtyText} ${labelUnit}`
+    } else if (item.kategori === 'Bibit' || item.kategori === 'Campuran') {
+      infoSatuan = `${qtyText} ml`
+    }
+
+    const subtotalItem = isNominal && item.subtotal_final !== undefined
+      ? Math.round(Number(item.subtotal_final) || 0)
+      : Math.round(qtyNum * jualNum)
+
+    const kiri = `${infoSatuan} x${formatRupiah(jualNum)}`
+    const kanan = formatRupiah(subtotalItem)
     bytes.push(...textToBytes(formatPairLine(kiri, kanan, lineWidth) + '\n'))
+
+    const selisihItem = isNominal ? Math.round(Number(item.selisih_pembulatan) || 0) : 0
+    if (selisihItem !== 0) {
+      const tanda = selisihItem > 0 ? '+' : '-'
+      bytes.push(
+        ...textToBytes(
+          formatPairLine('Termasuk bulatan', `${tanda}${formatRupiah(Math.abs(selisihItem))}`, lineWidth) + '\n'
+        )
+      )
+    }
   })
 
-  // Total & metode pembayaran
-  const omset = Number(trx.omset) || 0
-  const diskon = Number(trx.diskon) || 0
-  const subtotal = omset + diskon
+  // Total, pembulatan, diskon, poin & pembayaran
+  const omset = Math.round(Number(trx.omset ?? trx.grandTotal) || 0)
+  const diskon = Math.round(Number(trx.diskon) || 0)
+  const persenDiskon = Number(trx.diskon_persen ?? trx.persenDiskon) || 0
+  const potonganPoin = Math.round(Number(trx.potongan_poin ?? trx.potonganPoin) || 0)
+  const poinDipakai = Number(trx.poin_dipakai ?? trx.poinDipakai) || 0
+  const selisihPembulatan = Math.round(Number(trx.selisih_pembulatan ?? trx.selisihPembulatan) || 0)
+  const subtotal = trx.subTotal !== undefined
+    ? Math.round(Number(trx.subTotal) || 0)
+    : omset + diskon + potonganPoin
+
   bytes.push(...textToBytes(divider))
   bytes.push(...textToBytes(formatPairLine('Subtotal:', formatRupiah(subtotal), lineWidth) + '\n'))
-  if (diskon > 0) {
+  if (selisihPembulatan !== 0) {
+    const tanda = selisihPembulatan > 0 ? '+' : '-'
     bytes.push(
       ...textToBytes(
-        formatPairLine(`Diskon (${Number(trx.diskon_persen) || 0}%):`, `-${formatRupiah(diskon)}`, lineWidth) + '\n'
+        formatPairLine('(Termasuk bulatan):', `${tanda}${formatRupiah(Math.abs(selisihPembulatan))}`, lineWidth) + '\n'
       )
     )
   }
+  if (diskon > 0) {
+    bytes.push(
+      ...textToBytes(
+        formatPairLine(`Diskon (${persenDiskon}%):`, `-${formatRupiah(diskon)}`, lineWidth) + '\n'
+      )
+    )
+  }
+  if (potonganPoin > 0) {
+    bytes.push(
+      ...textToBytes(
+        formatPairLine(`Pot. Poin (${poinDipakai}pt):`, `-${formatRupiah(potonganPoin)}`, lineWidth) + '\n'
+      )
+    )
+  }
+
   bytes.push(...textToBytes(divider))
   bytes.push(0x1b, 0x45, 0x01)
   bytes.push(...textToBytes(formatPairLine('TOTAL:', formatRupiah(omset), lineWidth) + '\n'))
   bytes.push(0x1b, 0x45, 0x00)
 
-  if (trx.metode === 'Campuran') {
-    bytes.push(...textToBytes(formatPairLine('Tunai:', formatRupiah(trx.omset_tunai), lineWidth) + '\n'))
-    const nonTunaiNom = trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer || 0
-    bytes.push(
-      ...textToBytes(
-        formatPairLine(`${trx.metode_non_tunai || 'Non-Tunai'}:`, formatRupiah(nonTunaiNom), lineWidth) + '\n'
-      )
+  const metode = trx.metode || 'Tunai'
+  const uangDiterimaRaw = trx.uang_diterima !== undefined ? trx.uang_diterima : trx.uangDiterima
+  const kembalianRaw = trx.kembalian
+
+  if (metode === 'Campuran') {
+    const nonTunaiNom = Math.round(
+      Number(trx.omset_non_tunai) || ((Number(trx.omset_qris) || 0) + (Number(trx.omset_transfer) || 0))
     )
+    const labelNonTunai =
+      trx.metode_non_tunai ||
+      trx.metodeCampuranNonTunai ||
+      (Number(trx.omset_qris) > 0 ? 'QRIS' : Number(trx.omset_transfer) > 0 ? 'Transfer' : 'Non-Tunai')
+    const tunaiBayar =
+      trx.tunaiDiterimaCampuran !== undefined
+        ? Math.round(Number(trx.tunaiDiterimaCampuran) || 0)
+        : uangDiterimaRaw !== undefined
+          ? Math.max(0, Math.round(Number(uangDiterimaRaw) || 0) - nonTunaiNom)
+          : Math.round(Number(trx.omset_tunai) || 0)
+
+    bytes.push(...textToBytes(formatPairLine('Tunai:', formatRupiah(tunaiBayar), lineWidth) + '\n'))
+    bytes.push(...textToBytes(formatPairLine(`${labelNonTunai}:`, formatRupiah(nonTunaiNom), lineWidth) + '\n'))
+    if (kembalianRaw !== undefined) {
+      bytes.push(...textToBytes(formatPairLine('Kembali:', formatRupiah(kembalianRaw), lineWidth) + '\n'))
+    }
+  } else if (uangDiterimaRaw !== undefined) {
+    bytes.push(...textToBytes(formatPairLine(`Bayar (${metode}):`, formatRupiah(uangDiterimaRaw), lineWidth) + '\n'))
+    if (metode === 'Tunai' && kembalianRaw !== undefined) {
+      bytes.push(...textToBytes(formatPairLine('Kembali:', formatRupiah(kembalianRaw), lineWidth) + '\n'))
+    }
   } else {
-    bytes.push(...textToBytes(formatPairLine('Metode:', trx.metode || 'Tunai', lineWidth) + '\n'))
+    bytes.push(...textToBytes(formatPairLine('Metode:', metode, lineWidth) + '\n'))
+  }
+
+  const sisaPoin = trx.sisa_poin !== undefined ? trx.sisa_poin : trx.sisaPoin
+  if (sisaPoin !== undefined && trx.pelanggan && trx.pelanggan !== 'Umum') {
+    bytes.push(...textToBytes(divider))
+    bytes.push(...textToBytes(formatPairLine('Sisa Poin Member:', `${sisaPoin} Poin`, lineWidth) + '\n'))
   }
 
   // Footer
@@ -319,6 +414,7 @@ const buildEscPosCommands = async (trx, pengaturanToko, { isCetakUlang = false }
   }
   bytes.push(...textToBytes(divider))
   bytes.push(...textToBytes('Terima Kasih\n'))
+  bytes.push(...textToBytes('Barang yang sudah dibeli\ntidak dapat ditukar.\n'))
   bytes.push(0x1b, 0x64, 0x04) // Feed 4 baris kertas
   return bytes
 }
@@ -333,14 +429,23 @@ export const printStrukBluetooth = async (trx, pengaturanToko, options = {}) => 
 }
 
 export const testPrintBluetooth = async (pengaturanToko) => {
+  const saved = getSavedPrinter()
   const dummyTrx = {
     tanggal: new Date().toISOString(),
     petugas: 'Tes Printer',
     pelanggan: 'Umum',
-    items: [{ nama: 'Tes Cetak Thermal Bluetooth', qty: 1, jual: 0 }],
+    items: [
+      {
+        nama: `Tes Cetak Thermal (${saved?.name || 'Bluetooth'})`,
+        qty: 1,
+        jual: 0
+      }
+    ],
     omset: 0,
     diskon: 0,
-    metode: 'Tunai'
+    metode: 'Tunai',
+    uang_diterima: 0,
+    kembalian: 0
   }
   await printStrukBluetooth(dummyTrx, pengaturanToko, { isCetakUlang: false })
 }

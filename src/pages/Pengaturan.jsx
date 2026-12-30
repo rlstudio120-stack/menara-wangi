@@ -1,3 +1,4 @@
+// src/pages/Pengaturan.jsx
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { collection, onSnapshot, doc, getDoc, setDoc, addDoc } from 'firebase/firestore'
@@ -14,6 +15,7 @@ import {
   getPairedPrinters,
   getSavedPrinter,
   savePrinter,
+  clearSavedPrinter,
   testPrintBluetooth
 } from '../utils/thermalPrinter'
 
@@ -117,6 +119,13 @@ function Pengaturan() {
   })
 
   const [karyawanList, setKaryawanList] = useState([])
+
+  // State printer thermal Bluetooth (diletakkan di atas agar tidak melanggar Rules of Hooks)
+  const [daftarPrinterBt, setDaftarPrinterBt] = useState([])
+  const [printerAktif, setPrinterAktif] = useState(() => getSavedPrinter())
+  const [loadingPrinterBt, setLoadingPrinterBt] = useState(false)
+  const [sedangTesPrint, setSedangTesPrint] = useState(false)
+  const [errorPrinterBt, setErrorPrinterBt] = useState('')
 
   useEffect(() => {
     const unsubUsers = onSnapshot(collection(db, 'users'), (snapshot) => {
@@ -488,37 +497,69 @@ function Pengaturan() {
     }
   }
 
-  // State di dalam komponen Pengaturan
-const [daftarPrinterBt, setDaftarPrinterBt] = useState([])
-const [printerAktif, setPrinterAktif] = useState(() => getSavedPrinter())
+  // ==================== HANDLER PRINTER THERMAL BLUETOOTH ====================
+  const printerNativeAktif = isPrinterNativeAvailable()
 
-const muatPrinterBluetooth = async () => {
-  try {
-    const list = await getPairedPrinters()
-    setDaftarPrinterBt(list)
-    if (list.length === 0) {
-      Swal.fire('Tidak Ditemukan', 'Pair dulu printer thermal di Pengaturan Bluetooth HP (PIN biasanya 0000 atau 1234).', 'info')
+  const muatPrinterBluetooth = async () => {
+    setLoadingPrinterBt(true)
+    setErrorPrinterBt('')
+    try {
+      const list = await getPairedPrinters()
+      setDaftarPrinterBt(list)
+      if (list.length === 0) {
+        setErrorPrinterBt('Belum ada perangkat ter-pair. Pasangkan printer thermal dulu di Pengaturan Bluetooth HP (PIN umumnya 0000 atau 1234).')
+        Swal.fire('Tidak Ditemukan', 'Pair dulu printer thermal di Pengaturan Bluetooth HP (PIN biasanya 0000 atau 1234).', 'info')
+      }
+    } catch (err) {
+      const pesan = err?.message || 'Gagal membaca daftar Bluetooth. Pastikan Bluetooth aktif & izin Perangkat di sekitar diizinkan.'
+      setErrorPrinterBt(pesan)
+      Swal.fire('Bluetooth Error', pesan, 'error')
+    } finally {
+      setLoadingPrinterBt(false)
     }
-  } catch (err) {
-    Swal.fire('Bluetooth Error', err?.message || 'Gagal membaca daftar Bluetooth.', 'error')
   }
-}
 
-const pilihPrinterBt = (p) => {
-  savePrinter(p)
-  setPrinterAktif(p)
-  Swal.fire('Tersimpan', `Printer aktif: ${p.name}`, 'success')
-}
-
-const tesCetakBt = async () => {
-  try {
-    Swal.fire({ title: 'Mengirim Tes Cetak...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
-    await testPrintBluetooth(formToko) // sesuaikan dengan nama state pengaturan toko Anda
-    Swal.fire('Selesai', 'Periksa hasil cetak di printer.', 'success')
-  } catch (err) {
-    Swal.fire('Gagal Tes Cetak', err?.message || 'Cek koneksi printer.', 'error')
+  const pilihPrinterBt = (printer) => {
+    savePrinter(printer)
+    setPrinterAktif(printer)
+    Swal.fire({
+      toast: true,
+      position: 'top-end',
+      icon: 'success',
+      title: `Printer aktif: ${printer.name}`,
+      showConfirmButton: false,
+      timer: 1800
+    })
   }
-}
+
+  const hapusPrinterBt = () => {
+    clearSavedPrinter()
+    setPrinterAktif(null)
+    Swal.fire({
+      toast: true,
+      position: 'top-end',
+      icon: 'info',
+      title: 'Pilihan printer dihapus',
+      showConfirmButton: false,
+      timer: 1500
+    })
+  }
+
+  const tesCetakBt = async () => {
+    if (!printerAktif?.address) {
+      return Swal.fire('Printer Belum Dipilih', 'Muat daftar lalu pilih printer thermal Bluetooth terlebih dahulu.', 'warning')
+    }
+    setSedangTesPrint(true)
+    try {
+      Swal.fire({ title: 'Mengirim Tes Cetak...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+      await testPrintBluetooth(form)
+      Swal.fire('Selesai', 'Periksa hasil cetak di printer.', 'success')
+    } catch (err) {
+      Swal.fire('Gagal Tes Cetak', err?.message || 'Cek koneksi printer, pastikan menyala & dekat dengan HP.', 'error')
+    } finally {
+      setSedangTesPrint(false)
+    }
+  }
 
   const fnNum = (val, key) => setForm({ ...form, [key]: Number(val.replace(/\D/g, '')) })
   const minJamNum = parseJamDesimal(form.min_jam_kerja_kasir, 0)
@@ -729,6 +770,8 @@ const tesCetakBt = async () => {
 
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
               <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">💻 Pengaturan POS, Printer & Poin</h2>
+
+              {/* Ukuran Kertas */}
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 mb-4">
                 <label className="block text-sm font-bold text-slate-600 mb-2">Ukuran Kertas Printer Thermal</label>
                 <div className="grid grid-cols-2 gap-3">
@@ -743,6 +786,118 @@ const tesCetakBt = async () => {
                     <span className="text-[10px] font-bold text-center mt-1">(Printer Meja / Kasir Besar)</span>
                   </label>
                 </div>
+              </div>
+
+              {/* Koneksi Printer Thermal Bluetooth (APK Android) */}
+              <div className="bg-indigo-50/60 p-4 rounded-xl border-2 border-indigo-200 mb-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-black text-indigo-950">🖨️ Printer Thermal Bluetooth</h3>
+                    <p className="text-[11px] font-semibold text-indigo-700/80">
+                      Pair printer dulu di Pengaturan Bluetooth HP, lalu pilih di sini.
+                    </p>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-black border shrink-0 ${
+                    printerNativeAktif
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-amber-100 text-amber-800 border-amber-300'
+                  }`}>
+                    {printerNativeAktif ? 'APK Siap' : 'Mode Web'}
+                  </span>
+                </div>
+
+                {!printerNativeAktif && (
+                  <div className="bg-amber-50 border border-amber-300 text-amber-800 rounded-xl p-3 text-xs font-bold leading-relaxed">
+                    Anda sedang membuka lewat browser web. Pemilihan &amp; Tes Cetak Bluetooth hanya aktif di aplikasi APK Android.
+                  </div>
+                )}
+
+                <div className="bg-white border border-indigo-200 rounded-xl p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase">Printer Tersimpan</p>
+                    {printerAktif ? (
+                      <>
+                        <p className="text-sm font-black text-slate-800 truncate">{printerAktif.name}</p>
+                        <p className="text-[11px] font-mono text-slate-500">{printerAktif.address}</p>
+                      </>
+                    ) : (
+                      <p className="text-xs font-bold text-rose-600">Belum ada printer dipilih</p>
+                    )}
+                  </div>
+                  {printerAktif && (
+                    <button
+                      type="button"
+                      onClick={hapusPrinterBt}
+                      className="px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-black shrink-0"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={muatPrinterBluetooth}
+                    disabled={!printerNativeAktif || loadingPrinterBt}
+                    className="py-3.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-black text-sm shadow-sm active:scale-95 transition-all"
+                  >
+                    {loadingPrinterBt ? 'Memuat...' : '🔍 Muat Daftar Printer'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={tesCetakBt}
+                    disabled={!printerNativeAktif || !printerAktif || sedangTesPrint}
+                    className="py-3.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:bg-slate-200 disabled:text-slate-400 text-white font-black text-sm shadow-sm active:scale-95 transition-all"
+                  >
+                    {sedangTesPrint ? 'Mencetak...' : '🖨️ Tes Cetak Struk'}
+                  </button>
+                </div>
+
+                {errorPrinterBt && (
+                  <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl p-3 text-xs font-bold leading-relaxed">
+                    {errorPrinterBt}
+                  </div>
+                )}
+
+                {daftarPrinterBt.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-[11px] font-black text-indigo-900 uppercase">
+                      Pilih Perangkat ({daftarPrinterBt.length} ditemukan):
+                    </p>
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                      {daftarPrinterBt.map((p) => {
+                        const isAktif = printerAktif?.address === p.address
+                        return (
+                          <button
+                            key={p.address}
+                            type="button"
+                            onClick={() => pilihPrinterBt(p)}
+                            className={`w-full text-left px-3.5 py-3 rounded-xl border-2 flex items-center justify-between gap-2 transition-all active:scale-[0.99] ${
+                              isAktif
+                                ? 'bg-emerald-50 border-emerald-500 shadow-sm'
+                                : 'bg-white border-slate-200 hover:border-indigo-400'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className={`text-sm font-black truncate ${isAktif ? 'text-emerald-900' : 'text-slate-800'}`}>
+                                {p.name}
+                              </p>
+                              <p className="text-[11px] font-mono text-slate-500">{p.address}</p>
+                            </div>
+                            <span className={`px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 ${
+                              isAktif
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-indigo-100 text-indigo-700'
+                            }`}>
+                              {isAktif ? 'Aktif' : 'Pilih'}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="bg-red-50 p-4 rounded-xl border border-red-200 mb-4">
