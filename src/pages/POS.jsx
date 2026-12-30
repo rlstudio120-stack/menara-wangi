@@ -13,6 +13,11 @@ import {
   getSubtotalItemPOS,
   hitungUlangItemNominal
 } from '../utils/hitungNominalBibit'
+import {
+  isPrinterNativeAvailable,
+  getSavedPrinter,
+  printStrukBluetooth
+} from '../utils/thermalPrinter'
 
 const HOLD_BILLS_STORAGE_KEY = 'menara_wangi_hold_bills_v1'
 const SINGLE_BATCH_SAFE_LIMIT = 498 // Firestore max 500 writes/batch (2 slot dipakai laporan_shift + status_laci)
@@ -1433,7 +1438,8 @@ function POS() {
     setHoldBills(prev => prev.filter(b => b.id !== bill.id))
   }
 
-  const cetakStruk = (dataTrx, tampilkanPeringatanPopup = true) => {
+  // ==================== CETAK STRUK (OTOMATIS BLUETOOTH DI APK / HTML DI WEB) ====================
+  const cetakStrukHtml = (dataTrx, isCetakUlang = false) => {
     const is80mm = pengaturanToko.ukuran_kertas === '80mm'
     const maxWidth = is80mm ? '76mm' : '48mm'
     const fontSize = is80mm ? '14px' : '11px'
@@ -1444,16 +1450,7 @@ function POS() {
       (logoRaw.startsWith('data:image/') || logoRaw.startsWith('https://') || logoRaw.startsWith('http://'))
     const printWindow = window.open('', 'PRINT', 'height=600,width=400')
 
-    if (!printWindow) {
-      if (tampilkanPeringatanPopup) {
-        Swal.fire({
-          icon: 'warning',
-          title: 'Pop-up Diblokir Browser',
-          text: 'Transaksi sudah tersimpan. Izinkan pop-up untuk mencetak struk, lalu gunakan tombol Cetak di menu Riwayat.'
-        })
-      }
-      return false
-    }
+    if (!printWindow) return false
 
     const htmlContent = `
       <html>
@@ -1541,6 +1538,7 @@ function POS() {
             <div class="flex"><span>Sisa Poin Member:</span><span>${dataTrx.sisaPoin} Poin</span></div>
           ` : ''}
 
+          ${isCetakUlang ? `<p class="center sub-note" style="margin-top:6px;">*Cetak Ulang Arsip Laporan</p>` : ''}
           <div class="divider"></div>
           <p class="center" style="margin-top:8px;">Terima Kasih</p>
           <p class="center">Barang yang sudah dibeli tidak dapat ditukar.</p>
@@ -1584,7 +1582,67 @@ function POS() {
     return true
   }
 
-  const cetakStrukUlang = (trx) => {
+  const cetakStruk = async (
+    dataTrx,
+    { tampilkanPeringatanPopup = true, tampilkanLoading = false, isCetakUlang = false } = {}
+  ) => {
+    if (isPrinterNativeAvailable()) {
+      if (tampilkanLoading) {
+        Swal.fire({
+          title: 'Mencetak Struk Bluetooth...',
+          text: 'Pastikan printer thermal menyala & dekat dengan HP.',
+          allowOutsideClick: false,
+          didOpen: () => Swal.showLoading()
+        })
+      }
+      try {
+        await printStrukBluetooth(dataTrx, pengaturanToko, { isCetakUlang })
+        if (tampilkanLoading) {
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: 'Struk berhasil dicetak!',
+            showConfirmButton: false,
+            timer: 1800
+          })
+        }
+        return { ok: true, mode: 'bluetooth', error: '' }
+      } catch (err) {
+        const pesan = err?.message || 'Gagal menghubungi printer thermal Bluetooth.'
+        if (tampilkanPeringatanPopup) {
+          await Swal.fire({
+            icon: 'warning',
+            title: 'Gagal Cetak Bluetooth',
+            html: `<div style="font-size:13px; color:#334155; line-height:1.5;">
+              <p>${escapeHtml(pesan)}</p>
+              <p style="margin-top:8px; font-size:11px; color:#64748b;">Periksa printer &amp; sambungan di menu <b>Pengaturan</b> (Owner), lalu cetak ulang dari menu <b>Riwayat</b>.</p>
+            </div>`,
+            confirmButtonColor: '#d97706',
+            confirmButtonText: 'OK'
+          })
+        }
+        return { ok: false, mode: 'bluetooth', error: pesan }
+      }
+    }
+
+    // Dijalankan sinkron sebelum await apa pun agar user gesture tidak dianggap pop-up liar oleh browser
+    const berhasil = cetakStrukHtml(dataTrx, isCetakUlang)
+    if (!berhasil && tampilkanPeringatanPopup) {
+      await Swal.fire({
+        icon: 'warning',
+        title: 'Pop-up Diblokir Browser',
+        text: 'Transaksi sudah tersimpan. Izinkan pop-up untuk mencetak struk, lalu gunakan tombol Cetak di menu Riwayat.'
+      })
+    }
+    return {
+      ok: berhasil,
+      mode: 'html',
+      error: berhasil ? '' : 'Pop-up cetak diblokir browser.'
+    }
+  }
+
+  const cetakStrukUlang = async (trx) => {
     const subTotalTrx = (Number(trx.omset) || 0) + (Number(trx.diskon) || 0) + (Number(trx.potongan_poin) || 0)
     const tanggalFormat = new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
     const nonTunaiNominal = Number(trx.omset_non_tunai) || ((Number(trx.omset_qris) || 0) + (Number(trx.omset_transfer) || 0))
@@ -1617,7 +1675,12 @@ function POS() {
       metodeCampuranNonTunai: metodeNonTunaiLabel,
       uangDiterima: uangDiterimaTersimpan
     }
-    cetakStruk(dataTrxStruk, true)
+
+    await cetakStruk(dataTrxStruk, {
+      tampilkanPeringatanPopup: true,
+      tampilkanLoading: isPrinterNativeAvailable(),
+      isCetakUlang: true
+    })
   }
 
   const handleProsesBayar = async (shouldPrint = true) => {
@@ -1908,7 +1971,24 @@ function POS() {
       resetStatePembayaran()
       setMobileView('produk')
 
-      const popupCetakDiblokir = !isMemberEceranSnapshot && shouldPrint && !cetakStruk(dataTrxStruk, false)
+      const isNativeBt = isPrinterNativeAvailable()
+      let hasilCetak = { ok: true, mode: isNativeBt ? 'bluetooth' : 'html', error: '' }
+
+      if (!isMemberEceranSnapshot && shouldPrint) {
+        if (isNativeBt) {
+          Swal.fire({
+            title: 'Mencetak Struk Bluetooth...',
+            text: 'Transaksi sudah tersimpan. Mengirim struk ke printer...',
+            allowOutsideClick: false,
+            didOpen: () => Swal.showLoading()
+          })
+        }
+        hasilCetak = await cetakStruk(dataTrxStruk, {
+          tampilkanPeringatanPopup: false,
+          tampilkanLoading: false,
+          isCetakUlang: false
+        })
+      }
 
       const rincianMetodeHtml = (() => {
         if (grandTotalSnapshot === 0) {
@@ -1947,7 +2027,7 @@ function POS() {
           ? `<div style="margin-top:6px; font-size:11px; color:#0369a1; font-weight:700;">ℹ️ Poin awal disinkronkan dari server (${poinAwalSnapshot} → ${poinAwalFinal} pt).</div>`
           : ''
 
-        await Swal.fire({
+        const hasilMemberModal = await Swal.fire({
           icon: 'success',
           title: 'Transaksi Berhasil!',
           html: `
@@ -1983,28 +2063,60 @@ function POS() {
           showDenyButton: true,
           denyButtonColor: shouldPrint ? '#64748b' : '#4f46e5',
           denyButtonText: shouldPrint ? 'Tutup Tanpa Cetak' : '🖨️ Cetak Struk',
-          preConfirm: () => {
+          showLoaderOnConfirm: shouldPrint,
+          showLoaderOnDeny: !shouldPrint,
+          preConfirm: async () => {
             if (!shouldPrint) return true
-            const berhasil = cetakStruk(dataTrxStruk, false)
-            if (!berhasil) {
-              Swal.showValidationMessage('Pop-up cetak diblokir browser. Izinkan pop-up lalu klik lagi, atau pilih Tutup Tanpa Cetak lalu cetak ulang dari menu Riwayat.')
+            const res = await cetakStruk(dataTrxStruk, {
+              tampilkanPeringatanPopup: false,
+              tampilkanLoading: false,
+              isCetakUlang: false
+            })
+            if (!res.ok) {
+              Swal.showValidationMessage(
+                res.mode === 'bluetooth'
+                  ? `Gagal cetak Bluetooth: ${res.error} (cek printer, atau pilih Tutup Tanpa Cetak lalu cetak ulang di Riwayat)`
+                  : 'Pop-up cetak diblokir browser. Izinkan pop-up lalu klik lagi, atau pilih Tutup Tanpa Cetak lalu cetak ulang dari menu Riwayat.'
+              )
               return false
             }
             return true
           },
-          preDeny: () => {
-            if (!shouldPrint) {
-              cetakStruk(dataTrxStruk, true)
+          preDeny: async () => {
+            if (shouldPrint) return true
+            const res = await cetakStruk(dataTrxStruk, {
+              tampilkanPeringatanPopup: false,
+              tampilkanLoading: false,
+              isCetakUlang: false
+            })
+            if (!res.ok) {
+              Swal.showValidationMessage(
+                res.mode === 'bluetooth'
+                  ? `Gagal cetak Bluetooth: ${res.error}`
+                  : 'Pop-up cetak diblokir browser. Izinkan pop-up lalu klik lagi, atau cetak ulang dari menu Riwayat.'
+              )
               return false
             }
             return true
           },
           allowOutsideClick: false
         })
-      } else if (popupCetakDiblokir) {
-        await Swal.fire({
+
+        if ((shouldPrint && hasilMemberModal.isConfirmed) || (!shouldPrint && hasilMemberModal.isDenied)) {
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: isNativeBt ? 'Struk dikirim ke printer Bluetooth!' : 'Struk siap dicetak!',
+            showConfirmButton: false,
+            timer: 1800
+          })
+        }
+      } else if (shouldPrint && !hasilCetak.ok) {
+        const isBtError = hasilCetak.mode === 'bluetooth'
+        const hasilGagal = await Swal.fire({
           icon: 'warning',
-          title: 'Tersimpan (Pop-up Diblokir)',
+          title: isBtError ? 'Tersimpan (Gagal Cetak Bluetooth)' : 'Tersimpan (Pop-up Diblokir)',
           html: `
             <div style="font-size:13px; color:#334155; text-align:left; line-height:1.5;">
               <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; margin-bottom:10px;">
@@ -2012,20 +2124,41 @@ function POS() {
                 ${rincianMetodeHtml}
               </div>
               ${isMemberGrosirSnapshot ? `<p style="color:#7e22ce; font-weight:700; margin-bottom:8px;">ℹ️ Mode Grosir: total belanja member diperbarui (poin tidak berubah: ${poinAwalFinal} Poin).</p>` : ''}
-              <p>Transaksi sudah tersimpan, tetapi jendela cetak diblokir browser. Tekan tombol cetak di bawah atau cetak ulang dari menu Riwayat.</p>
+              <p style="color:#b45309; font-weight:700; margin-bottom:6px;">${escapeHtml(hasilCetak.error)}</p>
+              <p>Transaksi sudah tersimpan. ${isBtError ? 'Pastikan printer menyala / sudah dipilih di Pengaturan (Owner), lalu tekan Coba Cetak Lagi atau cetak ulang dari Riwayat.' : 'Tekan tombol cetak di bawah atau cetak ulang dari menu Riwayat.'}</p>
             </div>
           `,
           confirmButtonColor: '#d97706',
           confirmButtonText: 'OK',
           showDenyButton: true,
           denyButtonColor: '#4f46e5',
-          denyButtonText: '🖨️ Cetak Struk',
-          preDeny: () => {
-            cetakStruk(dataTrxStruk, true)
-            return false
+          denyButtonText: '🖨️ Coba Cetak Lagi',
+          showLoaderOnDeny: true,
+          preDeny: async () => {
+            const retryRes = await cetakStruk(dataTrxStruk, {
+              tampilkanPeringatanPopup: false,
+              tampilkanLoading: false,
+              isCetakUlang: false
+            })
+            if (!retryRes.ok) {
+              Swal.showValidationMessage(retryRes.error || 'Gagal mencetak struk.')
+              return false
+            }
+            return true
           },
           allowOutsideClick: false
         })
+
+        if (hasilGagal.isDenied) {
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: isBtError ? 'Struk dikirim ke printer Bluetooth!' : 'Struk siap dicetak!',
+            showConfirmButton: false,
+            timer: 1800
+          })
+        }
       } else {
         const labelMetodeToast = grandTotalSnapshot === 0 ? 'Rp 0' : metodeFinal
         const pesanToast = isMemberGrosirSnapshot
@@ -2656,21 +2789,22 @@ function POS() {
                 const satuanBotolAktif = item.satuan_botol || 'ecer'
 
                 return (
-                  <div key={item.id} className={`px-3 py-2.5 rounded-xl border flex flex-col gap-2 shadow-sm ${item.isSegel ? 'bg-purple-50/50 border-purple-200' : isNominal ? 'bg-amber-50/40 border-amber-300' : 'bg-white border-slate-200'}`}>
-                    <div className="flex items-center gap-2">
-                      <div className="w-9 h-9 rounded-lg border border-slate-200 bg-slate-100 overflow-hidden shrink-0 flex items-center justify-center">
+                  <div key={item.id} className={`p-3 rounded-xl border flex flex-col gap-2.5 shadow-sm ${item.isSegel ? 'bg-purple-50/50 border-purple-200' : isNominal ? 'bg-amber-50/40 border-amber-300' : 'bg-white border-slate-200'}`}>
+                    {/* BARIS 1: Icon + Nama Produk & Info Harga (lebar penuh) + Tombol Hapus */}
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-100 overflow-hidden shrink-0 flex items-center justify-center mt-0.5">
                         {(item.gambar || item.foto || item.image_url || item.logo_url) ? (
                           <img src={item.gambar || item.foto || item.image_url || item.logo_url} alt={item.nama} className="w-full h-full object-cover" />
                         ) : (
-                          <span className="text-base opacity-50">
+                          <span className="text-lg opacity-50">
                             {item.isSegel ? '🔒' : isBotol ? '🧪' : item.kategori === 'Campuran' ? '⚗️' : '💧'}
                           </span>
                         )}
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <h4 className="text-xs sm:text-sm font-extrabold truncate text-slate-800">{item.nama}</h4>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="text-sm font-extrabold text-slate-800 leading-snug break-words">{item.nama}</h4>
                           {item.tier_label && item.tier_label !== 'Eceran' && item.tier_label !== 'Normal' && (
                             <span className="bg-purple-100 text-purple-700 text-[9px] font-black px-1.5 py-0.5 rounded shrink-0">
                               {item.tier_label}
@@ -2682,63 +2816,84 @@ function POS() {
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] font-semibold text-slate-500">
-                          Rp {(Number(item.jual) || 0).toLocaleString('id-ID')} / {labelSatuan}
+
+                        <div className="mt-1 flex items-center gap-x-2 gap-y-1 flex-wrap text-[11px] font-semibold text-slate-500">
+                          <span className="whitespace-nowrap">
+                            Rp {(Number(item.jual) || 0).toLocaleString('id-ID')} / {labelSatuan}
+                          </span>
                           {isBotol && qtyPerUnit > 1 && (
-                            <span className="ml-1.5 text-blue-600 font-bold">
+                            <span className="text-blue-600 font-bold whitespace-nowrap">
                               (= {totalPcsBotol} pcs)
                             </span>
                           )}
                           {isNominal && (
-                            <span className="ml-1.5 text-amber-700 font-bold">
-                              • Input {formatRupiah(item.nominal_input)}
-                              {item.mode_botol === 'include_botol' ? ' (inc. btl)' : ''}
-                              {selisihItem !== 0 ? ` • blt ${selisihItem > 0 ? '+' : ''}${formatRupiah(selisihItem)}` : ''}
-                            </span>
+                            <>
+                              <span className="bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">
+                                Input: {formatRupiah(item.nominal_input)}{item.mode_botol === 'include_botol' ? ' (inc. btl)' : ''}
+                              </span>
+                              {selisihItem !== 0 && (
+                                <span className="bg-amber-100/70 text-amber-800 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">
+                                  Bulatan {selisihItem > 0 ? '+' : ''}{formatRupiah(selisihItem)}
+                                </span>
+                              )}
+                            </>
                           )}
-                        </p>
+                        </div>
                       </div>
 
-                      {isBibitBiasa && (
-                        <button
-                          type="button"
-                          onClick={() => bukaModalNominal(item, item)}
-                          className={`px-2 py-2 rounded-lg text-[11px] font-black border shrink-0 transition-all active:scale-95 ${
-                            isNominal
-                              ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 shadow-sm'
-                              : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
-                          }`}
-                          title={isNominal ? 'Ubah nominal pembelian' : 'Ubah ke hitung berdasarkan nominal Rupiah'}
-                        >
-                          {isNominal ? 'Ubah Rp' : 'Rp'}
-                        </button>
-                      )}
-
-                      <div className="flex items-center gap-1.5 shrink-0 bg-indigo-50/70 px-2 py-1.5 rounded-xl border-2 border-indigo-200 shadow-inner">
-                        <input
-                          type="text"
-                          inputMode={isBotol || item.isSegel ? 'numeric' : 'decimal'}
-                          value={item.qty}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) => ubahQtyItem(item.id, e.target.value)}
-                          className="w-12 sm:w-14 text-center bg-white border-2 border-indigo-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 rounded-lg text-sm sm:text-lg font-black text-indigo-950 py-0.5 outline-none shadow-sm"
-                        />
-                        <span className="text-xs sm:text-sm font-black text-indigo-700 pr-0.5">
-                          {labelSatuan}
-                        </span>
-                      </div>
-
-                      <p className="text-sm sm:text-base font-black text-indigo-700 whitespace-nowrap min-w-[88px] text-right shrink-0">
-                        Rp {subtotalBaris.toLocaleString('id-ID')}
-                      </p>
-
-                      <button onClick={() => hapusItem(item)} className="text-red-500 hover:bg-red-100 font-bold px-2.5 py-2 bg-red-50 rounded-lg text-xs shrink-0" title="Hapus item">
+                      <button
+                        type="button"
+                        onClick={() => hapusItem(item)}
+                        className="text-red-500 hover:bg-red-100 font-bold w-8 h-8 flex items-center justify-center bg-red-50 rounded-lg text-xs shrink-0 border border-red-100"
+                        title="Hapus item"
+                      >
                         ✕
                       </button>
                     </div>
 
+                    {/* BARIS 2: Tombol Rp/Ubah Rp + Input Qty + Subtotal (sejajar & lega di HP) */}
+                    <div className={`flex items-center justify-between gap-2 flex-wrap pt-2 border-t ${
+                      item.isSegel ? 'border-purple-200/80' : isNominal ? 'border-amber-200/80' : 'border-slate-100'
+                    }`}>
+                      <div className="flex items-center gap-1.5">
+                        {isBibitBiasa && (
+                          <button
+                            type="button"
+                            onClick={() => bukaModalNominal(item, item)}
+                            className={`px-3 py-2 rounded-xl text-xs font-black border-2 shrink-0 whitespace-nowrap transition-all active:scale-95 ${
+                              isNominal
+                                ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 shadow-sm'
+                                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-400'
+                            }`}
+                            title={isNominal ? 'Ubah nominal pembelian' : 'Ubah ke hitung berdasarkan nominal Rupiah'}
+                          >
+                            {isNominal ? 'Ubah Rp' : 'Rp'}
+                          </button>
+                        )}
+
+                        <div className="flex items-center gap-1 shrink-0 bg-indigo-50/70 px-2 py-1 rounded-xl border-2 border-indigo-200 shadow-inner">
+                          <input
+                            type="text"
+                            inputMode={isBotol || item.isSegel ? 'numeric' : 'decimal'}
+                            value={item.qty}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => ubahQtyItem(item.id, e.target.value)}
+                            className="w-12 sm:w-14 text-center bg-white border-2 border-indigo-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 rounded-lg text-sm sm:text-base font-black text-indigo-950 py-0.5 outline-none shadow-sm"
+                          />
+                          <span className="text-xs sm:text-sm font-black text-indigo-700 pr-0.5 whitespace-nowrap">
+                            {labelSatuan}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-sm sm:text-base font-black text-indigo-700 whitespace-nowrap ml-auto text-right shrink-0">
+                        Rp {subtotalBaris.toLocaleString('id-ID')}
+                      </p>
+                    </div>
+
+                    {/* BARIS 3 (KHUSUS BOTOL): Pilihan Satuan */}
                     {isBotol && (
-                      <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
+                      <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-100">
                         <span className="text-[10px] font-bold text-slate-400 mr-0.5">Satuan:</span>
                         <button
                           type="button"
@@ -3032,6 +3187,27 @@ function POS() {
                   )}
                 </>
               )}
+
+              {/* Indikator printer thermal Bluetooth khusus di APK Android */}
+              {isPrinterNativeAvailable() && (() => {
+                const savedPrinter = getSavedPrinter()
+                return (
+                  <div className={`mb-3 px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+                    savedPrinter
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-amber-50 border-amber-300 text-amber-800'
+                  }`}>
+                    <span className="truncate">
+                      {savedPrinter
+                        ? `🖨️ Printer: ${savedPrinter.name}`
+                        : '⚠️ Printer Bluetooth belum dipilih'}
+                    </span>
+                    <span className="text-[10px] font-black shrink-0 opacity-80">
+                      {savedPrinter ? pengaturanToko.ukuran_kertas : 'Atur di Pengaturan'}
+                    </span>
+                  </div>
+                )
+              })()}
 
               <div className="flex gap-2 mt-2">
                 <button
