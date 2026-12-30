@@ -9,6 +9,13 @@ import {
   bisaShareFileBackup,
   KOLEKSI_BACKUP
 } from '../utils/backupExcel'
+import {
+  isPrinterNativeAvailable,
+  getPairedPrinters,
+  getSavedPrinter,
+  savePrinter,
+  testPrintBluetooth
+} from '../utils/thermalPrinter'
 
 const INITIAL_FORM = {
   nama_toko: 'Menara Wangi',
@@ -480,6 +487,38 @@ function Pengaturan() {
       setProgressBackup('')
     }
   }
+
+  // State di dalam komponen Pengaturan
+const [daftarPrinterBt, setDaftarPrinterBt] = useState([])
+const [printerAktif, setPrinterAktif] = useState(() => getSavedPrinter())
+
+const muatPrinterBluetooth = async () => {
+  try {
+    const list = await getPairedPrinters()
+    setDaftarPrinterBt(list)
+    if (list.length === 0) {
+      Swal.fire('Tidak Ditemukan', 'Pair dulu printer thermal di Pengaturan Bluetooth HP (PIN biasanya 0000 atau 1234).', 'info')
+    }
+  } catch (err) {
+    Swal.fire('Bluetooth Error', err?.message || 'Gagal membaca daftar Bluetooth.', 'error')
+  }
+}
+
+const pilihPrinterBt = (p) => {
+  savePrinter(p)
+  setPrinterAktif(p)
+  Swal.fire('Tersimpan', `Printer aktif: ${p.name}`, 'success')
+}
+
+const tesCetakBt = async () => {
+  try {
+    Swal.fire({ title: 'Mengirim Tes Cetak...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+    await testPrintBluetooth(formToko) // sesuaikan dengan nama state pengaturan toko Anda
+    Swal.fire('Selesai', 'Periksa hasil cetak di printer.', 'success')
+  } catch (err) {
+    Swal.fire('Gagal Tes Cetak', err?.message || 'Cek koneksi printer.', 'error')
+  }
+}
 
   const fnNum = (val, key) => setForm({ ...form, [key]: Number(val.replace(/\D/g, '')) })
   const minJamNum = parseJamDesimal(form.min_jam_kerja_kasir, 0)

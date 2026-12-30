@@ -1,0 +1,8 @@
+{
+  "appId": "com.menarawangi.pos",
+  "appName": "Menara Wangi",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

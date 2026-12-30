@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { collection, onSnapshot, query, orderBy, doc, getDoc, addDoc, deleteDoc, writeBatch, increment, getDocs, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
+import { isPrinterNativeAvailable, getSavedPrinter, printStrukBluetooth } from '../utils/thermalPrinter'
 
 const escapeHtml = (str) => String(str ?? '')
   .replace(/&/g, '&amp;')
@@ -561,7 +562,23 @@ function Laporan() {
     setTimeout(() => { printWindow.print(); printWindow.close() }, 500)
   }
 
-  const cetakStrukUlang = (trx) => {
+  const cetakStrukUlang = async (trx) => {
+    if (isPrinterNativeAvailable()) {
+    const saved = getSavedPrinter()
+    if (!saved) {
+      Swal.fire('Printer Belum Dipilih', 'Pilih & sambungkan printer thermal Bluetooth dulu di menu Pengaturan.', 'warning')
+      return false
+    }
+    try {
+      Swal.fire({ title: 'Mencetak ke Bluetooth...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+      await printStrukBluetooth(trx, pengaturanToko, { isCetakUlang: true })
+      Swal.fire('Berhasil', `Struk terkirim ke ${saved.name}.`, 'success')
+      return true
+    } catch (err) {
+      Swal.fire('Gagal Cetak', err?.message || 'Pastikan printer menyala dan sudah di-pair di Bluetooth HP.', 'error')
+      return false
+    }
+  }
     const is80mm = pengaturanToko.ukuran_kertas === '80mm'
     const maxWidth = is80mm ? '76mm' : '48mm'
     const fontSize = is80mm ? '14px' : '11px'
