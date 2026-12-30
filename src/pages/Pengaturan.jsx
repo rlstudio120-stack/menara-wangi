@@ -1,12 +1,88 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, doc, getDoc, setDoc } from 'firebase/firestore'
+import { collection, onSnapshot, doc, getDoc, setDoc, addDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
+import {
+  backupDatabaseExcel,
+  unduhBlobBackup,
+  bisaShareFileBackup,
+  KOLEKSI_BACKUP
+} from '../utils/backupExcel'
+
+const INITIAL_FORM = {
+  nama_toko: 'Menara Wangi',
+  info_struk: '',
+  no_wa: '08123456789',
+  logo_url: '',
+  tampilkan_logo_struk: true,
+  ukuran_kertas: '58mm',
+  dana_operasional_per_ml: 250,
+  lat: '',
+  lng: '',
+  radiusMeter: 100,
+
+  limit_stok_kritis_bibit: 10,
+  limit_stok_kritis_botol: 10,
+  kelipatan_poin_rp: 10000,
+  uang_makan_harian: 15000,
+  bonus_full_bulanan: 50000,
+  min_jam_kerja_kasir: '6'
+}
+
+const kompresLogoDataUrl = (file, maxDimensi = 360) => new Promise((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onerror = () => reject(new Error('Gagal membaca file gambar.'))
+  reader.onload = () => {
+    const img = new Image()
+    img.onerror = () => reject(new Error('Format gambar tidak dapat diproses.'))
+    img.onload = () => {
+      const ratio = Math.min(1, maxDimensi / Math.max(img.width, img.height))
+      const width = Math.max(1, Math.round(img.width * ratio))
+      const height = Math.max(1, Math.round(img.height * ratio))
+
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+
+      const isPng = file.type === 'image/png'
+      if (isPng) {
+        ctx.clearRect(0, 0, width, height)
+        ctx.drawImage(img, 0, 0, width, height)
+        const pngData = canvas.toDataURL('image/png')
+        if (pngData.length <= 160 * 1024) {
+          resolve(pngData)
+          return
+        }
+      }
+
+      // Fallback ke JPEG berlatar putih jika file bukan PNG atau hasil PNG terlalu besar untuk Firestore
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, width, height)
+      ctx.drawImage(img, 0, 0, width, height)
+      let jpegData = canvas.toDataURL('image/jpeg', 0.85)
+      if (jpegData.length > 260 * 1024) {
+        jpegData = canvas.toDataURL('image/jpeg', 0.65)
+      }
+      resolve(jpegData)
+    }
+    img.src = reader.result
+  }
+  reader.readAsDataURL(file)
+})
+
+const escapeHtml = (str) => String(str ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;')
 
 function Pengaturan() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Kasir'
+  const userNama = localStorage.getItem('userNama') || 'Owner'
   const isOwner = userRole === 'Owner' || userRole === 'Super Admin'
 
   const parseJamDesimal = (val, fallback = 6) => {
@@ -17,24 +93,12 @@ function Pengaturan() {
   }
 
   const [loadingLokasi, setLoadingLokasi] = useState(false)
+  const [sedangBackup, setSedangBackup] = useState(false)
+  const [progressBackup, setProgressBackup] = useState('')
+  const [sertakanLogAktivitas, setSertakanLogAktivitas] = useState(false)
+  const [backupTerakhir, setBackupTerakhir] = useState(null)
 
-  const [form, setForm] = useState({
-    nama_toko: 'Menara Wangi',
-    no_wa: '08123456789',
-    logo_url: '',
-    ukuran_kertas: '58mm',
-    dana_operasional_per_ml: 250,
-    lat: '',
-    lng: '',
-    radiusMeter: 100,
-
-    limit_stok_kritis_bibit: 10,
-    limit_stok_kritis_botol: 10,
-    kelipatan_poin_rp: 10000,
-    uang_makan_harian: 15000,
-    bonus_full_bulanan: 50000,
-    min_jam_kerja_kasir: '6'
-  })
+  const [form, setForm] = useState(INITIAL_FORM)
 
   const [shiftConfig, setShiftConfig] = useState({
     shift1_mulai: '08:00',
@@ -57,61 +121,69 @@ function Pengaturan() {
     })
 
     const ambilPengaturan = async () => {
-      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
-      const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
-      const docKasir = await getDoc(doc(db, 'pengaturan', 'kasir'))
-      const docShift = await getDoc(doc(db, 'pengaturan', 'shift'))
+      try {
+        const [docToko, docPoin, docKasir, docShift] = await Promise.all([
+          getDoc(doc(db, 'pengaturan', 'toko')),
+          getDoc(doc(db, 'pengaturan', 'poin')),
+          getDoc(doc(db, 'pengaturan', 'kasir')),
+          getDoc(doc(db, 'pengaturan', 'shift'))
+        ])
 
-      let dataBaru = { ...form }
-      if (docToko.exists()) {
-        const td = docToko.data()
-        dataBaru = {
-          ...dataBaru,
-          ...td,
-          ukuran_kertas: td.ukuran_kertas || '58mm',
-          dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250,
-          lat: td.lat !== undefined && td.lat !== null && td.lat !== '' ? String(td.lat) : '',
-          lng: td.lng !== undefined && td.lng !== null && td.lng !== '' ? String(td.lng) : '',
-          radiusMeter: td.radiusMeter !== undefined && td.radiusMeter !== null && td.radiusMeter !== '' ? Number(td.radiusMeter) : 100
+        let dataBaru = { ...INITIAL_FORM }
+        if (docToko.exists()) {
+          const td = docToko.data()
+          dataBaru = {
+            ...dataBaru,
+            ...td,
+            info_struk: td.info_struk || '',
+            tampilkan_logo_struk: td.tampilkan_logo_struk !== undefined ? Boolean(td.tampilkan_logo_struk) : true,
+            ukuran_kertas: td.ukuran_kertas || '58mm',
+            dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250,
+            lat: td.lat !== undefined && td.lat !== null && td.lat !== '' ? String(td.lat) : '',
+            lng: td.lng !== undefined && td.lng !== null && td.lng !== '' ? String(td.lng) : '',
+            radiusMeter: td.radiusMeter !== undefined && td.radiusMeter !== null && td.radiusMeter !== '' ? Number(td.radiusMeter) : 100
+          }
         }
-      }
 
-      if (docPoin.exists()) {
-        const p = docPoin.data()
-        dataBaru.kelipatan_poin_rp = Number(p.kelipatan_poin_rp) || 10000
-      }
+        if (docPoin.exists()) {
+          const p = docPoin.data()
+          dataBaru.kelipatan_poin_rp = Number(p.kelipatan_poin_rp) || 10000
+        }
 
-      if (docKasir.exists()) {
-        const kd = docKasir.data()
-        dataBaru.limit_stok_kritis_bibit = kd.limit_stok_kritis_bibit || kd.limit_stok_kritis || 10
-        dataBaru.limit_stok_kritis_botol = kd.limit_stok_kritis_botol || kd.limit_stok_kritis || 10
-        dataBaru.uang_makan_harian = kd.uang_makan_harian !== undefined ? Number(kd.uang_makan_harian) : 15000
-        dataBaru.bonus_full_bulanan = kd.bonus_full_bulanan !== undefined ? Number(kd.bonus_full_bulanan) : 50000
-        const jamRaw = kd.min_jam_kerja_kasir !== undefined && kd.min_jam_kerja_kasir !== null && kd.min_jam_kerja_kasir !== ''
-          ? kd.min_jam_kerja_kasir
-          : 6
-        dataBaru.min_jam_kerja_kasir = String(jamRaw).replace('.', ',')
-      }
+        if (docKasir.exists()) {
+          const kd = docKasir.data()
+          dataBaru.limit_stok_kritis_bibit = kd.limit_stok_kritis_bibit || kd.limit_stok_kritis || 10
+          dataBaru.limit_stok_kritis_botol = kd.limit_stok_kritis_botol || kd.limit_stok_kritis || 10
+          dataBaru.uang_makan_harian = kd.uang_makan_harian !== undefined ? Number(kd.uang_makan_harian) : 15000
+          dataBaru.bonus_full_bulanan = kd.bonus_full_bulanan !== undefined ? Number(kd.bonus_full_bulanan) : 50000
+          const jamRaw = kd.min_jam_kerja_kasir !== undefined && kd.min_jam_kerja_kasir !== null && kd.min_jam_kerja_kasir !== ''
+            ? kd.min_jam_kerja_kasir
+            : 6
+          dataBaru.min_jam_kerja_kasir = String(jamRaw).replace('.', ',')
+        }
 
-      if (docShift.exists()) {
-        const sd = docShift.data()
-        setShiftConfig({
-          shift1_mulai: sd.shift1_mulai || '08:00',
-          shift1_selesai: sd.shift1_selesai || '14:30',
-          shift2_mulai: sd.shift2_mulai || '14:30',
-          shift2_selesai: sd.shift2_selesai || '21:00',
-          anggota_shift1: sd.anggota_shift1 || [],
-          anggota_shift2: sd.anggota_shift2 || []
-        })
-      }
+        if (docShift.exists()) {
+          const sd = docShift.data()
+          setShiftConfig({
+            shift1_mulai: sd.shift1_mulai || '08:00',
+            shift1_selesai: sd.shift1_selesai || '14:30',
+            shift2_mulai: sd.shift2_mulai || '14:30',
+            shift2_selesai: sd.shift2_selesai || '21:00',
+            anggota_shift1: sd.anggota_shift1 || [],
+            anggota_shift2: sd.anggota_shift2 || []
+          })
+        }
 
-      setForm(dataBaru)
+        setForm(dataBaru)
+      } catch (err) {
+        console.error('Gagal mengambil pengaturan:', err)
+      }
     }
+
     ambilPengaturan()
     return () => {
       unsubUsers()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   if (!isOwner) {
@@ -127,13 +199,44 @@ function Pengaturan() {
     )
   }
 
-  const handleLogoUpload = (e) => {
-    const file = e.target.files[0]
-    if (file) {
-      if (file.size > 1024 * 1024) return Swal.fire('Terlalu Besar!', 'Ukuran gambar maksimal adalah 1 MB.', 'error')
-      const reader = new FileReader()
-      reader.onloadend = () => setForm({ ...form, logo_url: reader.result })
-      reader.readAsDataURL(file)
+  const rekamAktivitas = async (aksi, detail) => {
+    try {
+      await addDoc(collection(db, 'log_aktivitas'), {
+        waktu: new Date().toISOString(),
+        user: userNama,
+        aksi,
+        detail
+      })
+    } catch (error) {
+      console.error('Gagal merekam aktivitas:', error)
+    }
+  }
+
+  const handleLogoUpload = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    if (file.size > 5 * 1024 * 1024) {
+      return Swal.fire('Terlalu Besar!', 'Pilih file gambar maksimal 5 MB (nanti otomatis diperkecil untuk struk).', 'error')
+    }
+
+    try {
+      const hasilDataUrl = await kompresLogoDataUrl(file, 360)
+      if (hasilDataUrl.length > 350 * 1024) {
+        return Swal.fire('Logo Terlalu Berat', 'Gunakan gambar logo yang lebih sederhana agar ukuran tetap ringan di database.', 'warning')
+      }
+      setForm(prev => ({ ...prev, logo_url: hasilDataUrl }))
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Logo siap (~${Math.round(hasilDataUrl.length / 1024)} KB). Klik Simpan Semua!`,
+        showConfirmButton: false,
+        timer: 2500
+      })
+    } catch (err) {
+      Swal.fire('Gagal Memproses Logo', err.message, 'error')
     }
   }
 
@@ -155,14 +258,18 @@ function Pengaturan() {
       confirmButtonText: '🔄 Ya, Tukar Sekarang!'
     }).then(async (res) => {
       if (res.isConfirmed) {
-        const nextShift = {
-          ...shiftConfig,
-          anggota_shift1: [...shiftConfig.anggota_shift2],
-          anggota_shift2: [...shiftConfig.anggota_shift1]
+        try {
+          const nextShift = {
+            ...shiftConfig,
+            anggota_shift1: [...shiftConfig.anggota_shift2],
+            anggota_shift2: [...shiftConfig.anggota_shift1]
+          }
+          setShiftConfig(nextShift)
+          await setDoc(doc(db, 'pengaturan', 'shift'), nextShift)
+          Swal.fire('Berhasil Di-Rolling!', 'Jadwal Shift 1 dan Shift 2 sudah ditukar & disimpan.', 'success')
+        } catch (err) {
+          Swal.fire('Gagal Rolling Shift', err.message, 'error')
         }
-        setShiftConfig(nextShift)
-        await setDoc(doc(db, 'pengaturan', 'shift'), nextShift)
-        Swal.fire('Berhasil Di-Rolling!', 'Jadwal Shift 1 dan Shift 2 sudah ditukar & disimpan.', 'success')
       }
     })
   }
@@ -190,9 +297,12 @@ function Pengaturan() {
         }))
         setLoadingLokasi(false)
         Swal.fire({
-          toast: true, position: 'top-end', icon: 'success',
+          toast: true,
+          position: 'top-end',
+          icon: 'success',
           title: `GPS toko didapat (akurasi ±${Math.round(pos.coords.accuracy)} m)`,
-          showConfirmButton: false, timer: 2200
+          showConfirmButton: false,
+          timer: 2200
         })
       },
       (err) => {
@@ -224,13 +334,16 @@ function Pengaturan() {
 
     const radiusFinal = Math.max(10, Number(form.radiusMeter) || 100)
     const jamFinal = parseJamDesimal(form.min_jam_kerja_kasir, 6)
+    const infoStrukFinal = String(form.info_struk ?? '').trim()
 
-    Swal.showLoading()
+    Swal.fire({ title: 'Menyimpan pengaturan...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
     try {
       await setDoc(doc(db, 'pengaturan', 'toko'), {
         nama_toko: form.nama_toko,
+        info_struk: infoStrukFinal,
         no_wa: form.no_wa,
-        logo_url: form.logo_url,
+        logo_url: form.logo_url || '',
+        tampilkan_logo_struk: form.tampilkan_logo_struk !== false,
         ukuran_kertas: form.ukuran_kertas,
         dana_operasional_per_ml: Number(form.dana_operasional_per_ml) || 0,
         lat: latFinal,
@@ -254,13 +367,117 @@ function Pengaturan() {
 
       setForm(prev => ({
         ...prev,
+        info_struk: infoStrukFinal,
         radiusMeter: radiusFinal,
         min_jam_kerja_kasir: String(jamFinal).replace('.', ',')
       }))
 
-      Swal.fire('Tersimpan!', 'Semua pengaturan toko, lokasi GPS & jadwal shift telah diperbarui.', 'success')
+      Swal.fire('Tersimpan!', 'Semua pengaturan toko, header struk, lokasi GPS & jadwal shift telah diperbarui.', 'success')
     } catch (error) {
       Swal.fire('Gagal', error.message, 'error')
+    }
+  }
+
+  const handleBagikanBackup = async (hasil) => {
+    const target = hasil || backupTerakhir
+    if (!target?.file) return
+    try {
+      await navigator.share({
+        title: `Backup Database ${form.nama_toko}`,
+        text: `File backup Excel (${target.totalDocs} dokumen)`,
+        files: [target.file]
+      })
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        Swal.fire('Gagal Membagikan', err.message, 'error')
+      }
+    }
+  }
+
+  const handleBackupExcel = async () => {
+    if (sedangBackup) return
+
+    const konfirmasi = await Swal.fire({
+      title: 'Backup Database ke Excel?',
+      html: `
+        <div style="text-align:left; font-size:13px; color:#334155; line-height:1.5;">
+          <p>Sistem akan membaca seluruh dokumen Firestore lalu membungkusnya ke dalam <b>1 file .xlsx multi-sheet</b>.</p>
+          <p style="margin-top:8px;"><b>Status Log Aktivitas:</b> ${sertakanLogAktivitas ? 'Disertakan (bisa memakan lebih banyak kuota read)' : 'Dikecualikan (Backup Cepat)'}</p>
+          <p style="margin-top:8px; color:#047857; font-size:12px;"><b>Aman:</b> Field sensitif pada koleksi <code>users</code> (password/PIN/token) otomatis disembunyikan.</p>
+        </div>
+      `,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#059669',
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: '📥 Mulai Backup (.xlsx)',
+      cancelButtonText: 'Batal'
+    })
+
+    if (!konfirmasi.isConfirmed) return
+
+    setSedangBackup(true)
+    setProgressBackup('Menyiapkan backup...')
+
+    try {
+      const hasil = await backupDatabaseExcel({
+        namaToko: form.nama_toko,
+        petugas: userNama,
+        includeLogs: sertakanLogAktivitas,
+        onProgress: (pesan) => setProgressBackup(pesan)
+      })
+
+      setBackupTerakhir(hasil)
+      unduhBlobBackup(hasil.blob, hasil.filename)
+      rekamAktivitas(
+        'Backup Database Excel',
+        `Mengunduh ${hasil.filename} (${hasil.totalDocs} dokumen, log aktivitas: ${sertakanLogAktivitas ? 'Ya' : 'Tidak'})`
+      )
+
+      const dapatShare = bisaShareFileBackup(hasil.file)
+      const daftarStatsHtml = hasil.stats
+        .map((s) => `<div style="display:flex; justify-content:space-between; font-size:12px; padding:2px 0; border-bottom:1px dashed #e2e8f0;">
+          <span>${escapeHtml(s.nama)}</span>
+          <b style="color:${s.status === 'OK' ? '#059669' : '#dc2626'};">${s.status === 'OK' ? `${s.jumlah} dok` : 'Gagal'}</b>
+        </div>`)
+        .join('')
+
+      const warningHtml = hasil.warnings.length > 0
+        ? `<div style="margin-top:10px; background:#fffbeb; border:1px solid #f59e0b; border-radius:10px; padding:8px 10px; text-align:left; font-size:11px; color:#92400e;">
+            <b>Catatan (${hasil.warnings.length}):</b><br/>
+            ${hasil.warnings.slice(0, 5).map(w => `• ${escapeHtml(w)}`).join('<br/>')}
+            ${hasil.warnings.length > 5 ? `<br/>...dan ${hasil.warnings.length - 5} catatan lainnya di log.` : ''}
+          </div>`
+        : ''
+
+      await Swal.fire({
+        icon: 'success',
+        title: 'Backup Selesai!',
+        html: `
+          <div style="text-align:left; font-size:13px; color:#334155;">
+            <p style="margin-bottom:8px;">File <b>${escapeHtml(hasil.filename)}</b> (${hasil.totalDocs} dokumen) telah dibuat & diunduh.</p>
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; max-height:190px; overflow-y:auto;">
+              ${daftarStatsHtml}
+            </div>
+            ${warningHtml}
+            ${dapatShare ? '<p style="margin-top:10px; font-size:11px; color:#475569;">Jika di HP/APK file tidak muncul di folder Unduhan, tekan <b>Bagikan File</b> di bawah untuk simpan ke Drive atau kirim ke WhatsApp.</p>' : ''}
+          </div>
+        `,
+        confirmButtonColor: '#0f172a',
+        confirmButtonText: 'OK, Selesai',
+        showDenyButton: dapatShare,
+        denyButtonColor: '#2563eb',
+        denyButtonText: '📤 Bagikan File',
+        preDeny: () => {
+          handleBagikanBackup(hasil)
+          return false
+        }
+      })
+    } catch (err) {
+      Swal.fire('Backup Gagal', err.message, 'error')
+    } finally {
+      setSedangBackup(false)
+      setProgressBackup('')
     }
   }
 
@@ -271,6 +488,7 @@ function Pengaturan() {
   const sisaMenitPreview = totalMenitMin % 60
   const latValid = form.lat !== '' && Number.isFinite(parseFloat(String(form.lat).replace(',', '.')))
   const lngValid = form.lng !== '' && Number.isFinite(parseFloat(String(form.lng).replace(',', '.')))
+  const daftarNamaKoleksi = KOLEKSI_BACKUP.filter(k => !k.isLog).map(k => k.nama).join(', ')
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -286,13 +504,13 @@ function Pengaturan() {
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-slate-50">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* KOLOM KIRI: Branding, Dana Operasional, POS */}
+          {/* KOLOM KIRI: Branding, Geofencing, Dana Operasional, POS */}
           <div className="space-y-6">
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
               <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🏢 Branding & Identitas</h2>
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm font-bold text-slate-600 mb-2">Logo Toko / Sistem</label>
+                  <label className="block text-sm font-bold text-slate-600 mb-2">Logo Toko / Struk</label>
                   <div className="flex items-center gap-4">
                     <div className="w-16 h-16 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shrink-0 relative group">
                       {form.logo_url ? (
@@ -302,90 +520,144 @@ function Pengaturan() {
                         </>
                       ) : (<span className="text-2xl opacity-50">🖼️</span>)}
                     </div>
-                    <div className="flex-1">
-                      <input type="file" accept="image/png, image/jpeg, image/jpg" onChange={handleLogoUpload} className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer" />
+                    <div className="flex-1 space-y-1.5">
+                      <input
+                        type="file"
+                        accept="image/png, image/jpeg, image/jpg"
+                        onChange={handleLogoUpload}
+                        className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                      />
+                      <p className="text-[10px] text-slate-400 font-semibold">
+                        Otomatis diperkecil ke maks. 360px agar ringan & tetap tercetak saat offline.
+                      </p>
                     </div>
                   </div>
+
+                  <label className="mt-3 flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={form.tampilkan_logo_struk !== false}
+                      onChange={e => setForm({ ...form, tampilkan_logo_struk: e.target.checked })}
+                      className="w-4 h-4 accent-indigo-600 rounded"
+                    />
+                    <span className="text-xs font-bold text-slate-700">Tampilkan logo di bagian atas struk/nota</span>
+                  </label>
                 </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-600 mb-1">Nama Toko</label>
+                  <input type="text" value={form.nama_toko} onChange={e => setForm({ ...form, nama_toko: e.target.value })} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-600 mb-1">
+                    Informasi Tambahan Struk <span className="text-[11px] font-semibold text-slate-400">(di atas No. WA)</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={form.info_struk}
+                    onChange={e => setForm({ ...form, info_struk: e.target.value })}
+                    placeholder="Contoh:&#10;Jl. Raya ...&#10;Buka Setiap Hari 08.00 - 21.00 / @instagram"
+                    className="w-full bg-slate-50 border p-2.5 rounded-xl font-semibold text-sm text-slate-800 resize-y outline-none focus:ring-2 focus:ring-indigo-400"
+                  />
+                  <p className="text-[10px] text-slate-400 font-semibold mt-1">
+                    Bisa diisi alamat toko, cabang, tagline, atau jam buka. Tekan Enter untuk baris baru; kosongkan bila tidak perlu.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-600 mb-1">No. WhatsApp</label>
+                  <input type="tel" value={form.no_wa} onChange={e => setForm({ ...form, no_wa: e.target.value })} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+                </div>
+
+                {(form.logo_url || form.info_struk || form.nama_toko) && (
+                  <div className="bg-white border border-dashed border-slate-300 rounded-xl p-3 text-center">
+                    <p className="text-[9px] font-bold text-slate-400 uppercase mb-1.5">Pratinjau Header Struk Thermal ({form.ukuran_kertas})</p>
+                    {form.logo_url && form.tampilkan_logo_struk !== false && (
+                      <img
+                        src={form.logo_url}
+                        alt="Preview Thermal"
+                        className="mx-auto object-contain grayscale contrast-150 mb-1"
+                        style={{ maxWidth: form.ukuran_kertas === '80mm' ? '150px' : '110px', maxHeight: '64px' }}
+                      />
+                    )}
+                    <p className="font-mono font-bold text-xs text-slate-900 uppercase">{form.nama_toko || 'NAMA TOKO'}</p>
+                    {form.info_struk && (
+                      <p className="font-mono text-[10px] text-slate-700 whitespace-pre-line leading-tight mt-0.5">{form.info_struk}</p>
+                    )}
+                    {form.no_wa && <p className="font-mono text-[10px] text-slate-600 mt-0.5">WA: {form.no_wa}</p>}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-emerald-200 relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Geofencing</div>
+              <h2 className="text-lg font-black text-emerald-800 mb-1 flex items-center gap-2">📍 Titik Lokasi Toko (Absensi GPS)</h2>
+              <p className="text-xs text-slate-500 mb-4">
+                Klik tombol GPS saat Anda berada di dalam toko, atau tempel koordinat dari Google Maps (contoh: <b>-7.17447, 113.47480</b>) ke kolom Latitude.
+              </p>
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAmbilLokasiToko}
+                    disabled={loadingLokasi}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-sm transition-colors"
+                  >
+                    {loadingLokasi ? '📡 Mengambil GPS...' : '📍 Ambil Lokasi Sekarang (GPS)'}
+                  </button>
+                  {latValid && lngValid && (
+                    <a
+                      href={`https://www.google.com/maps?q=${String(form.lat).replace(',', '.')},${String(form.lng).replace(',', '.')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center"
+                    >
+                      🗺️ Cek Peta
+                    </a>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-sm font-bold text-slate-600 mb-1">Nama Toko</label>
-                    <input type="text" value={form.nama_toko} onChange={e => setForm({ ...form, nama_toko: e.target.value })} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Latitude</label>
+                    <input
+                      type="text"
+                      value={form.lat}
+                      onChange={e => handleUbahLat(e.target.value)}
+                      placeholder="-7.174470"
+                      className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-emerald-400"
+                    />
                   </div>
                   <div>
-                    <label className="block text-sm font-bold text-slate-600 mb-1">No. WhatsApp</label>
-                    <input type="tel" value={form.no_wa} onChange={e => setForm({ ...form, no_wa: e.target.value })} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Longitude</label>
+                    <input
+                      type="text"
+                      value={form.lng}
+                      onChange={e => setForm({ ...form, lng: e.target.value })}
+                      placeholder="113.474800"
+                      className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-emerald-400"
+                    />
                   </div>
                 </div>
-              </div>
-              <div className="bg-white rounded-2xl p-6 shadow-sm border border-emerald-200 relative overflow-hidden">
-                <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Geofencing</div>
-                <h2 className="text-lg font-black text-emerald-800 mb-1 flex items-center gap-2">📍 Titik Lokasi Toko (Absensi GPS)</h2>
-                <p className="text-xs text-slate-500 mb-4">
-                  Klik tombol GPS saat Anda berada di dalam toko, atau tempel koordinat dari Google Maps (contoh: <b>-7.17447, 113.47480</b>) ke kolom Latitude.
-                </p>
 
-                <div className="space-y-3">
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={handleAmbilLokasiToko}
-                      disabled={loadingLokasi}
-                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-sm transition-colors"
-                    >
-                      {loadingLokasi ? '📡 Mengambil GPS...' : '📍 Ambil Lokasi Sekarang (GPS)'}
-                    </button>
-                    {latValid && lngValid && (
-                      <a
-                        href={`https://www.google.com/maps?q=${String(form.lat).replace(',', '.')},${String(form.lng).replace(',', '.')}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center"
-                      >
-                        🗺️ Cek Peta
-                      </a>
-                    )}
+                <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200 flex items-center justify-between gap-3">
+                  <div>
+                    <label className="block text-[10px] font-black text-emerald-900 uppercase">Radius Maksimal Absen</label>
+                    <span className="text-[9px] font-bold text-emerald-700">Disarankan 50–100 m agar sinyal GPS HP indoor tidak ditolak</span>
                   </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Latitude</label>
-                      <input
-                        type="text"
-                        value={form.lat}
-                        onChange={e => handleUbahLat(e.target.value)}
-                        placeholder="-7.174470"
-                        className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-emerald-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Longitude</label>
-                      <input
-                        type="text"
-                        value={form.lng}
-                        onChange={e => setForm({ ...form, lng: e.target.value })}
-                        placeholder="113.474800"
-                        className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl font-bold text-xs text-slate-800 outline-none focus:ring-2 focus:ring-emerald-400"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200 flex items-center justify-between gap-3">
-                    <div>
-                      <label className="block text-[10px] font-black text-emerald-900 uppercase">Radius Maksimal Absen</label>
-                      <span className="text-[9px] font-bold text-emerald-700">Disarankan 50–100 m agar sinyal GPS HP indoor tidak ditolak</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <input
-                        type="number"
-                        min="10"
-                        max="5000"
-                        value={form.radiusMeter}
-                        onChange={e => setForm({ ...form, radiusMeter: e.target.value })}
-                        className="w-20 bg-white border border-emerald-300 p-1.5 rounded-lg font-black text-emerald-800 text-center text-sm"
-                      />
-                      <span className="text-[10px] font-bold text-emerald-700">meter</span>
-                    </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      type="number"
+                      min="10"
+                      max="5000"
+                      value={form.radiusMeter}
+                      onChange={e => setForm({ ...form, radiusMeter: e.target.value })}
+                      className="w-20 bg-white border border-emerald-300 p-1.5 rounded-lg font-black text-emerald-800 text-center text-sm"
+                    />
+                    <span className="text-[10px] font-bold text-emerald-700">meter</span>
                   </div>
                 </div>
               </div>
@@ -478,7 +750,7 @@ function Pengaturan() {
             </div>
           </div>
 
-          {/* KOLOM KANAN: Shift & Rolling Mingguan + Uang Makan & Bonus Full */}
+          {/* KOLOM KANAN: Shift & Rolling Mingguan, Uang Makan & Bonus Full, Backup Excel */}
           <div className="space-y-6">
             {/* PENGATURAN SHIFT & ROLLING */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-indigo-200 relative overflow-hidden">
@@ -493,7 +765,6 @@ function Pengaturan() {
                 </button>
               </div>
 
-              {/* JAM SHIFT 1 & SHIFT 2 */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 <div className="bg-sky-50 p-3.5 rounded-xl border border-sky-200">
                   <div className="flex justify-between items-center mb-2">
@@ -524,7 +795,6 @@ function Pengaturan() {
                 </div>
               </div>
 
-              {/* PEMBAGIAN ANGGOTA SHIFT */}
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                 <p className="text-[10px] font-black text-slate-500 uppercase tracking-wider mb-2.5">Pembagian Tim Pekan Ini:</p>
                 {karyawanList.length === 0 ? (
@@ -623,6 +893,67 @@ function Pengaturan() {
                   </button>.
                 </div>
               </div>
+            </div>
+
+            {/* BACKUP DATABASE EXCEL */}
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-teal-200 relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-teal-600 text-white text-[9px] font-black px-3 py-1 rounded-bl-lg uppercase tracking-wider">Arsip Owner</div>
+              <h2 className="text-lg font-black text-teal-800 mb-2 flex items-center gap-2">💾 Backup Database Excel (.xlsx)</h2>
+              <p className="text-xs text-slate-500 mb-3 leading-relaxed">
+                Menyimpan seluruh koleksi Firestore ke dalam 1 file Excel multi-sheet (termasuk sheet terpisah <b>transaksi_items</b> agar aman dari batas sel Excel).
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] text-slate-600 mb-3 space-y-1">
+                <p><b>Koleksi utama:</b> {daftarNamaKoleksi}</p>
+                <p className="text-emerald-700 font-semibold">• Field sensitif (password/PIN/token) pada koleksi <code>users</code> otomatis dikecualikan.</p>
+              </div>
+
+              <label className="flex items-center gap-2.5 bg-teal-50/70 border border-teal-200 rounded-xl px-3 py-2.5 mb-4 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={sertakanLogAktivitas}
+                  onChange={e => setSertakanLogAktivitas(e.target.checked)}
+                  disabled={sedangBackup}
+                  className="w-4 h-4 accent-teal-600 rounded"
+                />
+                <span className="text-xs font-bold text-teal-900">
+                  Sertakan <code>log_aktivitas</code> (opsional — bisa ribuan baris & memakai kuota read lebih banyak)
+                </span>
+              </label>
+
+              {sedangBackup && progressBackup && (
+                <div className="mb-3 bg-indigo-50 border border-indigo-200 text-indigo-800 px-3 py-2 rounded-xl text-xs font-bold animate-pulse">
+                  ⏳ {progressBackup}
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  onClick={handleBackupExcel}
+                  disabled={sedangBackup}
+                  className="flex-1 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white py-3 px-4 rounded-xl font-black text-sm shadow-md transition-all active:scale-95"
+                >
+                  {sedangBackup ? '⏳ Memproses Backup...' : '📥 Download Backup Excel (.xlsx)'}
+                </button>
+
+                {backupTerakhir?.file && bisaShareFileBackup(backupTerakhir.file) && (
+                  <button
+                    type="button"
+                    onClick={() => handleBagikanBackup(backupTerakhir)}
+                    disabled={sedangBackup}
+                    className="sm:w-auto bg-blue-600 hover:bg-blue-700 text-white py-3 px-4 rounded-xl font-bold text-xs shadow-md transition-all active:scale-95"
+                  >
+                    📤 Bagikan File Terakhir
+                  </button>
+                )}
+              </div>
+
+              {backupTerakhir && (
+                <p className="text-[10px] font-bold text-slate-400 mt-2.5 text-center sm:text-left">
+                  Terakhir dibackup: {backupTerakhir.filename} ({backupTerakhir.totalDocs} dokumen)
+                </p>
+              )}
             </div>
           </div>
         </div>

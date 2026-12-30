@@ -38,7 +38,10 @@ function POS() {
 
   const [pengaturanToko, setPengaturanToko] = useState({
     nama_toko: 'Menara Wangi',
+    info_struk: '',
     no_wa: '',
+    logo_url: '',
+    tampilkan_logo_struk: true,
     ukuran_kertas: '58mm',
     dana_operasional_per_ml: 250
   })
@@ -135,7 +138,10 @@ function POS() {
           const td = docToko.data()
           setPengaturanToko({
             nama_toko: td.nama_toko || 'Menara Wangi',
+            info_struk: td.info_struk || '',
             no_wa: td.no_wa || '',
+            logo_url: td.logo_url || '',
+            tampilkan_logo_struk: td.tampilkan_logo_struk !== undefined ? Boolean(td.tampilkan_logo_struk) : true,
             ukuran_kertas: td.ukuran_kertas || '58mm',
             dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250
           })
@@ -1264,8 +1270,13 @@ function POS() {
   }
 
   const cetakStruk = (dataTrx, tampilkanPeringatanPopup = true) => {
-    const maxWidth = pengaturanToko.ukuran_kertas === '80mm' ? '76mm' : '48mm'
-    const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
+    const is80mm = pengaturanToko.ukuran_kertas === '80mm'
+    const maxWidth = is80mm ? '76mm' : '48mm'
+    const fontSize = is80mm ? '14px' : '11px'
+    const logoMaxWidth = is80mm ? '45mm' : '32mm'
+    const logoRaw = String(pengaturanToko.logo_url || '').trim()
+    const logoValid = pengaturanToko.tampilkan_logo_struk !== false &&
+      (logoRaw.startsWith('data:image/') || logoRaw.startsWith('https://') || logoRaw.startsWith('http://'))
     const printWindow = window.open('', 'PRINT', 'height=600,width=400')
 
     if (!printWindow) {
@@ -1286,13 +1297,19 @@ function POS() {
           <style>
             @page { margin: 0; size: auto; }
             body { font-family: 'Courier New', Courier, monospace; width: ${maxWidth}; margin: 0; padding: 0 5px; font-size: ${fontSize}; color: #000; line-height: 1.2; }
-            h2 { text-align: center; margin: 5px 0; font-size: ${pengaturanToko.ukuran_kertas === '80mm' ? '18px' : '14px'}; text-transform: uppercase; }
+            .logo-wrap { text-align: center; margin: 4px 0 4px; }
+            .logo { max-width: ${logoMaxWidth}; max-height: 22mm; width: auto; height: auto; object-fit: contain; filter: grayscale(100%) contrast(150%); display: inline-block; }
+            h2 { text-align: center; margin: 4px 0; font-size: ${is80mm ? '18px' : '14px'}; text-transform: uppercase; }
             p { margin: 2px 0; } .center { text-align: center; } .divider { border-bottom: 1px dashed #000; margin: 5px 0; }
             .flex { display: flex; justify-content: space-between; } .bold { font-weight: bold; } .item-name { margin-bottom: 2px; }
+            .info-struk { white-space: pre-line; font-size: ${is80mm ? '12px' : '10px'}; margin: 2px 0; }
           </style>
         </head>
         <body>
+          ${logoValid ? `<div class="logo-wrap"><img id="struk-logo" src="${escapeHtml(logoRaw)}" alt="Logo" class="logo" /></div>` : ''}
           <h2>${escapeHtml(pengaturanToko.nama_toko)}</h2>
+          <h2>${escapeHtml(pengaturanToko.nama_toko)}</h2>
+          ${pengaturanToko.info_struk ? `<p class="center info-struk">${escapeHtml(pengaturanToko.info_struk)}</p>` : ''}
           ${pengaturanToko.no_wa ? `<p class="center">WA: ${escapeHtml(pengaturanToko.no_wa)}</p>` : ''}
           <div class="divider"></div>
           <p>Tgl : ${escapeHtml(dataTrx.tanggal)}</p>
@@ -1351,7 +1368,36 @@ function POS() {
     printWindow.document.write(htmlContent)
     printWindow.document.close()
     printWindow.focus()
-    setTimeout(() => { printWindow.print(); printWindow.close() }, 250)
+
+    let sudahCetak = false
+    const jalankanCetak = () => {
+      if (sudahCetak || printWindow.closed) return
+      sudahCetak = true
+      printWindow.addEventListener('afterprint', () => {
+        try { printWindow.close() } catch { /* ignore */ }
+      })
+      setTimeout(() => {
+        try { printWindow.print() } catch { /* ignore */ }
+      }, 150)
+    }
+
+    if (logoValid) {
+      const imgEl = printWindow.document.getElementById('struk-logo')
+      if (imgEl && !imgEl.complete) {
+        imgEl.addEventListener('load', jalankanCetak)
+        imgEl.addEventListener('error', () => {
+          imgEl.style.display = 'none'
+          jalankanCetak()
+        })
+        setTimeout(jalankanCetak, 2500) // Batas aman jika gambar lambat/offline
+      } else {
+        if (imgEl && imgEl.naturalWidth === 0) imgEl.style.display = 'none'
+        jalankanCetak()
+      }
+    } else {
+      jalankanCetak()
+    }
+
     return true
   }
 

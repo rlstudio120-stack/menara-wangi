@@ -477,7 +477,7 @@ function Absensi() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {rekapGajiKaryawan.map(k => (
                 <div key={k.id} className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
-                  <div className="flex justify-between items-start border-b border-slate-100 pb-3 gap-2">
+                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start border-b border-slate-100 pb-3 gap-2.5">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-black text-slate-800 text-base">👤 {k.nama}</h4>
@@ -486,16 +486,21 @@ function Absensi() {
                         </span>
                       </div>
                       <p className="text-[10px] font-bold text-indigo-600 mt-1">⏰ {k.shiftLabel}</p>
-                      <p className="text-[10px] font-bold text-slate-400">
-                        📅 Siklus: <span className="text-slate-600">{k.labelPeriode}</span>
+                      <p className="text-xs sm:text-[13px] font-bold text-slate-500 mt-0.5">
+                        📅 Siklus: <span className="text-slate-700">{k.labelPeriode}</span>
                       </p>
-                      <p className="text-[10px] font-bold text-slate-400">
+                      <p className="text-[10px] font-bold text-slate-400 mt-0.5">
                         ⏱️ Durasi: <span className="text-slate-600">{k.totalMenit > 0 ? `${k.jam} jam ${k.menit} menit` : '0 jam 0 menit'}</span>
                       </p>
                     </div>
-                    <div className="text-right shrink-0">
-                      <span className={`text-[10px] font-black px-2.5 py-1 rounded-full border inline-block ${k.sisaHariGajian <= 3 ? 'bg-red-50 text-red-600 border-red-200 animate-pulse' : 'bg-indigo-50 text-indigo-700 border-indigo-100'}`}>
-                        {k.sisaHariGajian === 0 ? '🎉 Gajian Hari Ini' : `Gajian Tgl ${k.tglGajian} (${k.sisaHariGajian} hr)`}
+                    <div className="sm:text-right shrink-0">
+                      <span className={`text-sm sm:text-base font-black px-3.5 py-2 rounded-xl border-2 inline-block leading-tight shadow-sm ${k.sisaHariGajian <= 3 ? 'bg-red-50 text-red-600 border-red-300 animate-pulse' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}`}>
+                        {k.sisaHariGajian === 0 ? '🎉 Gajian Hari Ini' : `Gajian Tgl ${k.tglGajian}`}
+                        {k.sisaHariGajian > 0 && (
+                          <span className="block text-xs font-extrabold opacity-85 mt-0.5">
+                            ({k.sisaHariGajian} hari lagi)
+                          </span>
+                        )}
                       </span>
                     </div>
                   </div>

@@ -4,6 +4,13 @@ import { collection, onSnapshot, query, orderBy, doc, getDoc, addDoc, deleteDoc,
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 
+const escapeHtml = (str) => String(str ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;')
+
 function Laporan() {
   const navigate = useNavigate()
   const userRole = localStorage.getItem('userRole') || 'Kasir'
@@ -24,7 +31,14 @@ function Laporan() {
   const [showModalOpr, setShowModalOpr] = useState(false)
   const [formOpr, setFormOpr] = useState({ nominal: '', keterangan: '' })
 
-  const [pengaturanToko, setPengaturanToko] = useState({ nama_toko: 'Menara Wangi', no_wa: '', ukuran_kertas: '58mm' })
+  const [pengaturanToko, setPengaturanToko] = useState({
+    nama_toko: 'Menara Wangi',
+    info_struk: '',
+    no_wa: '',
+    logo_url: '',
+    tampilkan_logo_struk: true,
+    ukuran_kertas: '58mm'
+  })
   const [pengaturanPoin, setPengaturanPoin] = useState({ kelipatan_poin_rp: 10000 })
 
   const [filterWaktu, setFilterWaktu] = useState('Bulan Ini')
@@ -46,21 +60,27 @@ function Laporan() {
   const [cariPeringkat, setCariPeringkat] = useState('')
 
   useEffect(() => {
-    const fetchToko = async () => {
-      const docToko = await getDoc(doc(db, 'pengaturan', 'toko'))
+    const unsubToko = onSnapshot(doc(db, 'pengaturan', 'toko'), (docToko) => {
       if (docToko.exists()) {
+        const td = docToko.data()
         setPengaturanToko({
-          nama_toko: docToko.data().nama_toko || 'Menara Wangi',
-          no_wa: docToko.data().no_wa || '',
-          ukuran_kertas: docToko.data().ukuran_kertas || '58mm'
+          nama_toko: td.nama_toko || 'Menara Wangi',
+          info_struk: td.info_struk || '',
+          no_wa: td.no_wa || '',
+          logo_url: td.logo_url || '',
+          tampilkan_logo_struk: td.tampilkan_logo_struk !== undefined ? Boolean(td.tampilkan_logo_struk) : true,
+          ukuran_kertas: td.ukuran_kertas || '58mm'
         })
       }
+    })
+
+    const fetchPoin = async () => {
       const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
       if (docPoin.exists()) {
         setPengaturanPoin({ kelipatan_poin_rp: Number(docPoin.data().kelipatan_poin_rp) || 10000 })
       }
     }
-    fetchToko()
+    fetchPoin()
 
     const qTrx = query(collection(db, 'transaksi'), orderBy('tanggal', 'desc'))
     const unsubTrx = onSnapshot(qTrx, (snapshot) => {
@@ -86,6 +106,7 @@ function Laporan() {
     })
 
     return () => {
+      unsubToko()
       unsubTrx()
       unsubShift()
       unsubPengToko()
@@ -100,7 +121,7 @@ function Laporan() {
         <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-sm w-full border border-red-100">
           <div className="text-5xl mb-4">⛔</div>
           <h1 className="text-xl font-bold mb-2">Akses Terlarang</h1>
-          <p className="text-sm text-slate-500 mb-6">Hanya Owner dan Admin yang dapat membuka halaman Laporan.</p>
+          <p className="text-sm text-slate-500 mb-6">Halaman Laporan hanya dapat dibuka oleh Owner dan Admin.</p>
           <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold">Kembali</button>
         </div>
       </div>
@@ -449,13 +470,21 @@ function Laporan() {
   const cetakLaporanPDF = () => {
     if (!isOwner) return
     const printWindow = window.open('', 'PRINT', 'height=800,width=1200')
+    if (!printWindow) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Pop-up Diblokir Browser',
+        text: 'Izinkan pop-up untuk mencetak laporan PDF.'
+      })
+      return
+    }
     const judulReport = 'Laporan Rincian Transaksi Toko'
     const subJudulPeriode = filterWaktu === 'Pilih Tanggal' ? `${startDate} s/d ${endDate}` : filterWaktu
 
     const htmlContent = `
       <html>
         <head>
-          <title>${judulReport} - ${pengaturanToko.nama_toko}</title>
+          <title>${judulReport} - ${escapeHtml(pengaturanToko.nama_toko)}</title>
           <style>
             @page { size: A4 landscape; margin: 10mm 15mm 10mm 15mm; }
             body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 11px; color: #333; margin: 0; padding: 0; }
@@ -475,8 +504,8 @@ function Laporan() {
         </head>
         <body>
           <div class="header-print">
-            <h1>${pengaturanToko.nama_toko}</h1>
-            <div class="subtitle">${judulReport} | Periode: ${subJudulPeriode}</div>
+            <h1>${escapeHtml(pengaturanToko.nama_toko)}</h1>
+            <div class="subtitle">${judulReport} | Periode: ${escapeHtml(subJudulPeriode)}</div>
           </div>
           <table>
             <thead>
@@ -500,10 +529,10 @@ function Laporan() {
                 return `
                   <tr>
                     <td class="text-center">${index + 1}</td>
-                    <td><b>${new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b><br/><span>${trx.petugas || 'Kasir'}</span></td>
-                    <td><b>${trx.pelanggan || 'Umum'}</b><br/><span>${trx.jenis_penjualan || 'Eceran'}</span></td>
-                    <td><ul class="item-list">${trx.items?.map(i => `<li>${String(i.qty).replace('.', ',')}x ${i.nama}</li>`).join('') || ''}</ul></td>
-                    <td><b>${trx.metode || 'Tunai'}</b></td>
+                    <td><b>${new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b><br/><span>${escapeHtml(trx.petugas || 'Kasir')}</span></td>
+                    <td><b>${escapeHtml(trx.pelanggan || 'Umum')}</b><br/><span>${escapeHtml(trx.jenis_penjualan || 'Eceran')}</span></td>
+                    <td><ul class="item-list">${trx.items?.map(i => `<li>${String(i.qty).replace('.', ',')}x ${escapeHtml(i.nama)}</li>`).join('') || ''}</ul></td>
+                    <td><b>${escapeHtml(trx.metode || 'Tunai')}</b></td>
                     <td class="text-right">${(Number(trx.omset) || 0).toLocaleString('id-ID')}</td>
                     <td class="text-right">${modalAsli.toLocaleString('id-ID')}</td>
                     <td class="text-right">${opr.toLocaleString('id-ID')}</td>
@@ -522,7 +551,7 @@ function Laporan() {
               </tr>
             </tfoot>
           </table>
-          <div class="footer-info">Dicetak oleh sistem ${pengaturanToko.nama_toko} pada: ${new Date().toLocaleString('id-ID')}</div>
+          <div class="footer-info">Dicetak oleh sistem ${escapeHtml(pengaturanToko.nama_toko)} pada: ${new Date().toLocaleString('id-ID')}</div>
         </body>
       </html>
     `
@@ -533,9 +562,25 @@ function Laporan() {
   }
 
   const cetakStrukUlang = (trx) => {
-    const maxWidth = pengaturanToko.ukuran_kertas === '80mm' ? '76mm' : '48mm'
-    const fontSize = pengaturanToko.ukuran_kertas === '80mm' ? '14px' : '11px'
+    const is80mm = pengaturanToko.ukuran_kertas === '80mm'
+    const maxWidth = is80mm ? '76mm' : '48mm'
+    const fontSize = is80mm ? '14px' : '11px'
+    const logoMaxWidth = is80mm ? '45mm' : '32mm'
+    const logoRaw = String(pengaturanToko.logo_url || '').trim()
+    const logoLower = logoRaw.toLowerCase()
+    const logoValid = pengaturanToko.tampilkan_logo_struk !== false &&
+      (logoLower.startsWith('data:image/') || logoLower.startsWith('https://') || logoLower.startsWith('http://'))
+    const infoStruk = String(pengaturanToko.info_struk || '').trim()
     const printWindow = window.open('', 'PRINT', 'height=600,width=400')
+
+    if (!printWindow) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Pop-up Diblokir Browser',
+        text: 'Izinkan pop-up untuk mencetak ulang struk dari Laporan.'
+      })
+      return false
+    }
 
     const subTotal = (Number(trx.omset) || 0) + (Number(trx.diskon) || 0)
     const tanggalFormat = new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -543,47 +588,56 @@ function Laporan() {
     const htmlContent = `
       <html>
         <head>
-          <title>Struk - ${pengaturanToko.nama_toko}</title>
+          <title>Struk - ${escapeHtml(pengaturanToko.nama_toko)}</title>
           <style>
             @page { margin: 0; size: auto; }
             body { font-family: 'Courier New', Courier, monospace; width: ${maxWidth}; margin: 0; padding: 0 5px; font-size: ${fontSize}; color: #000; line-height: 1.2; }
-            h2 { text-align: center; margin: 5px 0; font-size: ${pengaturanToko.ukuran_kertas === '80mm' ? '18px' : '14px'}; text-transform: uppercase; }
+            .logo-wrap { text-align: center; margin: 4px 0 4px; }
+            .logo { max-width: ${logoMaxWidth}; max-height: 22mm; width: auto; height: auto; object-fit: contain; filter: grayscale(100%) contrast(150%); display: inline-block; }
+            h2 { text-align: center; margin: 4px 0; font-size: ${is80mm ? '18px' : '14px'}; text-transform: uppercase; }
+            .info-struk { white-space: pre-line; font-size: ${is80mm ? '12px' : '10px'}; margin: 2px 0; }
             p { margin: 2px 0; } .center { text-align: center; } .divider { border-bottom: 1px dashed #000; margin: 5px 0; }
             .flex { display: flex; justify-content: space-between; } .bold { font-weight: bold; } .item-name { margin-bottom: 2px; }
           </style>
         </head>
         <body>
-          <h2>${pengaturanToko.nama_toko}</h2>
-          ${pengaturanToko.no_wa ? `<p class="center">WA: ${pengaturanToko.no_wa}</p>` : ''}
+          ${logoValid ? `<div class="logo-wrap"><img id="struk-logo" src="${escapeHtml(logoRaw)}" alt="Logo" class="logo" /></div>` : ''}
+          <h2>${escapeHtml(pengaturanToko.nama_toko)}</h2>
+          ${infoStruk ? `<p class="center info-struk">${escapeHtml(infoStruk)}</p>` : ''}
+          ${pengaturanToko.no_wa ? `<p class="center">WA: ${escapeHtml(pengaturanToko.no_wa)}</p>` : ''}
           <div class="divider"></div>
-          <p>Tgl : ${tanggalFormat}</p>
-          <p>Kasir: ${trx.petugas || 'Kasir'}</p>
-          <p>Plg  : ${trx.pelanggan || 'Umum'}</p>
-          ${trx.jenis_penjualan && trx.jenis_penjualan !== 'Eceran' ? `<p class="bold">Jenis: ${trx.jenis_penjualan.toUpperCase()}</p>` : ''}
+          <p>Tgl : ${escapeHtml(tanggalFormat)}</p>
+          <p>Kasir: ${escapeHtml(trx.petugas || 'Kasir')}</p>
+          <p>Plg  : ${escapeHtml(trx.pelanggan || 'Umum')}</p>
+          ${trx.jenis_penjualan && trx.jenis_penjualan !== 'Eceran' ? `<p class="bold">Jenis: ${escapeHtml(trx.jenis_penjualan.toUpperCase())}</p>` : ''}
           <div class="divider"></div>
-          ${(trx.items || []).map(item => `
-            <div>
-              <p class="item-name">${item.nama}</p>
-              <div class="flex">
-                <span>${String(item.qty).replace('.', ',')} x${(item.jual || 0).toLocaleString('id-ID')}</span>
-                <span>${((item.qty || 0) * (item.jual || 0)).toLocaleString('id-ID')}</span>
+          ${(trx.items || []).map(item => {
+            const qtyNum = Number(String(item.qty ?? 0).replace(',', '.')) || 0
+            const jualNum = Number(item.jual) || 0
+            return `
+              <div>
+                <p class="item-name">${escapeHtml(item.nama)}</p>
+                <div class="flex">
+                  <span>${String(item.qty ?? 0).replace('.', ',')} x${jualNum.toLocaleString('id-ID')}</span>
+                  <span>${Math.round(qtyNum * jualNum).toLocaleString('id-ID')}</span>
+                </div>
               </div>
-            </div>
-          `).join('')}
+            `
+          }).join('')}
           <div class="divider"></div>
-          <div class="flex"><span>Subtotal:</span><span>${subTotal.toLocaleString('id-ID')}</span></div>
-          ${trx.diskon > 0 ? `<div class="flex"><span>Diskon (${trx.diskon_persen || 0}%):</span><span>-${trx.diskon.toLocaleString('id-ID')}</span></div>` : ''}
+          <div class="flex"><span>Subtotal:</span><span>${Math.round(subTotal).toLocaleString('id-ID')}</span></div>
+          ${(Number(trx.diskon) || 0) > 0 ? `<div class="flex"><span>Diskon (${Number(trx.diskon_persen) || 0}%):</span><span>-${Math.round(Number(trx.diskon) || 0).toLocaleString('id-ID')}</span></div>` : ''}
           <div class="divider"></div>
-          <div class="flex bold"><span>TOTAL:</span><span>${(trx.omset || 0).toLocaleString('id-ID')}</span></div>
+          <div class="flex bold"><span>TOTAL:</span><span>${Math.round(Number(trx.omset) || 0).toLocaleString('id-ID')}</span></div>
           ${trx.metode === 'Campuran' ? `
-            <div class="flex"><span>Tunai:</span><span>${(trx.omset_tunai || 0).toLocaleString('id-ID')}</span></div>
-            <div class="flex"><span>${trx.metode_non_tunai || 'Non-Tunai'}:</span><span>${(trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer || 0).toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>Tunai:</span><span>${Math.round(Number(trx.omset_tunai) || 0).toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>${escapeHtml(trx.metode_non_tunai || 'Non-Tunai')}:</span><span>${Math.round(Number(trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer) || 0).toLocaleString('id-ID')}</span></div>
           ` : `
-            <div class="flex"><span>Metode:</span><span>${trx.metode || 'Tunai'}</span></div>
+            <div class="flex"><span>Metode:</span><span>${escapeHtml(trx.metode || 'Tunai')}</span></div>
           `}
-          <p class="center mt-2" style="font-size: 9px; font-style: italic;">*Cetak Ulang Arsip Laporan</p>
+          <p class="center" style="margin-top:8px; font-size: 9px; font-style: italic;">*Cetak Ulang Arsip Laporan</p>
           <div class="divider"></div>
-          <p class="center mt-2">Terima Kasih</p>
+          <p class="center" style="margin-top:8px;">Terima Kasih</p>
           <br/><br/><br/><br/><br/>
         </body>
       </html>
@@ -591,7 +645,59 @@ function Laporan() {
     printWindow.document.write(htmlContent)
     printWindow.document.close()
     printWindow.focus()
-    setTimeout(() => { printWindow.print(); printWindow.close() }, 250)
+
+    let sudahCetak = false
+    let sudahPemicuPrint = false
+
+    const pemicuPrint = () => {
+      if (sudahPemicuPrint || printWindow.closed) return
+      sudahPemicuPrint = true
+      const imgCheck = printWindow.document.getElementById('struk-logo')
+      if (imgCheck && imgCheck.complete && imgCheck.naturalWidth === 0) {
+        imgCheck.style.display = 'none'
+      }
+      setTimeout(() => {
+        try { printWindow.print() } catch { /* ignore */ }
+      }, 200)
+    }
+
+    const jalankanCetak = () => {
+      if (sudahCetak || printWindow.closed) return
+      sudahCetak = true
+      printWindow.addEventListener('afterprint', () => {
+        try { printWindow.close() } catch { /* ignore */ }
+      })
+
+      const imgEl = printWindow.document.getElementById('struk-logo')
+      if (imgEl && imgEl.style.display !== 'none' && typeof imgEl.decode === 'function') {
+        imgEl.decode().catch(() => {}).finally(pemicuPrint)
+        setTimeout(pemicuPrint, 800)
+      } else {
+        pemicuPrint()
+      }
+    }
+
+    if (logoValid) {
+      const imgEl = printWindow.document.getElementById('struk-logo')
+      if (imgEl) {
+        if (imgEl.complete && imgEl.naturalWidth > 0) {
+          jalankanCetak()
+        } else {
+          imgEl.addEventListener('load', jalankanCetak, { once: true })
+          imgEl.addEventListener('error', () => {
+            imgEl.style.display = 'none'
+            jalankanCetak()
+          }, { once: true })
+          setTimeout(jalankanCetak, 2500)
+        }
+      } else {
+        jalankanCetak()
+      }
+    } else {
+      jalankanCetak()
+    }
+
+    return true
   }
 
   return (
