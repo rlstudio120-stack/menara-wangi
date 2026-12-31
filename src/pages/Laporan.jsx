@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { collection, onSnapshot, query, orderBy, doc, getDoc, addDoc, deleteDoc, writeBatch, increment, getDocs, where } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, doc, getDoc, addDoc, deleteDoc, runTransaction, increment, getDocs, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import { isPrinterNativeAvailable, getSavedPrinter, printStrukBluetooth } from '../utils/thermalPrinter'
@@ -11,6 +11,51 @@ const escapeHtml = (str) => String(str ?? '')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;')
   .replace(/'/g, '&#39;')
+
+const round2 = (num) => Number((Number(num) || 0).toFixed(2))
+const parseQty = (val) => Number(String(val ?? 0).replace(',', '.')) || 0
+
+const getSubtotalItem = (item) => {
+  const rawQty = parseQty(item?.qty)
+  if (item?.mode_input === 'nominal' && item?.subtotal_final !== undefined && item?.subtotal_final !== null) {
+    return Math.round(Number(item.subtotal_final) || 0)
+  }
+  return Math.round(rawQty * (Number(item?.jual) || 0))
+}
+
+const getInfoSatuanItem = (item) => {
+  const qtyNum = parseQty(item?.qty)
+  const qtyText = String(round2(qtyNum)).replace('.', ',')
+  if (item?.isSegel) {
+    return `${qtyText} btl`
+  }
+  if (item?.kategori === 'Botol') {
+    const qtyPerUnit = Number(item?.qty_per_unit) || 1
+    const labelUnit = item?.satuan_label || 'pcs'
+    const totalPcs = item?.qty_pcs !== undefined && item?.qty_pcs !== null
+      ? round2(Number(item.qty_pcs) || 0)
+      : round2(qtyNum * qtyPerUnit)
+    return qtyPerUnit > 1 ? `${qtyText} ${labelUnit} (${totalPcs} pcs)` : `${qtyText} ${labelUnit}`
+  }
+  if (item?.kategori === 'Bibit' || item?.kategori === 'Campuran') {
+    return `${qtyText} ml`
+  }
+  return qtyText
+}
+
+const getQtyStokPeringkat = (item) => {
+  const rawQty = parseQty(item?.qty)
+  if (item?.isSegel) {
+    return round2((Number(item?.berat_ml) || 500) * rawQty)
+  }
+  if (item?.kategori === 'Botol') {
+    const qtyPerUnit = Number(item?.qty_per_unit) || 1
+    return item?.qty_pcs !== undefined && item?.qty_pcs !== null
+      ? round2(Number(item.qty_pcs) || 0)
+      : round2(rawQty * qtyPerUnit)
+  }
+  return round2(rawQty)
+}
 
 function Laporan() {
   const navigate = useNavigate()
@@ -75,13 +120,11 @@ function Laporan() {
       }
     })
 
-    const fetchPoin = async () => {
-      const docPoin = await getDoc(doc(db, 'pengaturan', 'poin'))
+    const unsubPoin = onSnapshot(doc(db, 'pengaturan', 'poin'), (docPoin) => {
       if (docPoin.exists()) {
         setPengaturanPoin({ kelipatan_poin_rp: Number(docPoin.data().kelipatan_poin_rp) || 10000 })
       }
-    }
-    fetchPoin()
+    })
 
     const qTrx = query(collection(db, 'transaksi'), orderBy('tanggal', 'desc'))
     const unsubTrx = onSnapshot(qTrx, (snapshot) => {
@@ -108,6 +151,7 @@ function Laporan() {
 
     return () => {
       unsubToko()
+      unsubPoin()
       unsubTrx()
       unsubShift()
       unsubPengToko()
@@ -129,7 +173,7 @@ function Laporan() {
     )
   }
 
-  const formatRibuanHTML = (angka) => Math.round(angka || 0).toLocaleString('id-ID')
+  const formatRibuanHTML = (angka) => Math.round(Number(angka) || 0).toLocaleString('id-ID')
   const formatRibuanInput = (angka) => {
     if (!angka) return ''
     const raw = angka.toString().replace(/\D/g, '')
@@ -152,10 +196,24 @@ function Laporan() {
 
   const getFilteredData = (dataArray, dateKey = 'tanggal', fallbackKey = 'waktu') => {
     const hariIni = new Date()
+    let sTime = 0
+    let eTime = Infinity
+    if (filterWaktu === 'Pilih Tanggal') {
+      if (startDate) {
+        const [sy, sm, sd] = startDate.split('-').map(Number)
+        sTime = new Date(sy, sm - 1, sd, 0, 0, 0, 0).getTime()
+      }
+      if (endDate) {
+        const [ey, em, ed] = endDate.split('-').map(Number)
+        eTime = new Date(ey, em - 1, ed, 23, 59, 59, 999).getTime()
+      }
+    }
+
     return dataArray.filter(item => {
       const tglString = item[dateKey] || item[fallbackKey] || item.tanggal
       if (!tglString) return true
       const tglItem = new Date(tglString)
+      if (Number.isNaN(tglItem.getTime())) return false
 
       if (filterWaktu === 'Hari Ini') return tglItem.toDateString() === hariIni.toDateString()
       if (filterWaktu === 'Bulan Ini') {
@@ -164,8 +222,6 @@ function Laporan() {
       if (filterWaktu === 'Pilih Tanggal') {
         if (!startDate && !endDate) return true
         const tTime = tglItem.getTime()
-        const sTime = startDate ? new Date(startDate).setHours(0, 0, 0, 0) : 0
-        const eTime = endDate ? new Date(endDate).setHours(23, 59, 59, 999) : Infinity
         return tTime >= sTime && tTime <= eTime
       }
       return true
@@ -186,13 +242,81 @@ function Laporan() {
       mod = trx.items.reduce((sum, i) => {
         let itemModal = Number(i.modal) || 0
         if (itemModal === 0) {
-          const prodMatched = produkList.find(p => p.nama === i.nama)
-          if (prodMatched) itemModal = Number(prodMatched.modal) || 0
+          const lookupId = i.real_id || i.id
+          const prodMatched = produkList.find(p => p.id === lookupId) ||
+            produkList.find(p => (p.nama || '').trim().toLowerCase() === (i.nama || '').trim().toLowerCase())
+          if (prodMatched) {
+            const baseModal = Number(prodMatched.modal) || 0
+            if (i.isSegel) {
+              itemModal = baseModal * (Number(i.berat_ml) || 500)
+            } else if (i.kategori === 'Botol') {
+              itemModal = baseModal * (Number(i.qty_per_unit) || 1)
+            } else {
+              itemModal = baseModal
+            }
+          }
         }
-        return sum + (itemModal * (Number(i.qty) || 0))
+        return sum + (itemModal * parseQty(i.qty))
       }, 0)
     }
-    return mod
+    return Math.round(mod)
+  }
+
+  const buildDataTrxStruk = (trx) => {
+    const omsetNum = Math.round(Number(trx.omset) || 0)
+    const diskonNum = Math.round(Number(trx.diskon) || 0)
+    const potonganPoinNum = Math.round(Number(trx.potongan_poin) || 0)
+    const subTotalTrx = omsetNum + diskonNum + potonganPoinNum
+    const tanggalFormat = new Date(trx.tanggal).toLocaleString('id-ID', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+    const nonTunaiNominal = Math.round(
+      Number(trx.omset_non_tunai) || ((Number(trx.omset_qris) || 0) + (Number(trx.omset_transfer) || 0))
+    )
+    const metodeNonTunaiLabel =
+      trx.metode_non_tunai ||
+      (Number(trx.omset_qris) > 0 ? 'QRIS' : Number(trx.omset_transfer) > 0 ? 'Transfer' : 'Non-Tunai')
+    const hasUangDiterima = trx.uang_diterima !== undefined && trx.uang_diterima !== null
+    const uangDiterimaTersimpan = hasUangDiterima ? Math.round(Number(trx.uang_diterima) || 0) : undefined
+    const hasKembalian = trx.kembalian !== undefined && trx.kembalian !== null
+    const kembalianTersimpan = hasKembalian ? Math.round(Number(trx.kembalian) || 0) : undefined
+    const tunaiDiterimaCampuran = trx.metode === 'Campuran'
+      ? (hasUangDiterima
+          ? Math.max(0, uangDiterimaTersimpan - nonTunaiNominal)
+          : Math.round(Number(trx.omset_tunai) || 0))
+      : Math.round(Number(trx.omset_tunai) || 0)
+    const labelPelanggan = trx.pelanggan
+      ? ((trx.nomor_pelanggan && !String(trx.pelanggan).includes(`[${trx.nomor_pelanggan}]`))
+          ? `[${trx.nomor_pelanggan}] ${trx.pelanggan}`
+          : trx.pelanggan)
+      : 'Umum'
+
+    return {
+      tanggal: tanggalFormat,
+      petugas: trx.petugas || userNama,
+      pelanggan: labelPelanggan,
+      jenisPenjualan: trx.jenis_penjualan || 'Eceran',
+      items: trx.items || [],
+      subTotal: subTotalTrx,
+      selisihPembulatan: Math.round(Number(trx.selisih_pembulatan) || 0),
+      diskon: diskonNum,
+      persenDiskon: Number(trx.diskon_persen) || 0,
+      potonganPoin: potonganPoinNum,
+      poinDipakai: Number(trx.poin_dipakai) || 0,
+      sisaPoin: trx.sisa_poin !== undefined && trx.sisa_poin !== null ? Number(trx.sisa_poin) : undefined,
+      grandTotal: omsetNum,
+      metode: trx.metode || 'Tunai',
+      kembalian: kembalianTersimpan,
+      omset_tunai: Math.round(Number(trx.omset_tunai) || 0),
+      tunaiDiterimaCampuran,
+      omset_non_tunai: nonTunaiNominal,
+      metodeCampuranNonTunai: metodeNonTunaiLabel,
+      uangDiterima: uangDiterimaTersimpan
+    }
   }
 
   // METRIK KEUANGAN (KHUSUS OWNER - 100% MILIK OWNER)
@@ -207,19 +331,23 @@ function Laporan() {
   const totalLabaDitarikOwner = tarikanLabaTampil.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0)
   const maxBisaDitarik = totalLabaBersihOwner - totalLabaDitarikOwner
 
-  const totalItemTerjual = dataToko.reduce((sum, trx) => {
-    return sum + (trx.items ? trx.items.reduce((s, i) => s + (Number(i.qty) || 0), 0) : 0)
-  }, 0)
+  const totalItemTerjual = round2(dataToko.reduce((sum, trx) => {
+    return sum + (trx.items ? trx.items.reduce((s, i) => {
+      const qtyItem = i.kategori === 'Botol'
+        ? (i.qty_pcs !== undefined && i.qty_pcs !== null ? Number(i.qty_pcs) || 0 : parseQty(i.qty) * (Number(i.qty_per_unit) || 1))
+        : parseQty(i.qty)
+      return s + qtyItem
+    }, 0) : 0)
+  }, 0))
 
   const dataTabelTampil = dataToko.filter(trx => {
     let passPromo = true
     if (filterPromo === 'Promo') {
       const adaTeksBonus = trx.bonus_diberikan && trx.bonus_diberikan !== '-'
-      let adaBarangDiskon = false
-      if (trx.items && Array.isArray(trx.items)) {
-        adaBarangDiskon = trx.items.some(item => Boolean(item.isBonus))
-      }
-      passPromo = adaTeksBonus || adaBarangDiskon
+      const adaBarangBonus = Array.isArray(trx.items) && trx.items.some(item => Boolean(item.isBonus))
+      const adaDiskon = (Number(trx.diskon) || 0) > 0
+      const adaPotonganPoin = (Number(trx.potongan_poin) || 0) > 0
+      passPromo = adaTeksBonus || adaBarangBonus || adaDiskon || adaPotonganPoin
     } else if (filterPromo === 'Grosir') {
       passPromo = Boolean(trx.jenis_penjualan && trx.jenis_penjualan !== 'Eceran')
     }
@@ -250,10 +378,10 @@ function Laporan() {
           nama: p.nama || 'Tanpa Nama',
           kategori: p.kategori || 'Bibit',
           jenis: p.jenis || '',
-          stok_toko: Number(p.stok_toko) || 0,
+          stok_toko: round2(p.stok_toko),
           qtyTerjual: 0,
           omset: 0,
-          jumlahTrx: 0,
+          trxIds: new Set(),
           terhapus: false
         }
       })
@@ -261,14 +389,14 @@ function Laporan() {
     dataToko.forEach(trx => {
       (trx.items || []).forEach(item => {
         if (item.isBonus || item.kategori === 'Bonus') return
-        const rawQty = Number(String(item.qty).replace(',', '.')) || 0
+        const rawQty = parseQty(item.qty)
         if (rawQty <= 0) return
 
-        const qty = item.isSegel ? ((Number(item.berat_ml) || 0) * rawQty) : rawQty
-        const omsetItem = rawQty * (Number(item.jual) || 0)
+        const qty = getQtyStokPeringkat(item)
+        const omsetItem = getSubtotalItem(item)
         const namaLower = (item.nama || '').trim().toLowerCase()
 
-        const lookupId = item.isSegel ? item.real_id : item.id
+        const lookupId = item.real_id || item.id
         let targetKey = lookupId && mapProduk[lookupId] ? lookupId : null
         if (!targetKey) {
           const cocokNama = Object.values(mapProduk).find(p => p.nama.trim().toLowerCase() === namaLower)
@@ -276,11 +404,11 @@ function Laporan() {
         }
 
         if (targetKey) {
-          mapProduk[targetKey].qtyTerjual += qty
+          mapProduk[targetKey].qtyTerjual = round2(mapProduk[targetKey].qtyTerjual + qty)
           mapProduk[targetKey].omset += omsetItem
-          mapProduk[targetKey].jumlahTrx += 1
+          mapProduk[targetKey].trxIds.add(trx.id)
         } else {
-          const keyLama = `deleted-${namaLower}`
+          const keyLama = `deleted-${item.kategori || 'Bibit'}-${namaLower}`
           if (!mapProduk[keyLama]) {
             mapProduk[keyLama] = {
               id: keyLama,
@@ -290,20 +418,20 @@ function Laporan() {
               stok_toko: 0,
               qtyTerjual: 0,
               omset: 0,
-              jumlahTrx: 0,
+              trxIds: new Set(),
               terhapus: true
             }
           }
-          mapProduk[keyLama].qtyTerjual += qty
+          mapProduk[keyLama].qtyTerjual = round2(mapProduk[keyLama].qtyTerjual + qty)
           mapProduk[keyLama].omset += omsetItem
-          mapProduk[keyLama].jumlahTrx += 1
+          mapProduk[keyLama].trxIds.add(trx.id)
         }
       })
     })
 
-    const listKategori = Object.values(mapProduk).filter(p =>
-      kategoriPeringkat === 'Semua' ? true : p.kategori === kategoriPeringkat
-    )
+    const listKategori = Object.values(mapProduk)
+      .filter(p => (kategoriPeringkat === 'Semua' ? true : p.kategori === kategoriPeringkat))
+      .map(p => ({ ...p, jumlahTrx: p.trxIds.size }))
 
     const totalProduk = listKategori.filter(p => !p.terhapus).length
     const jumlahLaku = listKategori.filter(p => p.qtyTerjual > 0).length
@@ -342,12 +470,12 @@ function Laporan() {
         tanggal: new Date().toISOString(),
         petugas: userNama,
         nominal: nom,
-        keterangan: formOpr.keterangan,
+        keterangan: formOpr.keterangan.trim(),
         sumber: 'Operasional Toko',
         kategori_pengeluaran: 'Operasional Umum',
         is_rekapan_shift: true
       })
-      rekamAktivitas('Pengeluaran Operasional', `Owner mencatat pengeluaran operasional Rp ${nom.toLocaleString('id-ID')} (${formOpr.keterangan})`)
+      rekamAktivitas('Pengeluaran Operasional', `Owner mencatat pengeluaran operasional Rp ${nom.toLocaleString('id-ID')} (${formOpr.keterangan.trim()})`)
       Swal.fire('Tersimpan', `Pengeluaran operasional Rp ${nom.toLocaleString('id-ID')} berhasil dicatat.`, 'success')
       setFormOpr({ nominal: '', keterangan: '' })
     } catch (error) {
@@ -369,11 +497,11 @@ function Laporan() {
       await addDoc(collection(db, 'tarikan_laba'), {
         tanggal: new Date().toISOString(),
         nominal: nom,
-        keterangan: formLaba.keterangan,
+        keterangan: formLaba.keterangan.trim(),
         sumber_laba: 'Toko',
         user: userNama
       })
-      rekamAktivitas('Tarik Laba', `Owner menarik Laba Bersih sebesar Rp ${nom.toLocaleString('id-ID')} (${formLaba.keterangan})`)
+      rekamAktivitas('Tarik Laba', `Owner menarik Laba Bersih sebesar Rp ${nom.toLocaleString('id-ID')} (${formLaba.keterangan.trim()})`)
       Swal.fire('Tersimpan', `Laba sebesar Rp ${nom.toLocaleString('id-ID')} berhasil ditarik.`, 'success')
       setFormLaba({ nominal: '', keterangan: '' })
     } catch (error) {
@@ -386,84 +514,222 @@ function Laporan() {
     setShowModalTrx(true)
   }
 
+  const resolvePelangganDocId = async (trxData) => {
+    const isMemberTrx = (trxData.pelanggan && trxData.pelanggan !== 'Umum') || Boolean(trxData.pelanggan_id)
+    if (!isMemberTrx) return null
+
+    if (trxData.pelanggan_id) {
+      const cekSnap = await getDoc(doc(db, 'pelanggan', trxData.pelanggan_id))
+      if (cekSnap.exists()) return cekSnap.id
+    }
+
+    if (trxData.nomor_pelanggan) {
+      const qNo = query(collection(db, 'pelanggan'), where('nomor_pelanggan', '==', trxData.nomor_pelanggan))
+      const noSnap = await getDocs(qNo)
+      if (!noSnap.empty) return noSnap.docs[0].id
+    }
+
+    if (trxData.pelanggan && trxData.pelanggan !== 'Umum') {
+      const rawPel = String(trxData.pelanggan).trim()
+      const prefixMatch = rawPel.match(/^\[([^\]]+)\]\s*(.+)$/)
+      if (prefixMatch) {
+        const kodePrefix = prefixMatch[1].trim()
+        const namaPrefix = prefixMatch[2].trim()
+        const qKode = query(collection(db, 'pelanggan'), where('nomor_pelanggan', '==', kodePrefix))
+        const kodeSnap = await getDocs(qKode)
+        if (!kodeSnap.empty) return kodeSnap.docs[0].id
+
+        const qNamaClean = query(collection(db, 'pelanggan'), where('nama', '==', namaPrefix))
+        const namaCleanSnap = await getDocs(qNamaClean)
+        if (!namaCleanSnap.empty) return namaCleanSnap.docs[0].id
+      } else {
+        const qNama = query(collection(db, 'pelanggan'), where('nama', '==', rawPel))
+        const namaSnap = await getDocs(qNama)
+        if (!namaSnap.empty) return namaSnap.docs[0].id
+      }
+    }
+
+    return null
+  }
+
+  const hitungReversalStok = (items = []) => {
+    const stokTokoUpdates = {}
+    const stokGudangUpdates = {}
+    const namaProdukMap = {}
+
+    items.forEach(item => {
+      const rawQty = parseQty(item?.qty)
+      if (item?.isSegel) {
+        const targetId = item.real_id
+        if (!targetId) return
+        const qtyMlGudang = round2((Number(item.berat_ml) || 500) * rawQty)
+        if (qtyMlGudang > 0) {
+          stokGudangUpdates[targetId] = round2((stokGudangUpdates[targetId] || 0) + qtyMlGudang)
+          namaProdukMap[targetId] = item.nama || targetId
+        }
+      } else {
+        const targetId = item?.real_id || item?.id
+        if (targetId) {
+          let targetQty = 0
+          if (item?.isBonus) {
+            targetQty = round2(Number(item.qty_bibit) || 10)
+          } else if (item?.kategori === 'Botol') {
+            const qtyPerUnit = Number(item.qty_per_unit) || 1
+            targetQty = item.qty_pcs !== undefined && item.qty_pcs !== null
+              ? round2(Number(item.qty_pcs) || 0)
+              : round2(rawQty * qtyPerUnit)
+          } else {
+            targetQty = round2(rawQty)
+          }
+
+          if (targetQty > 0) {
+            stokTokoUpdates[targetId] = round2((stokTokoUpdates[targetId] || 0) + targetQty)
+            namaProdukMap[targetId] = item.nama || targetId
+          }
+        }
+
+        if (item?.isBonus && item?.botol_id) {
+          const qtyBotolBonus = round2(Number(item.qty_botol) || 1)
+          if (qtyBotolBonus > 0) {
+            stokTokoUpdates[item.botol_id] = round2((stokTokoUpdates[item.botol_id] || 0) + qtyBotolBonus)
+            if (!namaProdukMap[item.botol_id]) namaProdukMap[item.botol_id] = `Botol Bonus (${item.botol_id})`
+          }
+        }
+      }
+    })
+
+    return { stokTokoUpdates, stokGudangUpdates, namaProdukMap }
+  }
+
   const hapusTransaksiSederhana = (trx) => {
     if (!isOwner) return
+    const catatanShift = trx.is_rekapan_shift
+      ? '<div style="margin-top:8px; padding:8px; border-radius:8px; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; font-size:12px;"><b>Catatan:</b> Nota ini sudah masuk arsip tutup shift. Menghapus nota tidak mengubah angka arsip shift lama.</div>'
+      : ''
+
     Swal.fire({
       title: 'Hapus & Pulihkan Nota?',
-      html: '<div style="text-align:left; font-size:13px; line-height:1.5;"><b>Sistem Auto-Reversal Aktif:</b><br/>✔️ Stok barang akan dikembalikan ke Toko / Gudang.<br/>✔️ Poin yang didapat member akan ditarik kembali.<br/>✔️ Poin yang dipakai member akan dipulihkan utuh.</div>',
+      html: `<div style="text-align:left; font-size:13px; line-height:1.5;"><b>Sistem Auto-Reversal Aktif:</b><br/>✔️ Stok barang dikembalikan ke Toko (pcs / ml) atau Gudang (segel 500 ml).<br/>✔️ Poin yang didapat member akan ditarik kembali.<br/>✔️ Poin yang dipakai member akan dipulihkan utuh.${catatanShift}</div>`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#ef4444',
       confirmButtonText: 'Ya, Hapus & Pulihkan!'
     }).then(async (result) => {
-      if (result.isConfirmed) {
-        try {
-          Swal.fire({ title: 'Memulihkan Data...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+      if (!result.isConfirmed) return
 
-          const batch = writeBatch(db)
-          const stokTokoUpdates = {}
-          const stokGudangUpdates = {}
+      try {
+        Swal.fire({ title: 'Memulihkan Data...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
 
-          ;(trx.items || []).forEach(item => {
-            if (item.isSegel) {
-              const targetId = item.real_id
-              const qtyMlGudang = (Number(item.berat_ml) || 0) * (Number(String(item.qty).replace(',', '.')) || 0)
-              stokGudangUpdates[targetId] = (stokGudangUpdates[targetId] || 0) + qtyMlGudang
-            } else {
-              const targetId = item.isBonus ? (item.real_id || item.id) : item.id
-              const targetQty = item.isBonus ? (item.qty_bibit || 10) : (Number(String(item.qty).replace(',', '.')) || 0)
-              stokTokoUpdates[targetId] = (stokTokoUpdates[targetId] || 0) + targetQty
+        const pelDocId = await resolvePelangganDocId(trx)
+        const { stokTokoUpdates, stokGudangUpdates, namaProdukMap } = hitungReversalStok(trx.items || [])
+        const allProdukIds = [...new Set([...Object.keys(stokTokoUpdates), ...Object.keys(stokGudangUpdates)])]
 
-              if (item.isBonus && item.botol_id) {
-                stokTokoUpdates[item.botol_id] = (stokTokoUpdates[item.botol_id] || 0) + (item.qty_botol || 1)
-              }
+        const hasilReversal = await runTransaction(db, async (transaction) => {
+          const trxRef = doc(db, 'transaksi', trx.id)
+          const trxSnap = await transaction.get(trxRef)
+          if (!trxSnap.exists()) {
+            throw new Error('Nota ini sudah dihapus sebelumnya.')
+          }
+          const trxData = trxSnap.data()
+
+          const produkSnaps = await Promise.all(
+            allProdukIds.map(id => transaction.get(doc(db, 'produk', id)))
+          )
+
+          const pelRef = pelDocId ? doc(db, 'pelanggan', pelDocId) : null
+          const pelSnap = pelRef ? await transaction.get(pelRef) : null
+
+          const produkDilewati = []
+          allProdukIds.forEach((id, idx) => {
+            const snap = produkSnaps[idx]
+            if (!snap.exists()) {
+              produkDilewati.push(namaProdukMap[id] || id)
+              return
+            }
+            const updateProduk = {}
+            if ((stokTokoUpdates[id] || 0) > 0) updateProduk.stok_toko = increment(round2(stokTokoUpdates[id]))
+            if ((stokGudangUpdates[id] || 0) > 0) updateProduk.stok_gudang = increment(round2(stokGudangUpdates[id]))
+            if (Object.keys(updateProduk).length > 0) {
+              transaction.update(doc(db, 'produk', id), updateProduk)
             }
           })
 
-          for (const [id, qtyAdd] of Object.entries(stokTokoUpdates)) {
-            if (id) batch.update(doc(db, 'produk', id), { stok_toko: increment(qtyAdd) })
+          let poinDidapat = 0
+          if (trxData.poin_didapat !== undefined && trxData.poin_didapat !== null) {
+            poinDidapat = Math.max(0, Math.round(Number(trxData.poin_didapat) || 0))
+          } else if (!trxData.jenis_penjualan || trxData.jenis_penjualan === 'Eceran') {
+            const totalNominalBibit = (trxData.items || [])
+              .filter(i => i.kategori === 'Bibit' && !i.isBonus)
+              .reduce((sum, i) => sum + getSubtotalItem(i), 0)
+            const nominalSetelahDiskon = Math.round(totalNominalBibit * (1 - ((Number(trxData.diskon_persen) || 0) / 100)))
+            const kelipatan = Number(pengaturanPoin.kelipatan_poin_rp) || 10000
+            poinDidapat = kelipatan > 0 ? Math.floor(nominalSetelahDiskon / kelipatan) : 0
+          }
+          const poinDipakai = Math.max(0, Math.round(Number(trxData.poin_dipakai) || 0))
+
+          let memberDipulihkan = false
+          const isMemberTrx = (trxData.pelanggan && trxData.pelanggan !== 'Umum') || Boolean(trxData.pelanggan_id)
+          if (isMemberTrx && pelSnap && pelSnap.exists()) {
+            const pelData = pelSnap.data()
+            const poinSekarang = Math.max(0, Math.round(Number(pelData.poin) || 0))
+            const poinBaru = Math.max(0, Math.round(poinSekarang - poinDidapat + poinDipakai))
+            const belanjaSekarang = Math.max(0, Math.round(Number(pelData.total_belanja) || 0))
+            const belanjaBaru = Math.max(0, belanjaSekarang - Math.round(Number(trxData.omset) || 0))
+            transaction.update(pelRef, {
+              poin: poinBaru,
+              total_belanja: belanjaBaru
+            })
+            memberDipulihkan = true
           }
 
-          for (const [id, qtyAddGudang] of Object.entries(stokGudangUpdates)) {
-            if (id) batch.update(doc(db, 'produk', id), { stok_gudang: increment(qtyAddGudang) })
+          transaction.delete(trxRef)
+
+          return {
+            produkDilewati,
+            isMemberTrx,
+            memberDipulihkan,
+            poinDidapat,
+            poinDipakai,
+            omset: Math.round(Number(trxData.omset) || 0),
+            pelangganLabel: trxData.pelanggan || 'Umum'
           }
+        })
 
-          if (trx.pelanggan && trx.pelanggan !== 'Umum') {
-            let poinDidapat = 0
-            if (trx.poin_didapat !== undefined) {
-              poinDidapat = Number(trx.poin_didapat) || 0
-            } else if (!trx.jenis_penjualan || trx.jenis_penjualan === 'Eceran') {
-              const totalNominalBibit = (trx.items || [])
-                .filter(i => i.kategori === 'Bibit' && !i.isBonus)
-                .reduce((sum, i) => sum + ((Number(i.jual) || 0) * (Number(String(i.qty).replace(',', '.')) || 0)), 0)
-              const nominalSetelahDiskon = Math.round(totalNominalBibit * (1 - ((Number(trx.diskon_persen) || 0) / 100)))
-              poinDidapat = Math.floor(nominalSetelahDiskon / (pengaturanPoin.kelipatan_poin_rp || 10000))
-            }
-            const poinDipakai = trx.poin_dipakai || 0
-
-            const qPelanggan = query(collection(db, 'pelanggan'), where('nama', '==', trx.pelanggan))
-            const pelSnap = await getDocs(qPelanggan)
-
-            if (!pelSnap.empty) {
-              const pelRef = doc(db, 'pelanggan', pelSnap.docs[0].id)
-              batch.update(pelRef, {
-                poin: increment(-poinDidapat + poinDipakai),
-                total_belanja: increment(-(trx.omset || 0))
-              })
-            }
-          }
-
-          batch.delete(doc(db, 'transaksi', trx.id))
-          await batch.commit()
-
-          rekamAktivitas('Hapus Transaksi (Auto-Reversal)', `Menghapus nota ${trx.pelanggan || 'Umum'} (Rp ${(trx.omset || 0).toLocaleString('id-ID')}) dan memulihkan stok.`)
-
-          setShowModalTrx(false)
-          Swal.fire('Selesai!', 'Nota dihapus! Stok & Poin Pelanggan telah dikembalikan otomatis.', 'success')
-        } catch (error) {
-          console.error(error)
-          Swal.fire('Gagal', 'Terjadi kesalahan sistem saat pemulihan: ' + error.message, 'error')
+        const catatanLogTambahan = []
+        if (hasilReversal.produkDilewati.length > 0) {
+          catatanLogTambahan.push(`produk terhapus dilewati: ${hasilReversal.produkDilewati.join(', ')}`)
         }
+        if (hasilReversal.isMemberTrx && !hasilReversal.memberDipulihkan) {
+          catatanLogTambahan.push('data member tidak ditemukan di database')
+        }
+        const suffixLog = catatanLogTambahan.length > 0 ? ` (${catatanLogTambahan.join('; ')})` : ''
+        rekamAktivitas(
+          'Hapus Transaksi (Auto-Reversal)',
+          `Menghapus nota ${hasilReversal.pelangganLabel} (Rp ${hasilReversal.omset.toLocaleString('id-ID')}) dan memulihkan stok${hasilReversal.memberDipulihkan ? ` + poin (-${hasilReversal.poinDidapat}/+${hasilReversal.poinDipakai})` : ''}${suffixLog}.`
+        )
+
+        setShowModalTrx(false)
+        setSelectedTrx(null)
+
+        if (hasilReversal.produkDilewati.length > 0 || (hasilReversal.isMemberTrx && !hasilReversal.memberDipulihkan)) {
+          const warningList = []
+          if (hasilReversal.produkDilewati.length > 0) {
+            warningList.push(`Stok dilewati karena produk sudah dihapus: <b>${escapeHtml(hasilReversal.produkDilewati.join(', '))}</b>.`)
+          }
+          if (hasilReversal.isMemberTrx && !hasilReversal.memberDipulihkan) {
+            warningList.push(`Data member <b>${escapeHtml(hasilReversal.pelangganLabel)}</b> tidak ditemukan (poin tidak diubah).`)
+          }
+          Swal.fire({
+            icon: 'info',
+            title: 'Nota Dihapus (Dengan Catatan)',
+            html: `<div style="font-size:13px; text-align:left; line-height:1.5;">Stok produk aktif telah dipulihkan.<br/><br/>${warningList.join('<br/>')}</div>`
+          })
+        } else {
+          Swal.fire('Selesai!', 'Nota dihapus! Stok & Poin Pelanggan telah dikembalikan otomatis.', 'success')
+        }
+      } catch (error) {
+        console.error(error)
+        Swal.fire('Gagal', 'Terjadi kesalahan sistem saat pemulihan: ' + error.message, 'error')
       }
     })
   }
@@ -480,7 +746,7 @@ function Laporan() {
       return
     }
     const judulReport = 'Laporan Rincian Transaksi Toko'
-    const subJudulPeriode = filterWaktu === 'Pilih Tanggal' ? `${startDate} s/d ${endDate}` : filterWaktu
+    const subJudulPeriode = filterWaktu === 'Pilih Tanggal' ? `${startDate || '...'} s/d ${endDate || '...'}` : filterWaktu
 
     const htmlContent = `
       <html>
@@ -493,13 +759,14 @@ function Laporan() {
             h1 { margin: 0 0 5px 0; font-size: 24px; color: #0f172a; text-transform: uppercase; letter-spacing: 1px; }
             .subtitle { font-size: 14px; color: #64748b; font-weight: bold; }
             table { width: 100%; border-collapse: collapse; margin-bottom: 20px; table-layout: fixed; }
-            th, td { border: 1px solid #cbd5e1; padding: 10px 8px; text-align: left; word-wrap: break-word; }
+            th, td { border: 1px solid #cbd5e1; padding: 8px 6px; text-align: left; word-wrap: break-word; vertical-align: top; }
             th { background-color: #f8fafc; color: #475569; font-size: 10px; text-transform: uppercase; font-weight: bold; }
             tr:nth-child(even) { background-color: #f8fafc; }
             .text-right { text-align: right; }
             .text-center { text-align: center; }
-            .total-row { background-color: #e2e8f0 !important; font-weight: bold; font-size: 12px; }
-            .item-list { margin: 0; padding-left: 15px; font-size: 9px; color: #64748b; }
+            .total-row { background-color: #e2e8f0 !important; font-weight: bold; font-size: 11px; }
+            .item-list { margin: 0; padding-left: 14px; font-size: 9px; color: #475569; }
+            .trx-note { font-size: 8.5px; color: #64748b; margin-top: 3px; }
             .footer-info { font-size: 9px; color: #94a3b8; text-align: center; margin-top: 30px; }
           </style>
         </head>
@@ -512,12 +779,12 @@ function Laporan() {
             <thead>
               <tr>
                 <th width="4%" class="text-center">No</th>
-                <th width="14%">Waktu & Kasir</th>
+                <th width="13%">Waktu & Kasir</th>
                 <th width="14%">Pelanggan & Jenis</th>
-                <th width="24%">Rincian Items</th>
-                <th width="8%">Metode</th>
+                <th width="25%">Rincian Items</th>
+                <th width="9%">Metode</th>
                 <th width="9%" class="text-right">Omset</th>
-                <th width="9%" class="text-right">Modal</th>
+                <th width="8%" class="text-right">Modal</th>
                 <th width="9%" class="text-right">Dana Opr</th>
                 <th width="9%" class="text-right">Laba Bersih</th>
               </tr>
@@ -526,15 +793,43 @@ function Laporan() {
               ${dataTabelTampil.map((trx, index) => {
                 const modalAsli = getModalAkurat(trx)
                 const opr = Number(trx.dana_operasional) || 0
-                const labaBersih = (Number(trx.omset) || 0) - modalAsli - opr
+                const omsetNum = Math.round(Number(trx.omset) || 0)
+                const labaBersih = omsetNum - modalAsli - opr
+                const nonTunaiNom = Math.round(Number(trx.omset_non_tunai) || ((Number(trx.omset_qris) || 0) + (Number(trx.omset_transfer) || 0)))
+                const labelNonTunai = trx.metode_non_tunai || (Number(trx.omset_qris) > 0 ? 'QRIS' : Number(trx.omset_transfer) > 0 ? 'Transfer' : 'Non-Tunai')
+                const metodeInfo = trx.metode === 'Campuran'
+                  ? `<b>Campuran</b><br/><span class="trx-note">Tunai: ${formatRibuanHTML(trx.omset_tunai)}<br/>${escapeHtml(labelNonTunai)}: ${formatRibuanHTML(nonTunaiNom)}</span>`
+                  : `<b>${escapeHtml(trx.metode || 'Tunai')}</b>`
+                const catatanPotongan = []
+                if ((Number(trx.selisih_pembulatan) || 0) !== 0) {
+                  const sp = Math.round(Number(trx.selisih_pembulatan) || 0)
+                  catatanPotongan.push(`Bulatan: ${sp > 0 ? '+' : ''}${formatRibuanHTML(sp)}`)
+                }
+                if ((Number(trx.diskon) || 0) > 0) {
+                  catatanPotongan.push(`Diskon (${Number(trx.diskon_persen) || 0}%): -${formatRibuanHTML(trx.diskon)}`)
+                }
+                if ((Number(trx.potongan_poin) || 0) > 0) {
+                  catatanPotongan.push(`Pot. Poin (${Number(trx.poin_dipakai) || 0}pt): -${formatRibuanHTML(trx.potongan_poin)}`)
+                }
+                const labelPelanggan = trx.pelanggan
+                  ? ((trx.nomor_pelanggan && !String(trx.pelanggan).includes(`[${trx.nomor_pelanggan}]`))
+                      ? `[${trx.nomor_pelanggan}] ${trx.pelanggan}`
+                      : trx.pelanggan)
+                  : 'Umum'
+
                 return `
                   <tr>
                     <td class="text-center">${index + 1}</td>
                     <td><b>${new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b><br/><span>${escapeHtml(trx.petugas || 'Kasir')}</span></td>
-                    <td><b>${escapeHtml(trx.pelanggan || 'Umum')}</b><br/><span>${escapeHtml(trx.jenis_penjualan || 'Eceran')}</span></td>
-                    <td><ul class="item-list">${trx.items?.map(i => `<li>${String(i.qty).replace('.', ',')}x ${escapeHtml(i.nama)}</li>`).join('') || ''}</ul></td>
-                    <td><b>${escapeHtml(trx.metode || 'Tunai')}</b></td>
-                    <td class="text-right">${(Number(trx.omset) || 0).toLocaleString('id-ID')}</td>
+                    <td><b>${escapeHtml(labelPelanggan)}</b><br/><span>${escapeHtml(trx.jenis_penjualan || 'Eceran')}</span></td>
+                    <td>
+                      <ul class="item-list">
+                        ${(trx.items || []).map(i => `<li>${escapeHtml(getInfoSatuanItem(i))} ${escapeHtml(i.nama)}${i.mode_input === 'nominal' ? ' [Rp]' : ''}${i.isBonus ? ' [BONUS]' : ''}</li>`).join('')}
+                      </ul>
+                      ${catatanPotongan.length > 0 ? `<div class="trx-note">${catatanPotongan.join(' | ')}</div>` : ''}
+                    </td>
+                    <td>${metodeInfo}</td>
+                    <td class="text-right">${omsetNum.toLocaleString('id-ID')}</td>
                     <td class="text-right">${modalAsli.toLocaleString('id-ID')}</td>
                     <td class="text-right">${opr.toLocaleString('id-ID')}</td>
                     <td class="text-right"><b>${labaBersih.toLocaleString('id-ID')}</b></td>
@@ -545,10 +840,10 @@ function Laporan() {
             <tfoot>
               <tr class="total-row">
                 <td colspan="5" class="text-right">TOTAL:</td>
-                <td class="text-right">${dataTabelTampil.reduce((s, t) => s + (Number(t.omset) || 0), 0).toLocaleString('id-ID')}</td>
+                <td class="text-right">${dataTabelTampil.reduce((s, t) => s + Math.round(Number(t.omset) || 0), 0).toLocaleString('id-ID')}</td>
                 <td class="text-right">${dataTabelTampil.reduce((s, t) => s + getModalAkurat(t), 0).toLocaleString('id-ID')}</td>
                 <td class="text-right">${dataTabelTampil.reduce((s, t) => s + (Number(t.dana_operasional) || 0), 0).toLocaleString('id-ID')}</td>
-                <td class="text-right">${dataTabelTampil.reduce((s, t) => s + ((Number(t.omset) || 0) - getModalAkurat(t) - (Number(t.dana_operasional) || 0)), 0).toLocaleString('id-ID')}</td>
+                <td class="text-right">${dataTabelTampil.reduce((s, t) => s + (Math.round(Number(t.omset) || 0) - getModalAkurat(t) - (Number(t.dana_operasional) || 0)), 0).toLocaleString('id-ID')}</td>
               </tr>
             </tfoot>
           </table>
@@ -563,25 +858,29 @@ function Laporan() {
   }
 
   const cetakStrukUlang = async (trx) => {
+    const dataTrx = buildDataTrxStruk(trx)
+
     if (isPrinterNativeAvailable()) {
-    const saved = getSavedPrinter()
-    if (!saved) {
-      Swal.fire('Printer Belum Dipilih', 'Pilih & sambungkan printer thermal Bluetooth dulu di menu Pengaturan.', 'warning')
-      return false
+      const saved = getSavedPrinter()
+      if (!saved) {
+        Swal.fire('Printer Belum Dipilih', 'Pilih & sambungkan printer thermal Bluetooth dulu di menu Pengaturan.', 'warning')
+        return false
+      }
+      try {
+        Swal.fire({ title: 'Mencetak ke Bluetooth...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
+        await printStrukBluetooth(dataTrx, pengaturanToko, { isCetakUlang: true })
+        Swal.fire('Berhasil', `Struk terkirim ke ${saved.name}.`, 'success')
+        return true
+      } catch (err) {
+        Swal.fire('Gagal Cetak', err?.message || 'Pastikan printer menyala dan sudah di-pair di Bluetooth HP.', 'error')
+        return false
+      }
     }
-    try {
-      Swal.fire({ title: 'Mencetak ke Bluetooth...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
-      await printStrukBluetooth(trx, pengaturanToko, { isCetakUlang: true })
-      Swal.fire('Berhasil', `Struk terkirim ke ${saved.name}.`, 'success')
-      return true
-    } catch (err) {
-      Swal.fire('Gagal Cetak', err?.message || 'Pastikan printer menyala dan sudah di-pair di Bluetooth HP.', 'error')
-      return false
-    }
-  }
+
     const is80mm = pengaturanToko.ukuran_kertas === '80mm'
     const maxWidth = is80mm ? '76mm' : '48mm'
     const fontSize = is80mm ? '14px' : '11px'
+    const subNoteSize = is80mm ? '11px' : '9px'
     const logoMaxWidth = is80mm ? '45mm' : '32mm'
     const logoRaw = String(pengaturanToko.logo_url || '').trim()
     const logoLower = logoRaw.toLowerCase()
@@ -599,9 +898,6 @@ function Laporan() {
       return false
     }
 
-    const subTotal = (Number(trx.omset) || 0) + (Number(trx.diskon) || 0)
-    const tanggalFormat = new Date(trx.tanggal).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-
     const htmlContent = `
       <html>
         <head>
@@ -614,7 +910,9 @@ function Laporan() {
             h2 { text-align: center; margin: 4px 0; font-size: ${is80mm ? '18px' : '14px'}; text-transform: uppercase; }
             .info-struk { white-space: pre-line; font-size: ${is80mm ? '12px' : '10px'}; margin: 2px 0; }
             p { margin: 2px 0; } .center { text-align: center; } .divider { border-bottom: 1px dashed #000; margin: 5px 0; }
-            .flex { display: flex; justify-content: space-between; } .bold { font-weight: bold; } .item-name { margin-bottom: 2px; }
+            .flex { display: flex; justify-content: space-between; } .bold { font-weight: bold; } .item-name { margin-bottom: 1px; }
+            .sub-note { font-size: ${subNoteSize}; margin-bottom: 2px; }
+            .meta { display: flex; gap: 4px; margin: 1px 0; } .meta-label { min-width: 5.5ch; }
           </style>
         </head>
         <body>
@@ -623,38 +921,58 @@ function Laporan() {
           ${infoStruk ? `<p class="center info-struk">${escapeHtml(infoStruk)}</p>` : ''}
           ${pengaturanToko.no_wa ? `<p class="center">WA: ${escapeHtml(pengaturanToko.no_wa)}</p>` : ''}
           <div class="divider"></div>
-          <p>Tgl : ${escapeHtml(tanggalFormat)}</p>
-          <p>Kasir: ${escapeHtml(trx.petugas || 'Kasir')}</p>
-          <p>Plg  : ${escapeHtml(trx.pelanggan || 'Umum')}</p>
-          ${trx.jenis_penjualan && trx.jenis_penjualan !== 'Eceran' ? `<p class="bold">Jenis: ${escapeHtml(trx.jenis_penjualan.toUpperCase())}</p>` : ''}
+          <div class="meta"><span class="meta-label">Tgl</span><span>: ${escapeHtml(dataTrx.tanggal)}</span></div>
+          <div class="meta"><span class="meta-label">Kasir</span><span>: ${escapeHtml(dataTrx.petugas)}</span></div>
+          <div class="meta"><span class="meta-label">Plg</span><span>: ${escapeHtml(dataTrx.pelanggan)}</span></div>
+          ${dataTrx.jenisPenjualan && dataTrx.jenisPenjualan !== 'Eceran' ? `<p class="bold">Jenis: ${escapeHtml(dataTrx.jenisPenjualan.toUpperCase())}</p>` : ''}
           <div class="divider"></div>
-          ${(trx.items || []).map(item => {
-            const qtyNum = Number(String(item.qty ?? 0).replace(',', '.')) || 0
+          ${(dataTrx.items || []).map(item => {
             const jualNum = Number(item.jual) || 0
+            const infoSatuan = getInfoSatuanItem(item)
+            const isNominal = item.mode_input === 'nominal'
+            const selisihItem = isNominal ? Math.round(Number(item.selisih_pembulatan) || 0) : 0
+            const subtotalItem = getSubtotalItem(item)
             return `
-              <div>
-                <p class="item-name">${escapeHtml(item.nama)}</p>
+              <div style="margin-bottom:3px;">
+                <p class="item-name">${escapeHtml(item.nama)}${isNominal ? ' [Rp]' : ''}</p>
                 <div class="flex">
-                  <span>${String(item.qty ?? 0).replace('.', ',')} x${jualNum.toLocaleString('id-ID')}</span>
-                  <span>${Math.round(qtyNum * jualNum).toLocaleString('id-ID')}</span>
+                  <span>${escapeHtml(infoSatuan)} x${jualNum.toLocaleString('id-ID')}</span>
+                  <span>${subtotalItem.toLocaleString('id-ID')}</span>
                 </div>
+                ${isNominal && selisihItem !== 0 ? `
+                  <div class="flex sub-note">
+                    <span>Termasuk bulatan</span>
+                    <span>${selisihItem > 0 ? '+' : ''}${selisihItem.toLocaleString('id-ID')}</span>
+                  </div>
+                ` : ''}
               </div>
             `
           }).join('')}
           <div class="divider"></div>
-          <div class="flex"><span>Subtotal:</span><span>${Math.round(subTotal).toLocaleString('id-ID')}</span></div>
-          ${(Number(trx.diskon) || 0) > 0 ? `<div class="flex"><span>Diskon (${Number(trx.diskon_persen) || 0}%):</span><span>-${Math.round(Number(trx.diskon) || 0).toLocaleString('id-ID')}</span></div>` : ''}
+          <div class="flex"><span>Subtotal:</span><span>${dataTrx.subTotal.toLocaleString('id-ID')}</span></div>
+          ${dataTrx.selisihPembulatan !== 0 ? `<div class="flex sub-note"><span>(Termasuk bulatan):</span><span>${dataTrx.selisihPembulatan > 0 ? '+' : ''}${dataTrx.selisihPembulatan.toLocaleString('id-ID')}</span></div>` : ''}
+          ${dataTrx.diskon > 0 ? `<div class="flex"><span>Diskon (${dataTrx.persenDiskon}%):</span><span>-${dataTrx.diskon.toLocaleString('id-ID')}</span></div>` : ''}
+          ${dataTrx.potonganPoin > 0 ? `<div class="flex"><span>Pot. Poin (${dataTrx.poinDipakai}pt):</span><span>-${dataTrx.potonganPoin.toLocaleString('id-ID')}</span></div>` : ''}
           <div class="divider"></div>
-          <div class="flex bold"><span>TOTAL:</span><span>${Math.round(Number(trx.omset) || 0).toLocaleString('id-ID')}</span></div>
-          ${trx.metode === 'Campuran' ? `
-            <div class="flex"><span>Tunai:</span><span>${Math.round(Number(trx.omset_tunai) || 0).toLocaleString('id-ID')}</span></div>
-            <div class="flex"><span>${escapeHtml(trx.metode_non_tunai || 'Non-Tunai')}:</span><span>${Math.round(Number(trx.omset_non_tunai || trx.omset_qris || trx.omset_transfer) || 0).toLocaleString('id-ID')}</span></div>
+          <div class="flex bold"><span>TOTAL:</span><span>${dataTrx.grandTotal.toLocaleString('id-ID')}</span></div>
+          ${dataTrx.metode === 'Campuran' ? `
+            <div class="flex"><span>Tunai:</span><span>${(dataTrx.tunaiDiterimaCampuran ?? dataTrx.omset_tunai ?? 0).toLocaleString('id-ID')}</span></div>
+            <div class="flex"><span>${escapeHtml(dataTrx.metodeCampuranNonTunai || 'Non-Tunai')}:</span><span>${(dataTrx.omset_non_tunai || 0).toLocaleString('id-ID')}</span></div>
+            ${dataTrx.kembalian !== undefined ? `<div class="flex"><span>Kembali:</span><span>${dataTrx.kembalian.toLocaleString('id-ID')}</span></div>` : ''}
+          ` : dataTrx.uangDiterima !== undefined ? `
+            <div class="flex"><span>Bayar (${escapeHtml(dataTrx.metode)}):</span><span>${dataTrx.uangDiterima.toLocaleString('id-ID')}</span></div>
+            ${dataTrx.metode === 'Tunai' && dataTrx.kembalian !== undefined ? `<div class="flex"><span>Kembali:</span><span>${dataTrx.kembalian.toLocaleString('id-ID')}</span></div>` : ''}
           ` : `
-            <div class="flex"><span>Metode:</span><span>${escapeHtml(trx.metode || 'Tunai')}</span></div>
+            <div class="flex"><span>Metode:</span><span>${escapeHtml(dataTrx.metode)}</span></div>
           `}
-          <p class="center" style="margin-top:8px; font-size: 9px; font-style: italic;">*Cetak Ulang Arsip Laporan</p>
+          ${dataTrx.sisaPoin !== undefined && dataTrx.pelanggan !== 'Umum' ? `
+            <div class="divider"></div>
+            <div class="flex"><span>Sisa Poin Member:</span><span>${dataTrx.sisaPoin} Poin</span></div>
+          ` : ''}
+          <p class="center sub-note" style="margin-top:8px; font-style: italic;">*Cetak Ulang Arsip Laporan</p>
           <div class="divider"></div>
           <p class="center" style="margin-top:8px;">Terima Kasih</p>
+          <p class="center">Barang yang sudah dibeli tidak dapat ditukar.</p>
           <br/><br/><br/><br/><br/>
         </body>
       </html>
@@ -846,7 +1164,7 @@ function Laporan() {
               </div>
               <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Total Item Terjual</p>
-                <h2 className="text-lg sm:text-2xl font-black text-emerald-600">{Number(totalItemTerjual.toFixed(2)).toLocaleString('id-ID')} <span className="text-xs font-bold text-emerald-500">Unit</span></h2>
+                <h2 className="text-lg sm:text-2xl font-black text-emerald-600">{totalItemTerjual.toLocaleString('id-ID')} <span className="text-xs font-bold text-emerald-500">Unit</span></h2>
               </div>
             </div>
           )}
@@ -872,7 +1190,7 @@ function Laporan() {
                   >
                     <option value="Semua">Semua TRX</option>
                     <option value="Grosir">📦 Grosir</option>
-                    <option value="Promo">🎁 Promo/Bonus</option>
+                    <option value="Promo">🎁 Promo/Diskon/Poin</option>
                   </select>
 
                   <select
@@ -912,14 +1230,19 @@ function Laporan() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {loading ? (
-                      <tr><td colSpan="6" className="p-8 text-center text-slate-400 font-bold">Memuat...</td></tr>
+                      <tr><td colSpan={isOwner ? 6 : 5} className="p-8 text-center text-slate-400 font-bold">Memuat...</td></tr>
                     ) : dataTabelTampil.length === 0 ? (
-                      <tr><td colSpan="6" className="p-8 text-center text-slate-400 font-bold">Tidak ada transaksi.</td></tr>
+                      <tr><td colSpan={isOwner ? 6 : 5} className="p-8 text-center text-slate-400 font-bold">Tidak ada transaksi.</td></tr>
                     ) : (
                       dataTabelTampil.map(trx => {
                         const trxModalAsli = getModalAkurat(trx)
                         const trxOpr = Number(trx.dana_operasional) || 0
                         const trxLabaBersih = (Number(trx.omset) || 0) - trxModalAsli - trxOpr
+                        const labelPelanggan = trx.pelanggan
+                          ? ((trx.nomor_pelanggan && !String(trx.pelanggan).includes(`[${trx.nomor_pelanggan}]`))
+                              ? `[${trx.nomor_pelanggan}] ${trx.pelanggan}`
+                              : trx.pelanggan)
+                          : 'Umum'
 
                         return (
                           <tr key={trx.id} onClick={() => handleRowClick(trx)} className={`transition-colors text-xs cursor-pointer group ${trx.is_rekapan_shift ? 'bg-slate-50 opacity-80' : 'hover:bg-indigo-50 bg-white'}`}>
@@ -951,7 +1274,7 @@ function Laporan() {
                                 </td>
                                 <td className="p-3 font-medium text-slate-600">{trx.petugas || 'Kasir'}</td>
                                 <td className="p-3 font-bold text-slate-700">
-                                  {trx.pelanggan || 'Umum'}
+                                  {labelPelanggan}
                                   {trx.jenis_penjualan && trx.jenis_penjualan !== 'Eceran' && (
                                     <span className="ml-1.5 bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded text-[9px] font-black">{trx.jenis_penjualan}</span>
                                   )}
@@ -986,7 +1309,7 @@ function Laporan() {
                           <p className="font-bold text-slate-800 text-sm">{shift.petugas || shift.kasir || 'Kasir'}</p>
                           <p className="text-[10px] font-bold text-slate-400">{new Date(shift.waktu_tutup || shift.waktu || shift.tanggal).toLocaleString('id-ID')}</p>
                         </div>
-                        <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-2 py-1 rounded-md">{shift.total_struk} Transaksi</span>
+                        <span className="bg-indigo-100 text-indigo-700 text-[10px] font-bold px-2 py-1 rounded-md">{shift.total_struk || 0} Transaksi</span>
                       </div>
                       <div className="grid grid-cols-2 gap-2 text-xs mb-2">
                         <div className="bg-slate-50 p-1.5 rounded border border-slate-100">
@@ -998,6 +1321,12 @@ function Laporan() {
                           <span className="font-black text-emerald-700">Rp {formatRibuanHTML(shift.sisa_di_laci)}</span>
                         </div>
                       </div>
+                      {shift.total_tunai_sistem !== undefined && (
+                        <div className="flex justify-between text-[10px] mb-1">
+                          <span className="text-slate-400">Tunai Sistem:</span>
+                          <span className="font-bold text-slate-700">Rp {formatRibuanHTML(shift.total_tunai_sistem)}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between text-xs mb-1 pt-1 border-t border-slate-100">
                         <span className="text-slate-500">Setoran Tunai:</span>
                         <span className="font-black text-slate-800">Rp {formatRibuanHTML(shift.setoran_tunai)}</span>
@@ -1009,8 +1338,10 @@ function Laporan() {
                         </div>
                       )}
                       <div className="flex justify-between text-[10px] mt-1">
-                        <span className="text-slate-400">Total QRIS & TF:</span>
-                        <span className="font-bold text-indigo-600">Rp {formatRibuanHTML((shift.total_qris || 0) + (shift.total_transfer || 0))}</span>
+                        <span className="text-slate-400">QRIS / Transfer:</span>
+                        <span className="font-bold text-indigo-600">
+                          Rp {formatRibuanHTML(shift.total_qris)} / Rp {formatRibuanHTML(shift.total_transfer)}
+                        </span>
                       </div>
                     </div>
                   ))
@@ -1212,118 +1543,203 @@ function Laporan() {
         </div>
       )}
 
-      {showModalTrx && selectedTrx && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
-          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[85vh]">
-            <div className="bg-slate-900 p-4 flex justify-between items-center text-white shrink-0">
-              <h3 className="font-bold text-lg flex items-center gap-2"><span>📋</span> Detail Transaksi</h3>
-              <button onClick={() => setShowModalTrx(false)} className="bg-white/20 hover:bg-white/40 rounded-full w-8 h-8 font-bold text-sm">X</button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-4">
-              <div className="flex justify-between items-start border-b border-slate-100 pb-4">
+      {showModalTrx && selectedTrx && (() => {
+        const detailTrx = buildDataTrxStruk(selectedTrx)
+        const hasInfoPoin = detailTrx.pelanggan !== 'Umum' && (
+          selectedTrx.poin_awal !== undefined ||
+          selectedTrx.poin_didapat !== undefined ||
+          selectedTrx.poin_dipakai !== undefined ||
+          selectedTrx.sisa_poin !== undefined
+        )
+
+        return (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
+            <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in duration-200 flex flex-col max-h-[85vh]">
+              <div className="bg-slate-900 p-4 flex justify-between items-center text-white shrink-0">
+                <h3 className="font-bold text-lg flex items-center gap-2"><span>📋</span> Detail Transaksi</h3>
+                <button onClick={() => { setShowModalTrx(false); setSelectedTrx(null) }} className="bg-white/20 hover:bg-white/40 rounded-full w-8 h-8 font-bold text-sm">X</button>
+              </div>
+              <div className="p-6 overflow-y-auto space-y-4">
+                <div className="flex justify-between items-start border-b border-slate-100 pb-4">
+                  <div>
+                    <p className="text-[10px] font-bold text-slate-400">Waktu Transaksi</p>
+                    <p className="font-bold text-slate-800 text-sm">{new Date(selectedTrx.tanggal).toLocaleString('id-ID')}</p>
+                    <p className="text-xs font-bold text-indigo-600 mt-1">Kasir: {detailTrx.petugas}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                      {detailTrx.jenisPenjualan && detailTrx.jenisPenjualan !== 'Eceran' && (
+                        <span className="inline-block bg-purple-100 text-purple-800 px-2 py-0.5 rounded text-[10px] font-black">
+                          📦 {detailTrx.jenisPenjualan}
+                        </span>
+                      )}
+                      {selectedTrx.is_rekapan_shift && (
+                        <span className="inline-block bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-[10px] font-bold border border-emerald-200">
+                          Sudah Direkap Shift
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] font-bold text-slate-400">Pelanggan</span>
+                    <p className="font-black text-slate-800 text-sm">{detailTrx.pelanggan}</p>
+                  </div>
+                </div>
+
                 <div>
-                  <p className="text-[10px] font-bold text-slate-400">Waktu Transaksi</p>
-                  <p className="font-bold text-slate-800 text-sm">{new Date(selectedTrx.tanggal).toLocaleString('id-ID')}</p>
-                  <p className="text-xs font-bold text-indigo-600 mt-1">Kasir: {selectedTrx.petugas || 'Kasir'}</p>
-                  {selectedTrx.jenis_penjualan && selectedTrx.jenis_penjualan !== 'Eceran' && (
-                    <span className="inline-block mt-1 bg-purple-100 text-purple-800 px-2 py-0.5 rounded text-[10px] font-black">
-                      📦 {selectedTrx.jenis_penjualan}
-                    </span>
+                  <h4 className="font-bold text-xs text-slate-400 uppercase tracking-widest mb-2">Rincian Barang</h4>
+                  <div className="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                    {(selectedTrx.items || []).map((item, idx) => {
+                      const isNominal = item.mode_input === 'nominal'
+                      const selisihItem = isNominal ? Math.round(Number(item.selisih_pembulatan) || 0) : 0
+                      const subtotalItem = getSubtotalItem(item)
+                      return (
+                        <div key={idx} className="flex justify-between items-start gap-2 text-xs pb-2 border-b border-slate-200/50 last:border-0 last:pb-0">
+                          <div>
+                            <p className="font-bold text-slate-800">
+                              {item.nama}{' '}
+                              {isNominal && <span className="text-[9px] bg-sky-100 text-sky-700 px-1.5 py-0.5 rounded font-black">Rp</span>}
+                              {item.isBonus && <span className="ml-1 text-[10px] bg-amber-100 text-amber-700 px-1 rounded font-black">BONUS</span>}
+                              {item.tier_label && item.tier_label !== 'Eceran' && item.tier_label !== 'Normal' && !item.isBonus && (
+                                <span className="ml-1 text-[9px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded font-black">{item.tier_label}</span>
+                              )}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              {getInfoSatuanItem(item)} x Rp {formatRibuanHTML(item.jual)}
+                              {item.isSegel && ` (Potong Gudang ${round2((Number(item.berat_ml) || 500) * parseQty(item.qty))} ml)`}
+                            </p>
+                            {isNominal && selisihItem !== 0 && (
+                              <p className="text-[9px] font-bold text-sky-700">
+                                Termasuk pembulatan: {selisihItem > 0 ? '+' : ''}Rp {formatRibuanHTML(selisihItem)}
+                              </p>
+                            )}
+                          </div>
+                          <span className="font-extrabold text-slate-700 shrink-0">Rp {formatRibuanHTML(subtotalItem)}</span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 space-y-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-bold">Subtotal:</span>
+                    <span className="font-bold text-slate-700">Rp {formatRibuanHTML(detailTrx.subTotal)}</span>
+                  </div>
+
+                  {detailTrx.selisihPembulatan !== 0 && (
+                    <div className="flex justify-between text-sky-700 font-bold text-[11px]">
+                      <span>(Termasuk Pembulatan):</span>
+                      <span>{detailTrx.selisihPembulatan > 0 ? '+' : ''}Rp {formatRibuanHTML(detailTrx.selisihPembulatan)}</span>
+                    </div>
+                  )}
+
+                  {detailTrx.diskon > 0 && (
+                    <div className="flex justify-between text-red-500 font-bold">
+                      <span>Diskon ({detailTrx.persenDiskon}%):</span>
+                      <span>-Rp {formatRibuanHTML(detailTrx.diskon)}</span>
+                    </div>
+                  )}
+
+                  {detailTrx.potonganPoin > 0 && (
+                    <div className="flex justify-between text-amber-700 font-bold">
+                      <span>Potongan Poin ({detailTrx.poinDipakai} pt):</span>
+                      <span>-Rp {formatRibuanHTML(detailTrx.potonganPoin)}</span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-between pt-2 border-t border-indigo-100 text-sm font-black text-slate-800">
+                    <span>TOTAL PEMBAYARAN:</span>
+                    <span className="text-indigo-700">Rp {formatRibuanHTML(detailTrx.grandTotal)}</span>
+                  </div>
+
+                  <div className="pt-2 border-t border-indigo-100 space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500 font-bold">Metode Pembayaran:</span>
+                      <span className="font-bold text-indigo-700">{detailTrx.metode}</span>
+                    </div>
+
+                    {detailTrx.metode === 'Campuran' ? (
+                      <div className="bg-white p-2.5 rounded-lg border border-indigo-200 space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold">
+                          <span className="text-emerald-700">💵 Tunai Diterima:</span>
+                          <span className="text-emerald-700">Rp {formatRibuanHTML(detailTrx.tunaiDiterimaCampuran)}</span>
+                        </div>
+                        <div className="flex justify-between text-[11px] font-bold">
+                          <span className="text-indigo-700">📱 {detailTrx.metodeCampuranNonTunai}:</span>
+                          <span className="text-indigo-700">Rp {formatRibuanHTML(detailTrx.omset_non_tunai)}</span>
+                        </div>
+                        {detailTrx.kembalian !== undefined && (
+                          <div className="flex justify-between text-[11px] font-bold pt-1 border-t border-slate-100 text-slate-700">
+                            <span>Kembalian:</span>
+                            <span>Rp {formatRibuanHTML(detailTrx.kembalian)}</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : detailTrx.uangDiterima !== undefined && (
+                      <div className="bg-white p-2.5 rounded-lg border border-indigo-200 space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold text-slate-700">
+                          <span>Bayar ({detailTrx.metode}):</span>
+                          <span>Rp {formatRibuanHTML(detailTrx.uangDiterima)}</span>
+                        </div>
+                        {detailTrx.metode === 'Tunai' && detailTrx.kembalian !== undefined && (
+                          <div className="flex justify-between text-[11px] font-bold text-emerald-700">
+                            <span>Kembalian:</span>
+                            <span>Rp {formatRibuanHTML(detailTrx.kembalian)}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {hasInfoPoin && (
+                    <div className="pt-2 mt-2 border-t border-indigo-100 flex flex-wrap gap-2 text-[10px] font-bold">
+                      {selectedTrx.poin_awal !== undefined && (
+                        <span className="bg-white border border-slate-200 px-2 py-0.5 rounded text-slate-600">Awal: {selectedTrx.poin_awal} pt</span>
+                      )}
+                      {selectedTrx.poin_didapat > 0 && (
+                        <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded">+{selectedTrx.poin_didapat} pt</span>
+                      )}
+                      {selectedTrx.poin_dipakai > 0 && (
+                        <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded">-{selectedTrx.poin_dipakai} pt</span>
+                      )}
+                      {detailTrx.sisaPoin !== undefined && (
+                        <span className="bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded">Sisa: {detailTrx.sisaPoin} pt</span>
+                      )}
+                    </div>
+                  )}
+
+                  {isOwner && (
+                    <div className="pt-2 mt-2 border-t border-indigo-100 space-y-1 text-[11px]">
+                      <div className="flex justify-between text-red-500 font-bold">
+                        <span>Modal Asli Barang:</span>
+                        <span>Rp {formatRibuanHTML(getModalAkurat(selectedTrx))}</span>
+                      </div>
+                      <div className="flex justify-between text-amber-600 font-bold">
+                        <span>Dana Operasional ({selectedTrx.total_ml_bibit || 0} ml):</span>
+                        <span>Rp {formatRibuanHTML(selectedTrx.dana_operasional)}</span>
+                      </div>
+                      <div className="flex justify-between text-emerald-600 font-black text-xs pt-1 border-t border-indigo-100">
+                        <span>Laba Bersih Owner:</span>
+                        <span>Rp {formatRibuanHTML((Number(selectedTrx.omset) || 0) - getModalAkurat(selectedTrx) - (Number(selectedTrx.dana_operasional) || 0))}</span>
+                      </div>
+                    </div>
                   )}
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] font-bold text-slate-400">Pelanggan</span>
-                  <p className="font-black text-slate-800 text-sm">{selectedTrx.pelanggan || 'Umum'}</p>
-                </div>
-              </div>
 
-              <div>
-                <h4 className="font-bold text-xs text-slate-400 uppercase tracking-widest mb-2">Rincian Barang</h4>
-                <div className="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  {selectedTrx.items?.map((item, idx) => (
-                    <div key={idx} className="flex justify-between items-center text-xs pb-2 border-b border-slate-200/50 last:border-0 last:pb-0">
-                      <div>
-                        <p className="font-bold text-slate-800">
-                          {item.nama}{' '}
-                          {item.isBonus && <span className="text-[10px] bg-amber-100 text-amber-700 px-1 rounded font-black">BONUS</span>}
-                          {item.tier_label && item.tier_label !== 'Eceran' && item.tier_label !== 'Normal' && !item.isBonus && (
-                            <span className="text-[9px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded font-black">{item.tier_label}</span>
-                          )}
-                        </p>
-                        <p className="text-[10px] text-slate-500">
-                          {String(item.qty).replace('.', ',')} x Rp {(item.jual || 0).toLocaleString('id-ID')}
-                          {item.isSegel && ` (Potong Gudang ${(Number(item.berat_ml) || 0) * (Number(item.qty) || 0)} ml)`}
-                        </p>
-                      </div>
-                      <span className="font-extrabold text-slate-700">Rp {((item.jual || 0) * (item.qty || 0)).toLocaleString('id-ID')}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 space-y-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold">Metode Pembayaran:</span>
-                  <span className="font-bold text-indigo-700">{selectedTrx.metode || 'Tunai'}</span>
-                </div>
-
-                {selectedTrx.metode === 'Campuran' && (
-                  <div className="bg-white p-2.5 rounded-lg border border-indigo-200 space-y-1 my-1">
-                    <div className="flex justify-between text-[11px] font-bold">
-                      <span className="text-emerald-700">💵 Tunai:</span>
-                      <span className="text-emerald-700">Rp {formatRibuanHTML(selectedTrx.omset_tunai)}</span>
-                    </div>
-                    <div className="flex justify-between text-[11px] font-bold">
-                      <span className="text-indigo-700">📱 {selectedTrx.metode_non_tunai || 'Non-Tunai'}:</span>
-                      <span className="text-indigo-700">Rp {formatRibuanHTML(selectedTrx.omset_non_tunai || selectedTrx.omset_qris || selectedTrx.omset_transfer)}</span>
-                    </div>
-                  </div>
-                )}
-
-                {selectedTrx.diskon > 0 && (
-                  <div className="flex justify-between text-red-500 font-bold">
-                    <span>Diskon ({selectedTrx.diskon_persen || 0}%):</span>
-                    <span>-Rp {formatRibuanHTML(selectedTrx.diskon)}</span>
-                  </div>
-                )}
-
-                <div className="flex justify-between pt-2 border-t border-indigo-100 text-sm font-black text-slate-800">
-                  <span>TOTAL PEMBAYARAN:</span>
-                  <span className="text-indigo-700">Rp {formatRibuanHTML(selectedTrx.omset)}</span>
-                </div>
-
-                {isOwner && (
-                  <div className="pt-2 mt-2 border-t border-indigo-100 space-y-1 text-[11px]">
-                    <div className="flex justify-between text-red-500 font-bold">
-                      <span>Modal Asli Barang:</span>
-                      <span>Rp {formatRibuanHTML(getModalAkurat(selectedTrx))}</span>
-                    </div>
-                    <div className="flex justify-between text-amber-600 font-bold">
-                      <span>Dana Operasional ({selectedTrx.total_ml_bibit || 0} ml):</span>
-                      <span>Rp {formatRibuanHTML(selectedTrx.dana_operasional)}</span>
-                    </div>
-                    <div className="flex justify-between text-emerald-600 font-black text-xs pt-1 border-t border-indigo-100">
-                      <span>Laba Bersih Owner:</span>
-                      <span>Rp {formatRibuanHTML((Number(selectedTrx.omset) || 0) - getModalAkurat(selectedTrx) - (Number(selectedTrx.dana_operasional) || 0))}</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-2">
-                <button onClick={() => cetakStrukUlang(selectedTrx)} className={`${isOwner ? 'w-1/2' : 'w-full'} bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow-md transition-colors text-xs flex items-center justify-center gap-1`}>
-                  🖨️ Cetak Ulang Struk
-                </button>
-                {isOwner && (
-                  <button onClick={() => hapusTransaksiSederhana(selectedTrx)} className="w-1/2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 font-bold py-3 rounded-xl transition-colors text-xs">
-                    🗑️ Hapus & Pulihkan
+                <div className="flex gap-2">
+                  <button onClick={() => cetakStrukUlang(selectedTrx)} className={`${isOwner ? 'w-1/2' : 'w-full'} bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow-md transition-colors text-xs flex items-center justify-center gap-1`}>
+                    🖨️ Cetak Ulang Struk
                   </button>
-                )}
+                  {isOwner && (
+                    <button onClick={() => hapusTransaksiSederhana(selectedTrx)} className="w-1/2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 font-bold py-3 rounded-xl transition-colors text-xs">
+                      🗑️ Hapus & Pulihkan
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
 
       {showModalPeringkat && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-3 sm:p-4">
@@ -1443,7 +1859,7 @@ function Laporan() {
                             <span>
                               Sisa Stok Toko:{' '}
                               <b className={item.stok_toko <= 0 ? 'text-rose-600' : 'text-indigo-600'}>
-                                {Number(item.stok_toko.toFixed(2)).toLocaleString('id-ID')} {satuan}
+                                {round2(item.stok_toko).toLocaleString('id-ID')} {satuan}
                               </b>
                             </span>
                             {item.jumlahTrx > 0 && <span>• {item.jumlahTrx}x transaksi</span>}
@@ -1453,7 +1869,7 @@ function Laporan() {
 
                       <div className="text-right shrink-0">
                         <p className={`font-black text-xs sm:text-sm ${item.qtyTerjual > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                          {Number(item.qtyTerjual.toFixed(2)).toLocaleString('id-ID')} {satuan}
+                          {round2(item.qtyTerjual).toLocaleString('id-ID')} {satuan}
                         </p>
                         {isOwner && (
                           <p className="text-[10px] font-bold text-slate-500">

@@ -16,7 +16,10 @@ import {
   getSavedPrinter,
   savePrinter,
   clearSavedPrinter,
-  testPrintBluetooth
+  testPrintBluetooth,
+  renderLogoThermalPreview,
+  DEFAULT_LOGO_STRUK_MODE,
+  DEFAULT_LOGO_STRUK_THRESHOLD
 } from '../utils/thermalPrinter'
 
 const INITIAL_FORM = {
@@ -24,6 +27,9 @@ const INITIAL_FORM = {
   info_struk: '',
   no_wa: '08123456789',
   logo_url: '',
+  logo_struk_url: '',
+  logo_struk_mode: DEFAULT_LOGO_STRUK_MODE,
+  logo_struk_threshold: DEFAULT_LOGO_STRUK_THRESHOLD,
   tampilkan_logo_struk: true,
   ukuran_kertas: '58mm',
   dana_operasional_per_ml: 250,
@@ -39,47 +45,59 @@ const INITIAL_FORM = {
   min_jam_kerja_kasir: '6'
 }
 
-const kompresLogoDataUrl = (file, maxDimensi = 360) => new Promise((resolve, reject) => {
-  const reader = new FileReader()
-  reader.onerror = () => reject(new Error('Gagal membaca file gambar.'))
-  reader.onload = () => {
-    const img = new Image()
-    img.onerror = () => reject(new Error('Format gambar tidak dapat diproses.'))
-    img.onload = () => {
-      const ratio = Math.min(1, maxDimensi / Math.max(img.width, img.height))
-      const width = Math.max(1, Math.round(img.width * ratio))
-      const height = Math.max(1, Math.round(img.height * ratio))
+const MODE_LOGO_LIST = [
+  { id: 'floyd', label: 'Titik-titik', desc: 'Halus ala Pizza Hut' },
+  { id: 'atkinson', label: 'Titik Tajam', desc: 'Teks/garis lebih bersih' },
+  { id: 'threshold', label: 'Hitam Pekat', desc: 'Tanpa titik (vektor)' }
+]
 
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
+const kompresLogoDataUrl = (
+  file,
+  maxDimensi = 360,
+  maxPngBytes = 160 * 1024,
+  maxJpegBytes = 260 * 1024
+) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'))
+    reader.onload = () => {
+      const img = new Image()
+      img.onerror = () => reject(new Error('Format gambar tidak dapat diproses.'))
+      img.onload = () => {
+        const ratio = Math.min(1, maxDimensi / Math.max(img.width, img.height))
+        const width = Math.max(1, Math.round(img.width * ratio))
+        const height = Math.max(1, Math.round(img.height * ratio))
 
-      const isPng = file.type === 'image/png'
-      if (isPng) {
-        ctx.clearRect(0, 0, width, height)
-        ctx.drawImage(img, 0, 0, width, height)
-        const pngData = canvas.toDataURL('image/png')
-        if (pngData.length <= 160 * 1024) {
-          resolve(pngData)
-          return
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+
+        const isPng = file.type === 'image/png'
+        if (isPng) {
+          ctx.clearRect(0, 0, width, height)
+          ctx.drawImage(img, 0, 0, width, height)
+          const pngData = canvas.toDataURL('image/png')
+          if (pngData.length <= maxPngBytes) {
+            resolve(pngData)
+            return
+          }
         }
-      }
 
-      // Fallback ke JPEG berlatar putih jika file bukan PNG atau hasil PNG terlalu besar untuk Firestore
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, width, height)
-      ctx.drawImage(img, 0, 0, width, height)
-      let jpegData = canvas.toDataURL('image/jpeg', 0.85)
-      if (jpegData.length > 260 * 1024) {
-        jpegData = canvas.toDataURL('image/jpeg', 0.65)
+        // Fallback ke JPEG berlatar putih jika file bukan PNG atau hasil PNG terlalu besar untuk Firestore
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, width, height)
+        ctx.drawImage(img, 0, 0, width, height)
+        let jpegData = canvas.toDataURL('image/jpeg', 0.85)
+        if (jpegData.length > maxJpegBytes) {
+          jpegData = canvas.toDataURL('image/jpeg', 0.65)
+        }
+        resolve(jpegData)
       }
-      resolve(jpegData)
+      img.src = reader.result
     }
-    img.src = reader.result
-  }
-  reader.readAsDataURL(file)
-})
+    reader.readAsDataURL(file)
+  })
 
 const escapeHtml = (str) => String(str ?? '')
   .replace(/&/g, '&amp;')
@@ -108,6 +126,7 @@ function Pengaturan() {
   const [backupTerakhir, setBackupTerakhir] = useState(null)
 
   const [form, setForm] = useState(INITIAL_FORM)
+  const [previewLogoThermal, setPreviewLogoThermal] = useState('')
 
   const [shiftConfig, setShiftConfig] = useState({
     shift1_mulai: '08:00',
@@ -148,10 +167,23 @@ function Pengaturan() {
         let dataBaru = { ...INITIAL_FORM }
         if (docToko.exists()) {
           const td = docToko.data()
+          const rawMode = String(td.logo_struk_mode || '').trim().toLowerCase()
+          const modeValid = ['floyd', 'atkinson', 'threshold'].includes(rawMode)
+            ? rawMode
+            : DEFAULT_LOGO_STRUK_MODE
+          const rawThreshold = Number(td.logo_struk_threshold)
+          const thresholdValid = Number.isFinite(rawThreshold)
+            ? Math.max(60, Math.min(220, Math.round(rawThreshold)))
+            : DEFAULT_LOGO_STRUK_THRESHOLD
+
           dataBaru = {
             ...dataBaru,
             ...td,
             info_struk: td.info_struk || '',
+            logo_url: td.logo_url || '',
+            logo_struk_url: td.logo_struk_url || '',
+            logo_struk_mode: modeValid,
+            logo_struk_threshold: thresholdValid,
             tampilkan_logo_struk: td.tampilkan_logo_struk !== undefined ? Boolean(td.tampilkan_logo_struk) : true,
             ukuran_kertas: td.ukuran_kertas || '58mm',
             dana_operasional_per_ml: td.dana_operasional_per_ml !== undefined ? Number(td.dana_operasional_per_ml) : 250,
@@ -202,6 +234,30 @@ function Pengaturan() {
     }
   }, [])
 
+  // Pratinjau bitmap logo thermal (identik dengan hasil cetak printer Bluetooth)
+  const sumberLogoStruk = form.logo_struk_url || form.logo_url || ''
+  useEffect(() => {
+    let batal = false
+    if (!sumberLogoStruk || form.tampilkan_logo_struk === false) {
+      setPreviewLogoThermal('')
+      return () => { batal = true }
+    }
+    const lebarPx = form.ukuran_kertas === '80mm' ? 320 : 224
+    renderLogoThermalPreview(sumberLogoStruk, lebarPx, {
+      mode: form.logo_struk_mode,
+      threshold: form.logo_struk_threshold
+    }).then((dataUrl) => {
+      if (!batal) setPreviewLogoThermal(dataUrl)
+    })
+    return () => { batal = true }
+  }, [
+    sumberLogoStruk,
+    form.tampilkan_logo_struk,
+    form.ukuran_kertas,
+    form.logo_struk_mode,
+    form.logo_struk_threshold
+  ])
+
   if (!isOwner) {
     return (
       <div className="h-screen flex flex-col items-center justify-center bg-slate-100 p-4">
@@ -234,25 +290,59 @@ function Pengaturan() {
     if (!file) return
 
     if (file.size > 5 * 1024 * 1024) {
-      return Swal.fire('Terlalu Besar!', 'Pilih file gambar maksimal 5 MB (nanti otomatis diperkecil untuk struk).', 'error')
+      return Swal.fire('Terlalu Besar!', 'Pilih file gambar maksimal 5 MB (nanti otomatis diperkecil).', 'error')
     }
 
     try {
-      const hasilDataUrl = await kompresLogoDataUrl(file, 360)
+      const hasilDataUrl = await kompresLogoDataUrl(file, 360, 160 * 1024, 260 * 1024)
       if (hasilDataUrl.length > 350 * 1024) {
         return Swal.fire('Logo Terlalu Berat', 'Gunakan gambar logo yang lebih sederhana agar ukuran tetap ringan di database.', 'warning')
+      }
+      if (hasilDataUrl.length + (form.logo_struk_url?.length || 0) > 650 * 1024) {
+        return Swal.fire('Total Gambar Terlalu Besar', 'Kombinasi Logo Toko & Logo Struk melebihi batas aman database. Kecilkan salah satu gambar.', 'warning')
       }
       setForm(prev => ({ ...prev, logo_url: hasilDataUrl }))
       Swal.fire({
         toast: true,
         position: 'top-end',
         icon: 'success',
-        title: `Logo siap (~${Math.round(hasilDataUrl.length / 1024)} KB). Klik Simpan Semua!`,
+        title: `Logo toko siap (~${Math.round(hasilDataUrl.length / 1024)} KB). Klik Simpan Semua!`,
         showConfirmButton: false,
         timer: 2500
       })
     } catch (err) {
       Swal.fire('Gagal Memproses Logo', err.message, 'error')
+    }
+  }
+
+  const handleLogoStrukUpload = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    if (file.size > 5 * 1024 * 1024) {
+      return Swal.fire('Terlalu Besar!', 'Pilih file gambar maksimal 5 MB (nanti otomatis diperkecil untuk struk).', 'error')
+    }
+
+    try {
+      const hasilDataUrl = await kompresLogoDataUrl(file, 320, 120 * 1024, 180 * 1024)
+      if (hasilDataUrl.length > 260 * 1024) {
+        return Swal.fire('Logo Struk Terlalu Berat', 'Gunakan gambar hitam-putih sederhana agar cepat tercetak di printer Bluetooth.', 'warning')
+      }
+      if (hasilDataUrl.length + (form.logo_url?.length || 0) > 650 * 1024) {
+        return Swal.fire('Total Gambar Terlalu Besar', 'Kombinasi Logo Toko & Logo Struk melebihi batas aman database. Kecilkan salah satu gambar.', 'warning')
+      }
+      setForm(prev => ({ ...prev, logo_struk_url: hasilDataUrl }))
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Logo khusus struk siap (~${Math.round(hasilDataUrl.length / 1024)} KB). Klik Simpan Semua!`,
+        showConfirmButton: false,
+        timer: 2500
+      })
+    } catch (err) {
+      Swal.fire('Gagal Memproses Logo Struk', err.message, 'error')
     }
   }
 
@@ -351,6 +441,10 @@ function Pengaturan() {
     const radiusFinal = Math.max(10, Number(form.radiusMeter) || 100)
     const jamFinal = parseJamDesimal(form.min_jam_kerja_kasir, 6)
     const infoStrukFinal = String(form.info_struk ?? '').trim()
+    const thresholdFinal = Math.max(60, Math.min(220, Math.round(Number(form.logo_struk_threshold) || DEFAULT_LOGO_STRUK_THRESHOLD)))
+    const modeFinal = ['floyd', 'atkinson', 'threshold'].includes(form.logo_struk_mode)
+      ? form.logo_struk_mode
+      : DEFAULT_LOGO_STRUK_MODE
 
     Swal.fire({ title: 'Menyimpan pengaturan...', allowOutsideClick: false, didOpen: () => Swal.showLoading() })
     try {
@@ -359,6 +453,9 @@ function Pengaturan() {
         info_struk: infoStrukFinal,
         no_wa: form.no_wa,
         logo_url: form.logo_url || '',
+        logo_struk_url: form.logo_struk_url || '',
+        logo_struk_mode: modeFinal,
+        logo_struk_threshold: thresholdFinal,
         tampilkan_logo_struk: form.tampilkan_logo_struk !== false,
         ukuran_kertas: form.ukuran_kertas,
         dana_operasional_per_ml: Number(form.dana_operasional_per_ml) || 0,
@@ -384,11 +481,13 @@ function Pengaturan() {
       setForm(prev => ({
         ...prev,
         info_struk: infoStrukFinal,
+        logo_struk_mode: modeFinal,
+        logo_struk_threshold: thresholdFinal,
         radiusMeter: radiusFinal,
         min_jam_kerja_kasir: String(jamFinal).replace('.', ',')
       }))
 
-      Swal.fire('Tersimpan!', 'Semua pengaturan toko, header struk, lokasi GPS & jadwal shift telah diperbarui.', 'success')
+      Swal.fire('Tersimpan!', 'Semua pengaturan toko, logo thermal, lokasi GPS & jadwal shift telah diperbarui.', 'success')
     } catch (error) {
       Swal.fire('Gagal', error.message, 'error')
     }
@@ -569,6 +668,7 @@ function Pengaturan() {
   const latValid = form.lat !== '' && Number.isFinite(parseFloat(String(form.lat).replace(',', '.')))
   const lngValid = form.lng !== '' && Number.isFinite(parseFloat(String(form.lng).replace(',', '.')))
   const daftarNamaKoleksi = KOLEKSI_BACKUP.filter(k => !k.isLog).map(k => k.nama).join(', ')
+  const labelModeLogoAktif = MODE_LOGO_LIST.find(m => m.id === form.logo_struk_mode)?.label || 'Titik-titik'
 
   return (
     <div className="h-screen flex flex-col bg-slate-100 font-sans relative">
@@ -589,39 +689,144 @@ function Pengaturan() {
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
               <h2 className="text-lg font-black text-slate-800 mb-4 flex items-center gap-2">🏢 Branding & Identitas</h2>
               <div className="space-y-4">
+                {/* Logo Toko Utama */}
                 <div>
-                  <label className="block text-sm font-bold text-slate-600 mb-2">Logo Toko / Struk</label>
+                  <label className="block text-sm font-bold text-slate-600 mb-2">Logo Toko Utama</label>
                   <div className="flex items-center gap-4">
-                    <div className="w-16 h-16 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shrink-0 relative group">
+                    <div className="w-16 h-16 bg-slate-100 rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shrink-0">
                       {form.logo_url ? (
-                        <>
-                          <img src={form.logo_url} alt="Logo" className="w-full h-full object-contain bg-white" />
-                          <div onClick={() => setForm({ ...form, logo_url: '' })} className="absolute inset-0 bg-black/50 text-white flex justify-center items-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer text-xs font-bold">Hapus</div>
-                        </>
+                        <img src={form.logo_url} alt="Logo Toko" className="w-full h-full object-contain bg-white" />
                       ) : (<span className="text-2xl opacity-50">🖼️</span>)}
                     </div>
-                    <div className="flex-1 space-y-1.5">
+                    <div className="flex-1 space-y-1.5 min-w-0">
                       <input
                         type="file"
                         accept="image/png, image/jpeg, image/jpg"
                         onChange={handleLogoUpload}
                         className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
                       />
-                      <p className="text-[10px] text-slate-400 font-semibold">
-                        Otomatis diperkecil ke maks. 360px agar ringan & tetap tercetak saat offline.
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] text-slate-400 font-semibold">
+                          Dipakai untuk identitas aplikasi &amp; fallback struk (maks. 360px).
+                        </p>
+                        {form.logo_url && (
+                          <button
+                            type="button"
+                            onClick={() => setForm(prev => ({ ...prev, logo_url: '' }))}
+                            className="text-[10px] font-black text-rose-600 hover:text-rose-700 shrink-0"
+                          >
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Logo Khusus Struk Thermal (Opsional) */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                  <div>
+                    <label className="block text-xs font-black text-slate-700 mb-1.5">
+                      Logo Khusus Struk Thermal <span className="font-semibold text-slate-400">(Opsional)</span>
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <div className="w-14 h-14 bg-white rounded-xl border-2 border-dashed border-slate-300 flex items-center justify-center overflow-hidden shrink-0">
+                        {form.logo_struk_url ? (
+                          <img src={form.logo_struk_url} alt="Logo Struk" className="w-full h-full object-contain bg-white" />
+                        ) : (
+                          <span className="text-xl opacity-50">🧾</span>
+                        )}
+                      </div>
+                      <div className="flex-1 space-y-1.5 min-w-0">
+                        <input
+                          type="file"
+                          accept="image/png, image/jpeg, image/jpg"
+                          onChange={handleLogoStrukUpload}
+                          className="w-full text-xs text-slate-500 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[10px] text-slate-500 font-semibold leading-snug">
+                            Kosongkan jika memakai Logo Toko Utama. Isi bila punya versi monokrom khusus struk.
+                          </p>
+                          {form.logo_struk_url && (
+                            <button
+                              type="button"
+                              onClick={() => setForm(prev => ({ ...prev, logo_struk_url: '' }))}
+                              className="text-[10px] font-black text-rose-600 hover:text-rose-700 shrink-0"
+                            >
+                              Hapus
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
-                  <label className="mt-3 flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 cursor-pointer select-none">
+                  <label className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-3 py-2 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={form.tampilkan_logo_struk !== false}
-                      onChange={e => setForm({ ...form, tampilkan_logo_struk: e.target.checked })}
+                      onChange={e => setForm(prev => ({ ...prev, tampilkan_logo_struk: e.target.checked }))}
                       className="w-4 h-4 accent-indigo-600 rounded"
                     />
                     <span className="text-xs font-bold text-slate-700">Tampilkan logo di bagian atas struk/nota</span>
                   </label>
+
+                  {form.tampilkan_logo_struk !== false && sumberLogoStruk && (
+                    <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+                      <div>
+                        <p className="text-[11px] font-black text-slate-700 mb-2">Gaya Cetak Logo Thermal</p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {MODE_LOGO_LIST.map((mode) => {
+                            const aktif = form.logo_struk_mode === mode.id
+                            return (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() => setForm(prev => ({ ...prev, logo_struk_mode: mode.id }))}
+                                className={`p-2 rounded-xl border-2 text-center transition-all ${
+                                  aktif
+                                    ? 'border-indigo-500 bg-indigo-50 text-indigo-800'
+                                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
+                                }`}
+                              >
+                                <span className="block text-[11px] font-black leading-tight">{mode.label}</span>
+                                <span className="block text-[9px] font-semibold opacity-80 mt-0.5 leading-tight">{mode.desc}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="text-[11px] font-black text-slate-700">
+                            Kepadatan Titik / Kegelapan: <span className="text-indigo-700">{form.logo_struk_threshold}</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setForm(prev => ({ ...prev, logo_struk_threshold: DEFAULT_LOGO_STRUK_THRESHOLD }))}
+                            className="text-[10px] font-black text-indigo-600 hover:text-indigo-800"
+                          >
+                            Reset ({DEFAULT_LOGO_STRUK_THRESHOLD})
+                          </button>
+                        </div>
+                        <input
+                          type="range"
+                          min="60"
+                          max="220"
+                          step="5"
+                          value={form.logo_struk_threshold}
+                          onChange={e => setForm(prev => ({ ...prev, logo_struk_threshold: Number(e.target.value) }))}
+                          className="w-full accent-indigo-600 cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[9px] font-bold text-slate-400">
+                          <span>Lebih Terang / Renggang</span>
+                          <span>Lebih Gelap / Pekat</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -650,16 +855,31 @@ function Pengaturan() {
                   <input type="tel" value={form.no_wa} onChange={e => setForm({ ...form, no_wa: e.target.value })} className="w-full bg-slate-50 border p-2.5 rounded-xl font-bold text-slate-800" />
                 </div>
 
-                {(form.logo_url || form.info_struk || form.nama_toko) && (
+                {(sumberLogoStruk || form.info_struk || form.nama_toko) && (
                   <div className="bg-white border border-dashed border-slate-300 rounded-xl p-3 text-center">
-                    <p className="text-[9px] font-bold text-slate-400 uppercase mb-1.5">Pratinjau Header Struk Thermal ({form.ukuran_kertas})</p>
-                    {form.logo_url && form.tampilkan_logo_struk !== false && (
-                      <img
-                        src={form.logo_url}
-                        alt="Preview Thermal"
-                        className="mx-auto object-contain grayscale contrast-150 mb-1"
-                        style={{ maxWidth: form.ukuran_kertas === '80mm' ? '150px' : '110px', maxHeight: '64px' }}
-                      />
+                    <p className="text-[9px] font-bold text-slate-400 uppercase mb-1.5">
+                      Pratinjau Header Struk Thermal ({form.ukuran_kertas})
+                    </p>
+                    {sumberLogoStruk && form.tampilkan_logo_struk !== false && (
+                      <div className="mb-1.5">
+                        {previewLogoThermal ? (
+                          <img
+                            src={previewLogoThermal}
+                            alt="Preview Bitmap Thermal"
+                            className="mx-auto object-contain bg-white"
+                            style={{
+                              imageRendering: 'pixelated',
+                              maxWidth: form.ukuran_kertas === '80mm' ? '160px' : '116px',
+                              maxHeight: '80px'
+                            }}
+                          />
+                        ) : (
+                          <p className="text-[10px] font-bold text-slate-400 py-2">Memproses pratinjau...</p>
+                        )}
+                        <p className="text-[9px] font-semibold text-slate-400 mt-0.5">
+                          Sumber: {form.logo_struk_url ? 'Logo Khusus Struk' : 'Logo Toko Utama'} · Mode: {labelModeLogoAktif} ({form.logo_struk_threshold})
+                        </p>
+                      </div>
                     )}
                     <p className="font-mono font-bold text-xs text-slate-900 uppercase">{form.nama_toko || 'NAMA TOKO'}</p>
                     {form.info_struk && (
@@ -936,7 +1156,8 @@ function Pengaturan() {
                     <span className="text-xs font-bold text-emerald-800">Bibit = 1 Poin</span>
                   </div>
                   <div className="mt-2.5 bg-white/80 border border-emerald-200 rounded-lg p-2.5 text-[10px] font-bold text-emerald-800 space-y-1">
-                    <p>• Setiap kelipatan <b>10 Poin</b> otomatis menjadi <b>Potongan Harga Rp 10.000</b> di Mesin Kasir (berlaku akumulasi / langsung saat mencapai 10 poin).</p>
+                    <p>• Default: setiap kelipatan <b>10 Poin</b> otomatis menjadi <b>Potongan Harga Rp 10.000</b> di Mesin Kasir.</p>
+                    <p>• Member bertanda <b>Simpan Poin (Tabung)</b> tidak dipotong otomatis — poin terus terkumpul sampai ditukar manual di kasir (misal akhir tahun).</p>
                     <p className="text-emerald-600">*Botol kosong dan transaksi grosir tidak dihitung poin.</p>
                   </div>
                 </div>

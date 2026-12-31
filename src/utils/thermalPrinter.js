@@ -2,6 +2,10 @@
 const STORAGE_MAC_KEY = 'bt_printer_mac'
 const STORAGE_NAME_KEY = 'bt_printer_name'
 
+export const DEFAULT_LOGO_STRUK_MODE = 'floyd' // 'floyd' | 'atkinson' | 'threshold'
+export const DEFAULT_LOGO_STRUK_THRESHOLD = 160
+const WHITE_CUTOFF = 244
+
 export const isPrinterNativeAvailable = () => {
   return typeof window !== 'undefined' && Boolean(window.bluetoothSerial)
 }
@@ -114,79 +118,214 @@ const formatPairLine = (left, right, width) => {
 
 const formatRupiah = (angka) => Math.round(Number(angka) || 0).toLocaleString('id-ID')
 
-// Konversi logo menjadi raster ESC/POS (GS v 0) hitam-putih
-const encodeLogoToEscPos = (logoUrl, maxWidthPx = 224) =>
+// Normalisasi opsi pemrosesan logo thermal
+const normalizeLogoOptions = (options = {}) => {
+  const rawMode = String(options?.mode || '').trim().toLowerCase()
+  const mode = ['floyd', 'atkinson', 'threshold'].includes(rawMode)
+    ? rawMode
+    : DEFAULT_LOGO_STRUK_MODE
+
+  const rawThr = Number(options?.threshold)
+  const threshold = Number.isFinite(rawThr)
+    ? Math.max(60, Math.min(220, Math.round(rawThr)))
+    : DEFAULT_LOGO_STRUK_THRESHOLD
+
+  return { mode, threshold }
+}
+
+const loadImageForThermal = (logoUrl) =>
   new Promise((resolve) => {
     const raw = String(logoUrl || '').trim()
     const lower = raw.toLowerCase()
     const valid =
       lower.startsWith('data:image/') || lower.startsWith('https://') || lower.startsWith('http://')
-    if (!valid) return resolve([])
+    if (!valid) return resolve(null)
 
     const img = new Image()
     if (!lower.startsWith('data:')) {
       img.crossOrigin = 'anonymous'
     }
 
-    const timer = setTimeout(() => resolve([]), 3000)
+    const timer = setTimeout(() => resolve(null), 3000)
 
     img.onload = () => {
       clearTimeout(timer)
-      try {
-        const safeWidth = Math.floor(maxWidthPx / 8) * 8
-        const ratio = img.naturalWidth > 0 ? img.naturalHeight / img.naturalWidth : 1
-        const drawWidth = safeWidth
-        const drawHeight = Math.min(160, Math.max(16, Math.round(drawWidth * ratio)))
-
-        const canvas = document.createElement('canvas')
-        canvas.width = drawWidth
-        canvas.height = drawHeight
-        const ctx = canvas.getContext('2d')
-        if (!ctx) return resolve([])
-
-        // Isi latar putih agar logo PNG transparan tidak tercetak hitam pekat
-        ctx.fillStyle = '#FFFFFF'
-        ctx.fillRect(0, 0, drawWidth, drawHeight)
-        ctx.drawImage(img, 0, 0, drawWidth, drawHeight)
-
-        const { data } = ctx.getImageData(0, 0, drawWidth, drawHeight)
-        const widthBytes = drawWidth / 8
-        const header = [
-          0x1d, 0x76, 0x30, 0x00,
-          widthBytes & 0xff, (widthBytes >> 8) & 0xff,
-          drawHeight & 0xff, (drawHeight >> 8) & 0xff
-        ]
-        const raster = []
-        for (let y = 0; y < drawHeight; y++) {
-          for (let bx = 0; bx < widthBytes; bx++) {
-            let byte = 0
-            for (let bit = 0; bit < 8; bit++) {
-              const x = bx * 8 + bit
-              const idx = (y * drawWidth + x) * 4
-              const r = data[idx]
-              const g = data[idx + 1]
-              const b = data[idx + 2]
-              const a = data[idx + 3]
-              const lum = a < 128 ? 255 : 0.299 * r + 0.587 * g + 0.114 * b
-              if (lum < 140) byte |= 1 << (7 - bit)
-            }
-            raster.push(byte)
-          }
-        }
-        resolve([...header, ...raster, 0x0a])
-      } catch {
-        // Jika gambar diblokir CORS, tetap lanjut cetak struk tanpa logo
-        resolve([])
-      }
+      resolve(img)
     }
 
     img.onerror = () => {
       clearTimeout(timer)
-      resolve([])
+      resolve(null)
     }
 
     img.src = raw
   })
+
+// Bangun bitmap 1-bit (0 = putih, 1 = titik hitam) yang dipakai bersama oleh Preview & Printer
+const buildThermalBitmap = (img, maxWidthPx = 224, options = {}) => {
+  const { mode, threshold } = normalizeLogoOptions(options)
+  const safeWidth = Math.max(8, Math.floor(maxWidthPx / 8) * 8)
+  const ratio = img.naturalWidth > 0 ? img.naturalHeight / img.naturalWidth : 1
+  const drawWidth = safeWidth
+  const drawHeight = Math.min(160, Math.max(16, Math.round(drawWidth * ratio)))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = drawWidth
+  canvas.height = drawHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  // Isi latar putih agar logo PNG transparan tidak tercetak hitam pekat
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(0, 0, drawWidth, drawHeight)
+  ctx.drawImage(img, 0, 0, drawWidth, drawHeight)
+
+  const { data } = ctx.getImageData(0, 0, drawWidth, drawHeight)
+  const totalPixels = drawWidth * drawHeight
+  const gray = new Float32Array(totalPixels)
+  const isWhiteBg = new Uint8Array(totalPixels)
+  const bits = new Uint8Array(totalPixels)
+
+  // Geser kecerahan berbasis threshold (128 = netral; >128 lebih pekat/banyak titik)
+  const biasDither = (threshold - 128) * 0.85
+
+  for (let i = 0; i < totalPixels; i++) {
+    const idx = i * 4
+    const r = data[idx]
+    const g = data[idx + 1]
+    const b = data[idx + 2]
+    const a = data[idx + 3]
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b
+
+    if (a < 20 || lum >= WHITE_CUTOFF) {
+      isWhiteBg[i] = 1
+      gray[i] = 255
+    } else if (mode === 'threshold') {
+      gray[i] = lum
+    } else {
+      gray[i] = Math.max(0, Math.min(255, lum - biasDither))
+    }
+  }
+
+  if (mode === 'threshold') {
+    for (let i = 0; i < totalPixels; i++) {
+      bits[i] = isWhiteBg[i] ? 0 : gray[i] < threshold ? 1 : 0
+    }
+  } else {
+    const tambahError = (nx, ny, delta) => {
+      if (nx < 0 || nx >= drawWidth || ny < 0 || ny >= drawHeight) return
+      const ni = ny * drawWidth + nx
+      if (isWhiteBg[ni]) return
+      const nextVal = gray[ni] + delta
+      gray[ni] = nextVal < 0 ? 0 : nextVal > 255 ? 255 : nextVal
+    }
+
+    for (let y = 0; y < drawHeight; y++) {
+      for (let x = 0; x < drawWidth; x++) {
+        const i = y * drawWidth + x
+        if (isWhiteBg[i]) {
+          bits[i] = 0
+          continue
+        }
+        const oldVal = gray[i]
+        const newVal = oldVal < 128 ? 0 : 255
+        bits[i] = newVal === 0 ? 1 : 0
+        const err = oldVal - newVal
+
+        if (mode === 'atkinson') {
+          // Atkinson mendistribusikan 6/8 error -> garis/huruf lebih tajam & latar lebih bersih
+          const e = err / 8
+          tambahError(x + 1, y, e)
+          tambahError(x + 2, y, e)
+          tambahError(x - 1, y + 1, e)
+          tambahError(x, y + 1, e)
+          tambahError(x + 1, y + 1, e)
+          tambahError(x, y + 2, e)
+        } else {
+          // Floyd-Steinberg -> gradasi titik halus ala struk Pizza Hut
+          tambahError(x + 1, y, (err * 7) / 16)
+          tambahError(x - 1, y + 1, (err * 3) / 16)
+          tambahError(x, y + 1, (err * 5) / 16)
+          tambahError(x + 1, y + 1, (err * 1) / 16)
+        }
+      }
+    }
+  }
+
+  return { width: drawWidth, height: drawHeight, bits, mode, threshold }
+}
+
+// Menghasilkan gambar PNG data URL pratinjau yang identik bit-per-bit dengan hasil cetak thermal
+export const renderLogoThermalPreview = async (logoUrl, maxWidthPx = 224, options = {}) => {
+  const img = await loadImageForThermal(logoUrl)
+  if (!img) return ''
+  try {
+    const bitmap = buildThermalBitmap(img, maxWidthPx, options)
+    if (!bitmap) return ''
+
+    const canvas = document.createElement('canvas')
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return ''
+
+    const out = ctx.createImageData(bitmap.width, bitmap.height)
+    const d = out.data
+    const total = bitmap.width * bitmap.height
+    for (let i = 0; i < total; i++) {
+      const idx = i * 4
+      if (bitmap.bits[i]) {
+        d[idx] = 15
+        d[idx + 1] = 23
+        d[idx + 2] = 42
+        d[idx + 3] = 255
+      } else {
+        d[idx] = 255
+        d[idx + 1] = 255
+        d[idx + 2] = 255
+        d[idx + 3] = 255
+      }
+    }
+    ctx.putImageData(out, 0, 0)
+    return canvas.toDataURL('image/png')
+  } catch {
+    return ''
+  }
+}
+
+// Konversi logo menjadi raster ESC/POS (GS v 0) hitam-putih / halftone titik-titik
+const encodeLogoToEscPos = async (logoUrl, maxWidthPx = 224, options = {}) => {
+  const img = await loadImageForThermal(logoUrl)
+  if (!img) return []
+  try {
+    const bitmap = buildThermalBitmap(img, maxWidthPx, options)
+    if (!bitmap) return []
+
+    const widthBytes = bitmap.width / 8
+    const header = [
+      0x1d, 0x76, 0x30, 0x00,
+      widthBytes & 0xff, (widthBytes >> 8) & 0xff,
+      bitmap.height & 0xff, (bitmap.height >> 8) & 0xff
+    ]
+    const raster = []
+    for (let y = 0; y < bitmap.height; y++) {
+      for (let bx = 0; bx < widthBytes; bx++) {
+        let byte = 0
+        for (let bit = 0; bit < 8; bit++) {
+          const x = bx * 8 + bit
+          if (bitmap.bits[y * bitmap.width + x]) {
+            byte |= 1 << (7 - bit)
+          }
+        }
+        raster.push(byte)
+      }
+    }
+    return [...header, ...raster, 0x0a]
+  } catch {
+    // Jika gambar diblokir CORS, tetap lanjut cetak struk tanpa logo
+    return []
+  }
+}
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -235,11 +374,17 @@ const buildEscPosCommands = async (trx, pengaturanToko, { isCetakUlang = false }
   // Reset printer
   bytes.push(0x1b, 0x40)
 
-  // Center align + Logo
+  // Center align + Logo (pakai logo_struk_url jika ada, fallback ke logo_url)
   bytes.push(0x1b, 0x61, 0x01)
-  if (pengaturanToko?.tampilkan_logo_struk !== false && pengaturanToko?.logo_url) {
-    const logoBytes = await encodeLogoToEscPos(pengaturanToko.logo_url, is80mm ? 320 : 224)
-    if (logoBytes.length > 0) bytes.push(...logoBytes)
+  if (pengaturanToko?.tampilkan_logo_struk !== false) {
+    const sumberLogo = pengaturanToko?.logo_struk_url || pengaturanToko?.logo_url || ''
+    if (sumberLogo) {
+      const logoBytes = await encodeLogoToEscPos(sumberLogo, is80mm ? 320 : 224, {
+        mode: pengaturanToko?.logo_struk_mode,
+        threshold: pengaturanToko?.logo_struk_threshold
+      })
+      if (logoBytes.length > 0) bytes.push(...logoBytes)
+    }
   }
 
   // Nama Toko (Bold + Tinggi ganda)

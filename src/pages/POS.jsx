@@ -5,6 +5,7 @@ import { collection, onSnapshot, addDoc, doc, setDoc, increment, writeBatch, run
 import { db } from '../firebase'
 import Swal from 'sweetalert2'
 import ModalBeliNominal from '../components/ModalBeliNominal'
+import PengaturanPrinter from '../components/PengaturanPrinter'
 import {
   round2,
   formatRupiah,
@@ -101,6 +102,7 @@ function POS() {
 
   const [keranjang, setKeranjang] = useState([])
   const [pelangganTerpilih, setPelangganTerpilih] = useState(null)
+  const [pakaiPoin, setPakaiPoin] = useState(false)
 
   const [diskonPersen, setDiskonPersen] = useState('')
 
@@ -109,6 +111,10 @@ function POS() {
   const [showModalBayar, setShowModalBayar] = useState(false)
   const [showModalPelanggan, setShowModalPelanggan] = useState(false)
   const [showModalHold, setShowModalHold] = useState(false)
+  const [showModalPrinter, setShowModalPrinter] = useState(false)
+  const [savedPrinter, setSavedPrinter] = useState(() => (
+    isPrinterNativeAvailable() ? getSavedPrinter() : null
+  ))
 
   const [modeTambahPelanggan, setModeTambahPelanggan] = useState(false)
   const [formPelangganBaru, setFormPelangganBaru] = useState({ nomor_pelanggan: '', nama: '', no_hp: '', alamat: '' })
@@ -134,6 +140,24 @@ function POS() {
 
   const [showModalShift, setShowModalShift] = useState(false)
   const [formTutupShift, setFormTutupShift] = useState({ setoran: '', sisaLaci: '' })
+
+  const segarkanStatusPrinter = () => {
+    if (isPrinterNativeAvailable()) {
+      setSavedPrinter(getSavedPrinter())
+    } else {
+      setSavedPrinter(null)
+    }
+  }
+
+  const bukaModalPrinter = () => {
+    segarkanStatusPrinter()
+    setShowModalPrinter(true)
+  }
+
+  const tutupModalPrinter = () => {
+    setShowModalPrinter(false)
+    segarkanStatusPrinter()
+  }
 
   const formatRibuanHTML = (angka) => Math.round(Number(angka) || 0).toLocaleString('id-ID')
   const formatRibuan = (angka) => {
@@ -438,6 +462,7 @@ function POS() {
     if (wasSegel !== isNowSegel) {
       setKeranjang([])
       setDiskonPersen('')
+      setPakaiPoin(false)
       setModeTransaksi(modeBaru)
       setKategoriAktif(isNowSegel ? 'Bibit' : 'Semua')
       if (isNowSegel) setInputBibitMode('ml')
@@ -446,7 +471,10 @@ function POS() {
     }
 
     setModeTransaksi(modeBaru)
-    if (modeBaru !== 'eceran') setDiskonPersen('')
+    if (modeBaru !== 'eceran') {
+      setDiskonPersen('')
+      setPakaiPoin(false)
+    }
 
     const rateOps = Number(pengaturanToko.dana_operasional_per_ml) || 0
 
@@ -637,6 +665,7 @@ function POS() {
       )
 
       setPelangganTerpilih({ id: docRef.id, ...dataBaru })
+      setPakaiPoin(false)
       setPencarianPelanggan('')
       tutupModalPelanggan()
 
@@ -915,7 +944,9 @@ function POS() {
   const jumlahKelipatan10 = (!isModeGrosir && pelangganAktif) ? Math.floor(totalAkumulasiPoin / 10) : 0
 
   const maksimalPotongan = Math.floor(totalSetelahDiskonPersen / 10000)
-  const paketPotonganTerpakai = Math.min(jumlahKelipatan10, maksimalPotongan)
+  const paketPotonganMaks = Math.min(jumlahKelipatan10, maksimalPotongan)
+  const bisaTukarPoin = !isModeGrosir && Boolean(pelangganAktif) && paketPotonganMaks > 0
+  const paketPotonganTerpakai = (bisaTukarPoin && pakaiPoin) ? paketPotonganMaks : 0
   const poinDigunakan = paketPotonganTerpakai * 10
   const potonganPoinRp = paketPotonganTerpakai * 10000
   const sisaPoinAkhir = (!isModeGrosir && pelangganAktif) ? (totalAkumulasiPoin - poinDigunakan) : poinAwalPelanggan
@@ -1287,6 +1318,7 @@ function POS() {
       if (!hasil.isConfirmed) return
     }
 
+    segarkanStatusPrinter()
     resetStatePembayaran()
     setShowModalBayar(true)
   }
@@ -1343,11 +1375,13 @@ function POS() {
       items: keranjang,
       pelanggan: pelangganAktif,
       modeTransaksi,
-      diskonPersen
+      diskonPersen,
+      pakaiPoin
     }])
     setKeranjang([])
     setPelangganTerpilih(null)
     setDiskonPersen('')
+    setPakaiPoin(false)
     setModeTransaksi('eceran')
     setKategoriAktif('Semua')
     setInputBibitMode('ml')
@@ -1417,6 +1451,7 @@ function POS() {
     setPelangganTerpilih(bill.pelanggan || null)
     setModeTransaksi(modeBill)
     setDiskonPersen(modeBill === 'eceran' ? (bill.diskonPersen || '') : '')
+    setPakaiPoin(modeBill === 'eceran' ? Boolean(bill.pakaiPoin) : false)
     setKategoriAktif(modeBill === 'segel_500' ? 'Bibit' : 'Semua')
     setInputBibitMode('ml')
     setHoldBills(prev => prev.filter(b => b.id !== bill.id))
@@ -1616,7 +1651,7 @@ function POS() {
             title: 'Gagal Cetak Bluetooth',
             html: `<div style="font-size:13px; color:#334155; line-height:1.5;">
               <p>${escapeHtml(pesan)}</p>
-              <p style="margin-top:8px; font-size:11px; color:#64748b;">Periksa printer &amp; sambungan di menu <b>Pengaturan</b> (Owner), lalu cetak ulang dari menu <b>Riwayat</b>.</p>
+              <p style="margin-top:8px; font-size:11px; color:#64748b;">Periksa printer &amp; sambungan lewat tombol <b>Printer</b> di bagian atas kasir, lalu cetak ulang dari menu <b>Riwayat</b>.</p>
             </div>`,
             confirmButtonColor: '#d97706',
             confirmButtonText: 'OK'
@@ -1759,6 +1794,7 @@ function POS() {
     const poinDidapatSnapshot = poinDidapat
     const poinDigunakanSnapshot = poinDigunakan
     const potonganPoinSnapshot = potonganPoinRp
+    const poinDisimpanSengajaSnapshot = bisaTukarPoin && !pakaiPoin
     const grandTotalSnapshot = grandTotal
     const kembalianSnapshot = grandTotal === 0 ? 0 : kembalianTrx
     const metodeCampuranLabelSnapshot = metodeCampuranNonTunai
@@ -1965,6 +2001,7 @@ function POS() {
       setKeranjang([])
       setPelangganTerpilih(null)
       setDiskonPersen('')
+      setPakaiPoin(false)
       setModeTransaksi('eceran')
       setKategoriAktif('Semua')
       setInputBibitMode('ml')
@@ -2040,8 +2077,10 @@ function POS() {
                 <div style="display:flex; justify-content:space-between;"><span>Poin Awal:</span><b>${poinAwalFinal} Poin</b></div>
                 <div style="display:flex; justify-content:space-between; color:#059669;"><span>Poin Masuk:</span><b>+${poinDidapatSnapshot} Poin</b></div>
                 ${potonganPoinSnapshot > 0
-                  ? `<div style="display:flex; justify-content:space-between; color:#d97706;"><span>Potongan Otomatis:</span><b>-${poinDigunakanSnapshot} Poin (-Rp ${potonganPoinSnapshot.toLocaleString('id-ID')})</b></div>`
-                  : ''
+                  ? `<div style="display:flex; justify-content:space-between; color:#d97706;"><span>Tukar Poin:</span><b>-${poinDigunakanSnapshot} Poin (-Rp ${potonganPoinSnapshot.toLocaleString('id-ID')})</b></div>`
+                  : poinDisimpanSengajaSnapshot
+                    ? `<div style="display:flex; justify-content:space-between; color:#0369a1;"><span>Status Poin:</span><b>Disimpan (tanpa potongan)</b></div>`
+                    : ''
                 }
                 ${infoSinkronPoin}
               </div>
@@ -2075,7 +2114,7 @@ function POS() {
             if (!res.ok) {
               Swal.showValidationMessage(
                 res.mode === 'bluetooth'
-                  ? `Gagal cetak Bluetooth: ${res.error} (cek printer, atau pilih Tutup Tanpa Cetak lalu cetak ulang di Riwayat)`
+                  ? `Gagal cetak Bluetooth: ${res.error} (cek lewat tombol Printer, atau pilih Tutup Tanpa Cetak lalu cetak ulang di Riwayat)`
                   : 'Pop-up cetak diblokir browser. Izinkan pop-up lalu klik lagi, atau pilih Tutup Tanpa Cetak lalu cetak ulang dari menu Riwayat.'
               )
               return false
@@ -2125,7 +2164,7 @@ function POS() {
               </div>
               ${isMemberGrosirSnapshot ? `<p style="color:#7e22ce; font-weight:700; margin-bottom:8px;">ℹ️ Mode Grosir: total belanja member diperbarui (poin tidak berubah: ${poinAwalFinal} Poin).</p>` : ''}
               <p style="color:#b45309; font-weight:700; margin-bottom:6px;">${escapeHtml(hasilCetak.error)}</p>
-              <p>Transaksi sudah tersimpan. ${isBtError ? 'Pastikan printer menyala / sudah dipilih di Pengaturan (Owner), lalu tekan Coba Cetak Lagi atau cetak ulang dari Riwayat.' : 'Tekan tombol cetak di bawah atau cetak ulang dari menu Riwayat.'}</p>
+              <p>Transaksi sudah tersimpan. ${isBtError ? 'Pastikan printer menyala / sudah dipilih lewat tombol Printer di kasir, lalu tekan Coba Cetak Lagi atau cetak ulang dari Riwayat.' : 'Tekan tombol cetak di bawah atau cetak ulang dari menu Riwayat.'}</p>
             </div>
           `,
           confirmButtonColor: '#d97706',
@@ -2257,7 +2296,7 @@ function POS() {
 
           {statusLaci?.isOpen && (
             <>
-              <button onClick={() => setShowModalRiwayatShift(true)} className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 sm:px-4 py-1.5 rounded-lg font-bold text-[10px] sm:text-xs border border-slate-700 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0">
+              <button onClick={() => { segarkanStatusPrinter(); setShowModalRiwayatShift(true) }} className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 sm:px-4 py-1.5 rounded-lg font-bold text-[10px] sm:text-xs border border-slate-700 transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0">
                 <span className="text-sm">🧾</span> Riwayat
               </button>
 
@@ -2271,6 +2310,27 @@ function POS() {
             <span className="text-sm">⏳</span> Hold
             {holdBills.length > 0 && <span className="bg-amber-500 text-white px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] shadow-sm ml-1">{holdBills.length}</span>}
           </button>
+
+          {isPrinterNativeAvailable() && (
+            <button
+              type="button"
+              onClick={bukaModalPrinter}
+              className={`px-3 sm:px-4 py-1.5 rounded-lg font-bold text-[10px] sm:text-xs border transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 ${
+                savedPrinter
+                  ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/35 border-emerald-500/50'
+                  : 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/35 border-amber-400/60'
+              }`}
+              title={savedPrinter ? `Printer aktif: ${savedPrinter.name}` : 'Pilih printer thermal Bluetooth'}
+            >
+              <span className="text-sm">🖨️</span>
+              <span>{savedPrinter ? 'Printer' : 'Pilih Printer'}</span>
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  savedPrinter ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                }`}
+              />
+            </button>
+          )}
         </div>
       </div>
 
@@ -2294,6 +2354,20 @@ function POS() {
             </div>
             <div className="flex flex-col gap-2">
               <button onClick={prosesBukaLaci} className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-4 rounded-xl shadow-lg transition-transform hover:-translate-y-1">Buka Laci & Mulai Jualan 🚀</button>
+              {isPrinterNativeAvailable() && (
+                <button
+                  type="button"
+                  onClick={bukaModalPrinter}
+                  className={`w-full font-bold py-3 rounded-xl transition-colors text-xs border flex items-center justify-center gap-1.5 ${
+                    savedPrinter
+                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  <span>🖨️</span>
+                  <span>{savedPrinter ? `Printer: ${savedPrinter.name} (Ganti)` : 'Pilih Printer Bluetooth Dulu'}</span>
+                </button>
+              )}
               <button onClick={() => navigate('/dashboard')} className="w-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-3 rounded-xl transition-colors text-sm">Kembali ke Beranda</button>
             </div>
           </div>
@@ -2390,9 +2464,25 @@ function POS() {
       {showModalRiwayatShift && statusLaci?.isOpen && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-2xl overflow-hidden animate-in zoom-in duration-200 flex flex-col h-[85vh]">
-            <div className="bg-blue-600 p-4 flex justify-between items-center text-white shrink-0">
-              <h3 className="font-bold text-lg flex items-center gap-2"><span>🧾</span> Buku Kas Shift Anda</h3>
-              <button onClick={() => setShowModalRiwayatShift(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold text-sm">X</button>
+            <div className="bg-blue-600 p-4 flex justify-between items-center text-white shrink-0 gap-2">
+              <h3 className="font-bold text-lg flex items-center gap-2 truncate"><span>🧾</span> Buku Kas Shift Anda</h3>
+              <div className="flex items-center gap-2 shrink-0">
+                {isPrinterNativeAvailable() && (
+                  <button
+                    type="button"
+                    onClick={bukaModalPrinter}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black border transition-colors flex items-center gap-1 ${
+                      savedPrinter
+                        ? 'bg-white/20 hover:bg-white/30 border-white/30 text-white'
+                        : 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-900'
+                    }`}
+                  >
+                    <span>🖨️</span>
+                    <span>{savedPrinter ? 'Printer' : 'Pilih'}</span>
+                  </button>
+                )}
+                <button onClick={() => setShowModalRiwayatShift(false)} className="bg-black/20 hover:bg-black/40 rounded-full w-8 h-8 font-bold text-sm">X</button>
+              </div>
             </div>
 
             <div className="p-4 bg-slate-50 border-b border-slate-200 shrink-0 grid grid-cols-3 gap-2">
@@ -2747,6 +2837,38 @@ function POS() {
               )}
             </div>
 
+            {bisaTukarPoin && (
+              <div className="bg-white border border-emerald-200 p-1.5 rounded-xl flex items-center justify-between gap-2 shadow-sm">
+                <span className="text-[10px] font-black text-slate-600 pl-1">
+                  🎁 {paketPotonganMaks * 10} pt siap ditukar
+                </span>
+                <div className="grid grid-cols-2 gap-1 bg-slate-100 p-0.5 rounded-lg shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPakaiPoin(false)}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${
+                      !pakaiPoin
+                        ? 'bg-sky-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    Simpan Poin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPakaiPoin(true)}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${
+                      pakaiPoin
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    Pakai -Rp {(paketPotonganMaks * 10000).toLocaleString('id-ID')}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {modeTransaksi === 'lusinan' && (
               <div className="bg-purple-50 border border-purple-200 px-2 py-1 rounded-md text-[10px] font-bold text-purple-900 flex justify-between items-center">
                 <span>📦 Patokan Lusinan: 12 Botol (4 Aroma)</span>
@@ -3003,12 +3125,17 @@ function POS() {
               </div>
             )}
 
-            {potonganPoinRp > 0 && (
+            {potonganPoinRp > 0 ? (
               <div className="flex justify-between items-center text-[11px] font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                 <span>🎁 Potongan Poin ({poinDigunakan} Poin)</span>
                 <span>- Rp {potonganPoinRp.toLocaleString('id-ID')}</span>
               </div>
-            )}
+            ) : (bisaTukarPoin && !pakaiPoin) ? (
+              <div className="flex justify-between items-center text-[11px] font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
+                <span>💾 Poin disimpan (tanpa potongan)</span>
+                <span>Tersedia -Rp {(paketPotonganMaks * 10000).toLocaleString('id-ID')}</span>
+              </div>
+            ) : null}
 
             <div className="flex items-center justify-between gap-3 pt-1.5 border-t border-slate-100">
               <div className="min-w-0">
@@ -3056,6 +3183,60 @@ function POS() {
         />
       )}
 
+      {showModalPrinter && (
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[1000] p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) tutupModalPrinter()
+          }}
+        >
+          <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200 flex flex-col max-h-[90vh]">
+            <div className="bg-slate-900 p-4 flex justify-between items-center text-white shrink-0 gap-2">
+              <div className="min-w-0">
+                <h3 className="font-bold text-lg leading-tight flex items-center gap-2">
+                  <span>🖨️</span> Printer Struk (HP Ini)
+                </h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Ukuran kertas toko: <b className="text-white">{pengaturanToko.ukuran_kertas}</b>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={tutupModalPrinter}
+                className="bg-white/20 hover:bg-white/30 rounded-full w-8 h-8 font-bold text-sm shrink-0"
+              >
+                X
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3">
+              <div className="bg-indigo-50 border border-indigo-200 p-3 rounded-xl text-[11px] font-semibold text-indigo-900 leading-relaxed">
+                Pastikan printer thermal sudah menyala dan di-<b>pair</b> lewat pengaturan Bluetooth HP ini. Pilihan hanya disimpan di HP ini dan tidak mengubah pengaturan toko.
+              </div>
+
+              <PengaturanPrinter
+                namaToko={pengaturanToko.nama_toko}
+                ukuranKertas={pengaturanToko.ukuran_kertas}
+              />
+
+              <p className="text-[10px] text-slate-400 text-center leading-relaxed px-2">
+                Jika beberapa HP kasir memakai 1 printer yang sama, pastikan tidak menekan cetak pada detik yang bersamaan agar koneksi Bluetooth tidak bentrok.
+              </p>
+            </div>
+
+            <div className="p-3 bg-slate-50 border-t border-slate-200 shrink-0">
+              <button
+                type="button"
+                onClick={tutupModalPrinter}
+                className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 rounded-xl text-sm shadow-sm transition-colors"
+              >
+                Selesai & Kembali ke Kasir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showModalPengeluaranToko && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[999] p-4">
           <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm animate-in fade-in zoom-in duration-200 overflow-hidden flex flex-col max-h-[92vh]">
@@ -3097,6 +3278,32 @@ function POS() {
                   <span className="block text-[11px] font-bold text-emerald-600 mt-1">
                     (Sudah termasuk potongan {poinDigunakan} poin: -Rp {potonganPoinRp.toLocaleString('id-ID')})
                   </span>
+                )}
+                {bisaTukarPoin && (
+                  <div className="mt-3 pt-3 border-t border-slate-200 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPakaiPoin(false)}
+                      className={`py-2 px-2 rounded-lg text-[11px] font-black border transition-all ${
+                        !pakaiPoin
+                          ? 'bg-sky-600 text-white border-sky-700 shadow-sm'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      💾 Simpan Poin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPakaiPoin(true)}
+                      className={`py-2 px-2 rounded-lg text-[11px] font-black border transition-all ${
+                        pakaiPoin
+                          ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      🎁 Pakai -Rp {(paketPotonganMaks * 10000).toLocaleString('id-ID')}
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -3188,26 +3395,38 @@ function POS() {
                 </>
               )}
 
-              {/* Indikator printer thermal Bluetooth khusus di APK Android */}
-              {isPrinterNativeAvailable() && (() => {
-                const savedPrinter = getSavedPrinter()
-                return (
-                  <div className={`mb-3 px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
-                    savedPrinter
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      : 'bg-amber-50 border-amber-300 text-amber-800'
-                  }`}>
-                    <span className="truncate">
+              {/* Indikator & tombol cepat pilih printer thermal Bluetooth khusus di APK Android */}
+              {isPrinterNativeAvailable() && (
+                <div className={`mb-3 px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 ${
+                  savedPrinter
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-300 text-amber-800'
+                }`}>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate">
                       {savedPrinter
                         ? `🖨️ Printer: ${savedPrinter.name}`
                         : '⚠️ Printer Bluetooth belum dipilih'}
-                    </span>
-                    <span className="text-[10px] font-black shrink-0 opacity-80">
-                      {savedPrinter ? pengaturanToko.ukuran_kertas : 'Atur di Pengaturan'}
-                    </span>
+                    </p>
+                    <p className="text-[10px] font-semibold opacity-80">
+                      {savedPrinter
+                        ? `Kertas ${pengaturanToko.ukuran_kertas} • Tersimpan di HP ini`
+                        : 'Pilih printer yang sudah di-pair di Bluetooth HP'}
+                    </p>
                   </div>
-                )
-              })()}
+                  <button
+                    type="button"
+                    onClick={bukaModalPrinter}
+                    className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black shrink-0 border transition-all active:scale-95 ${
+                      savedPrinter
+                        ? 'bg-white hover:bg-emerald-100 text-emerald-700 border-emerald-300'
+                        : 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700 shadow-sm'
+                    }`}
+                  >
+                    {savedPrinter ? 'Ganti' : 'Pilih'}
+                  </button>
+                </div>
+              )}
 
               <div className="flex gap-2 mt-2">
                 <button
@@ -3272,7 +3491,7 @@ function POS() {
             {modeTambahPelanggan ? (
               <form onSubmit={simpanPelangganBaruPOS} className="flex-1 overflow-y-auto p-5 space-y-4 flex flex-col">
                 <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl text-[11px] font-bold text-emerald-800 leading-relaxed">
-                  💡 Pembelian bibit kelipatan 10 poin langsung otomatis mendapatkan potongan Rp 10.000 pada transaksi ini!
+                  💡 Pembelian bibit kelipatan 10 poin bisa ditukar potongan Rp 10.000 atau disimpan untuk transaksi berikutnya.
                 </div>
 
                 <div>
@@ -3363,7 +3582,7 @@ function POS() {
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-2">
-                  <div onClick={() => { setPelangganTerpilih(null); tutupModalPelanggan() }} className="bg-slate-50 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-400 text-center font-bold text-slate-500 text-xs">
+                  <div onClick={() => { setPelangganTerpilih(null); setPakaiPoin(false); tutupModalPelanggan() }} className="bg-slate-50 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-400 text-center font-bold text-slate-500 text-xs">
                     Kosongkan (Tamu Umum)
                   </div>
 
@@ -3383,7 +3602,7 @@ function POS() {
                     </div>
                   ) : (
                     pelangganTampil.map(p => (
-                      <div key={p.id} onClick={() => { setPelangganTerpilih(p); tutupModalPelanggan() }} className="bg-white p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-500 hover:bg-indigo-50 transition-colors flex justify-between items-start gap-2">
+                      <div key={p.id} onClick={() => { setPelangganTerpilih(p); setPakaiPoin(false); tutupModalPelanggan() }} className="bg-white p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-indigo-500 hover:bg-indigo-50 transition-colors flex justify-between items-start gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 mb-0.5">
                             {p.nomor_pelanggan && (
