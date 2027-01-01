@@ -87,6 +87,7 @@ export function bulatkanVolume(rawVolume, roundingStep = 0.5, modePembulatan = '
 
 /**
  * Kalkulasi utama pembelian bibit parfum berdasarkan nominal (Rp -> ml)
+ * Mendukung mode campuran berdasarkan rasio (50:50, 70:30, 80:20) maupun volume manual (data lama).
  */
 export function hitungBibitByNominal({
   nominalInput = 0,
@@ -102,6 +103,8 @@ export function hitungBibitByNominal({
   modalBotol = 0,
   kapasitasBotolMl = 0,
   includeCampuran = false,
+  rasioBibit = 0,
+  rasioCampuran = 0,
   volumeCampuranMl = 0,
   hargaCampuranPerMl = 0,
   modalCampuranPerMl = 0,
@@ -123,11 +126,12 @@ export function hitungBibitByNominal({
   const hppBotol = pakaiBotol ? Math.max(0, Math.round(Number(modalBotol) || 0)) : 0
   const kapasitas = pakaiBotol ? Math.max(0, Number(kapasitasBotolMl) || 0) : 0
 
-  const volCampuran = pakaiCampuran ? Math.max(0, round2(volumeCampuranMl)) : 0
+  const rBibit = pakaiCampuran ? Math.max(0, Number(rasioBibit) || 0) : 0
+  const rCamp = pakaiCampuran ? Math.max(0, Number(rasioCampuran) || 0) : 0
+  const pakaiRasio = pakaiCampuran && rBibit > 0 && rCamp > 0
+
   const hargaCampPerMl = pakaiCampuran ? Math.max(0, Number(hargaCampuranPerMl) || 0) : 0
   const hppCampPerMl = pakaiCampuran ? Math.max(0, Number(modalCampuranPerMl) || 0) : 0
-  const biayaCampuran = pakaiCampuran ? Math.round(volCampuran * hargaCampPerMl) : 0
-  const modalCampuranTotal = pakaiCampuran ? Math.round(volCampuran * hppCampPerMl) : 0
 
   if (nominal <= 0) {
     return { valid: false, error: 'Masukkan nominal pembelian terlebih dahulu.' }
@@ -135,38 +139,94 @@ export function hitungBibitByNominal({
   if (hargaDasar <= 0) {
     return { valid: false, error: 'Harga jual bibit per ml belum diatur (Rp 0).' }
   }
-  if (pakaiCampuran && volCampuran <= 0) {
-    return { valid: false, error: 'Masukkan volume campuran (ml) lebih dari 0.' }
-  }
 
-  const budgetBibit = nominal - biayaBotol - biayaCampuran
-
-  if (budgetBibit <= 0) {
-    if (pakaiBotol && pakaiCampuran) {
-      return {
-        valid: false,
-        error: `Nominal harus lebih besar dari biaya botol + campuran (${formatRupiah(biayaBotol)} + ${formatRupiah(biayaCampuran)} = ${formatRupiah(biayaBotol + biayaCampuran)}).`
-      }
-    }
-    if (pakaiBotol) {
-      return {
-        valid: false,
-        error: `Nominal harus lebih besar dari harga botol (${formatRupiah(biayaBotol)}).`
-      }
-    }
+  const budgetCairan = nominal - biayaBotol
+  if (pakaiBotol && budgetCairan <= 0) {
     return {
       valid: false,
-      error: `Nominal harus lebih besar dari biaya campuran (${formatRupiah(biayaCampuran)}).`
+      error: `Nominal harus lebih besar dari harga botol (${formatRupiah(biayaBotol)}).`
     }
   }
 
-  const rawVolume = budgetBibit / hargaDasar
-  const volumeMl = bulatkanVolume(rawVolume, roundingStep, modePembulatan)
+  let rawVolume = 0
+  let volumeMl = 0
+  let rawVolumeCampuran = 0
+  let volCampuran = 0
+  let biayaCampuran = 0
+  let modalCampuranTotal = 0
+  let budgetBibit = budgetCairan
 
-  if (volumeMl <= 0) {
-    return {
-      valid: false,
-      error: 'Nominal terlalu kecil untuk ditakar pada pembulatan ini.'
+  if (pakaiRasio) {
+    const faktorCampuran = rCamp / rBibit
+    const hargaEfektifBibit = hargaDasar + faktorCampuran * hargaCampPerMl
+    rawVolume = budgetCairan / hargaEfektifBibit
+    volumeMl = bulatkanVolume(rawVolume, roundingStep, modePembulatan)
+
+    if (volumeMl <= 0) {
+      return {
+        valid: false,
+        error: 'Nominal terlalu kecil untuk ditakar pada pembulatan ini.'
+      }
+    }
+
+    rawVolumeCampuran = volumeMl * faktorCampuran
+    volCampuran = bulatkanVolume(rawVolumeCampuran, roundingStep, modePembulatan)
+
+    if (volCampuran <= 0) {
+      return {
+        valid: false,
+        error: `Nominal terlalu kecil untuk takaran campuran pada perbandingan ${rBibit}:${rCamp}.`
+      }
+    }
+
+    biayaCampuran = Math.round(volCampuran * hargaCampPerMl)
+    modalCampuranTotal = Math.round(volCampuran * hppCampPerMl)
+    budgetBibit = budgetCairan - biayaCampuran
+
+    if (budgetBibit <= 0) {
+      return {
+        valid: false,
+        error: `Nominal terlalu kecil setelah dikurangi biaya campuran (${formatRupiah(biayaCampuran)}).`
+      }
+    }
+  } else {
+    volCampuran = pakaiCampuran ? Math.max(0, round2(volumeCampuranMl)) : 0
+    if (pakaiCampuran && volCampuran <= 0) {
+      return { valid: false, error: 'Pilih perbandingan atau masukkan volume campuran (ml).' }
+    }
+
+    rawVolumeCampuran = volCampuran
+    biayaCampuran = pakaiCampuran ? Math.round(volCampuran * hargaCampPerMl) : 0
+    modalCampuranTotal = pakaiCampuran ? Math.round(volCampuran * hppCampPerMl) : 0
+    budgetBibit = budgetCairan - biayaCampuran
+
+    if (budgetBibit <= 0) {
+      if (pakaiBotol && pakaiCampuran) {
+        return {
+          valid: false,
+          error: `Nominal harus lebih besar dari biaya botol + campuran (${formatRupiah(biayaBotol)} + ${formatRupiah(biayaCampuran)} = ${formatRupiah(biayaBotol + biayaCampuran)}).`
+        }
+      }
+      if (pakaiBotol) {
+        return {
+          valid: false,
+          error: `Nominal harus lebih besar dari harga botol (${formatRupiah(biayaBotol)}).`
+        }
+      }
+      return {
+        valid: false,
+        error: `Nominal harus lebih besar dari biaya campuran (${formatRupiah(biayaCampuran)}).`
+      }
+    }
+
+    rawVolume = budgetBibit / hargaDasar
+    volumeMl = bulatkanVolume(rawVolume, roundingStep, modePembulatan)
+
+    if (volumeMl <= 0) {
+      return {
+        valid: false,
+        error: 'Nominal terlalu kecil untuk ditakar pada pembulatan ini.'
+      }
     }
   }
 
@@ -221,6 +281,9 @@ export function hitungBibitByNominal({
     modeBotol: pakaiBotol ? 'include_botol' : 'refill',
     includeBotol: pakaiBotol,
     includeCampuran: pakaiCampuran,
+    pakaiRasio,
+    rasioBibit: pakaiRasio ? rBibit : 0,
+    rasioCampuran: pakaiRasio ? rCamp : 0,
     nominalInput: nominal,
     budgetBibit,
     hargaPerMl: hargaDasar,
@@ -228,6 +291,7 @@ export function hitungBibitByNominal({
     volumeMl,
     hargaBotol: biayaBotol,
     modalBotol: hppBotol,
+    rawVolumeCampuran: Number(rawVolumeCampuran.toFixed(4)),
     volumeCampuranMl: volCampuran,
     hargaCampuranPerMl: hargaCampPerMl,
     biayaCampuran,
@@ -243,80 +307,6 @@ export function hitungBibitByNominal({
     labaKotor,
     labaBersih
   }
-}
-
-/**
- * Hitung otomatis volume campuran (ml) agar bibit + campuran memenuhi kapasitas botol
- * sesuai nominal pembelian (mendukung campuran gratis Rp 0 maupun berbayar).
- */
-export function hitungVolumePenuhiBotol({
-  nominalInput = 0,
-  hargaPerMl = 0,
-  hargaBotol = 0,
-  kapasitasBotolMl = 0,
-  hargaCampuranPerMl = 0,
-  roundingStep = 0.5,
-  modePembulatan = 'terdekat'
-}) {
-  const nominal = Math.max(0, Math.round(Number(nominalInput) || 0))
-  const pb = Math.max(0, Number(hargaPerMl) || 0)
-  const hb = Math.max(0, Math.round(Number(hargaBotol) || 0))
-  const K = Math.max(0, Number(kapasitasBotolMl) || 0)
-  const pc = Math.max(0, Number(hargaCampuranPerMl) || 0)
-
-  if (K <= 0) return { ok: false, error: 'Kapasitas botol tidak terdeteksi dari nama produk.' }
-  if (pb <= 0) return { ok: false, error: 'Harga jual bibit per ml belum diatur (Rp 0).' }
-
-  const B = nominal - hb
-  if (B <= 0) {
-    return { ok: false, error: `Nominal harus lebih besar dari harga botol (${formatRupiah(hb)}).` }
-  }
-
-  let rawVb = 0
-  if (pc === 0) {
-    rawVb = B / pb
-    if (rawVb > K + 1e-6) {
-      return {
-        ok: false,
-        error: `Nominal terlalu besar untuk botol ${formatMl(K)} ml (maksimal bibit murni ${formatRupiah(hb + Math.round(pb * K))}).`
-      }
-    }
-  } else {
-    if (pb <= pc) {
-      return {
-        ok: false,
-        error: 'Harga bibit/ml harus lebih tinggi dari harga campuran/ml untuk hitung otomatis.'
-      }
-    }
-    const minBudget = pc * K
-    const maxBudget = pb * K
-    if (B <= minBudget) {
-      return {
-        ok: false,
-        error: `Nominal terlalu kecil untuk mengisi penuh ${formatMl(K)} ml (butuh lebih dari ${formatRupiah(hb + Math.round(minBudget))}).`
-      }
-    }
-    if (B > maxBudget + 1) {
-      return {
-        ok: false,
-        error: `Nominal melebihi harga botol ${formatMl(K)} ml bibit murni (${formatRupiah(hb + Math.round(maxBudget))}).`
-      }
-    }
-    rawVb = (B - minBudget) / (pb - pc)
-  }
-
-  let vb = bulatkanVolume(rawVb, roundingStep, modePembulatan)
-  vb = Math.min(K, Math.max(0, vb))
-  const vc = round2(K - vb)
-
-  if (vb <= 0) {
-    return { ok: false, error: 'Nominal terlalu kecil untuk mendapatkan takaran bibit.' }
-  }
-  if (vc <= 0) {
-    return { ok: false, error: `Nominal sudah cukup untuk bibit murni penuh (${formatMl(K)} ml) tanpa campuran.` }
-  }
-
-  return { ok: true, volumeBibitMl: vb, volumeCampuranMl: vc }
 }
 
 /**
@@ -346,6 +336,8 @@ export function hitungUlangItemNominal(item, produkMaster, modeTransaksi = 'ecer
     ? item.include_botol
     : item.mode_botol === 'include_botol'
   const incCampuran = Boolean(item.include_campuran)
+  const rBibit = Number(item.rasio_bibit) || 0
+  const rCamp = Number(item.rasio_campuran) || 0
   const volCampAcuan = round2(item.volume_campuran_acuan)
   const hargaCampPerMlAcuan = item.harga_campuran_per_ml_acuan !== undefined
     ? Math.max(0, Number(item.harga_campuran_per_ml_acuan) || 0)
@@ -361,7 +353,9 @@ export function hitungUlangItemNominal(item, produkMaster, modeTransaksi = 'ecer
     danaOperasionalPerMl,
     includeBotol: incBotol,
     hargaBotol: Number(item.harga_botol_acuan) || 0,
-    includeCampuran: incCampuran && volCampAcuan > 0,
+    includeCampuran: incCampuran && ((rBibit > 0 && rCamp > 0) || volCampAcuan > 0),
+    rasioBibit: rBibit,
+    rasioCampuran: rCamp,
     volumeCampuranMl: volCampAcuan,
     hargaCampuranPerMl: hargaCampPerMlAcuan,
     roundingStep: item.rounding_step ?? 0.5,
@@ -390,6 +384,8 @@ export function hitungUlangItemNominal(item, produkMaster, modeTransaksi = 'ecer
     subtotal_standar: hasil.subtotalBibitStandar,
     subtotal_final: hasil.subtotalBibitFinal,
     selisih_pembulatan: hasil.selisihPembulatan,
+    harga_campuran_acuan: hasil.biayaCampuran,
+    volume_campuran_acuan: hasil.volumeCampuranMl,
     raw_volume_ml: hasil.rawVolume
   }
 }

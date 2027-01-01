@@ -50,6 +50,8 @@ const bersihkanMetaNominal = (item) => {
     kunci_nominal: _kn,
     include_botol: _ib,
     include_campuran: _ic,
+    rasio_bibit: _rb,
+    rasio_campuran: _rc,
     harga_botol_acuan: _hba,
     nama_botol_acuan: _nba,
     harga_campuran_acuan: _hca,
@@ -3028,7 +3030,10 @@ function POS() {
                                 {(() => {
                                   const incBtl = item.include_botol ?? item.mode_botol === 'include_botol'
                                   const incCamp = Boolean(item.include_campuran)
-                                  const lbl = [incBtl ? 'btl' : '', incCamp ? 'camp' : ''].filter(Boolean).join('+')
+                                  const rasioLbl = incCamp && item.rasio_bibit > 0 && item.rasio_campuran > 0
+                                    ? ` ${item.rasio_bibit}:${item.rasio_campuran}`
+                                    : ''
+                                  const lbl = [incBtl ? 'btl' : '', incCamp ? `camp${rasioLbl}` : ''].filter(Boolean).join('+')
                                   return lbl ? ` (inc. ${lbl})` : ''
                                 })()}
                               </span>
