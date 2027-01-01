@@ -3251,7 +3251,12 @@ function POS() {
           daftarBotol={daftarBotolProduk}
           daftarCampuran={daftarCampuranProduk}
           modeTransaksi={modeTransaksi}
-          danaOperasionalPerMl={Number(pengaturanToko.dana_operasional_per_ml) || 0}
+          tampilkanDanaOperasional={String(userNama?.role || '').toLowerCase() === 'owner'}
+          danaOperasionalPerMl={
+            String(userNama?.role || '').toLowerCase() === 'owner'
+              ? (Number(pengaturanToko.dana_operasional_per_ml) || 0)
+              : 0
+          }
           stokSudahDiKeranjangMl={getStokTerpakaiDiKeranjang(
             modalNominalState.produk.id,
             modalNominalState.itemEdit?.id || null
