@@ -6,8 +6,19 @@ import {
   formatMl,
   ekstrakKapasitasBotolMl,
   hitungHargaBibitByMode,
-  hitungBibitByNominal
+  hitungBibitByNominal,
+  hitungVolumePenuhiBotol
 } from '../utils/hitungNominalBibit'
+
+const parseDesimal = (val) => parseFloat(String(val ?? '').replace(',', '.')) || 0
+const bersihkanInputDesimal = (val) => {
+  let bersih = String(val ?? '').replace(/[^0-9.,]/g, '')
+  const firstSep = bersih.search(/[.,]/)
+  if (firstSep !== -1) {
+    bersih = bersih.slice(0, firstSep + 1) + bersih.slice(firstSep + 1).replace(/[.,]/g, '')
+  }
+  return bersih
+}
 
 const PILIHAN_NOMINAL_CEPAT = [10000, 15000, 20000, 25000, 30000, 50000, 75000, 100000]
 
@@ -25,10 +36,12 @@ const formatRibuanInput = (angka) => {
 function ModalBeliNominal({
   produk,
   daftarBotol = [],
+  daftarCampuran = [],
   modeTransaksi = 'eceran',
   danaOperasionalPerMl = 250,
   stokSudahDiKeranjangMl = 0,
   botolDiKeranjangMap = {},
+  campuranDiKeranjangMap = {},
   itemEdit = null,
   onClose,
   onConfirm
@@ -37,9 +50,14 @@ function ModalBeliNominal({
   const isEditingNominal = Boolean(itemEdit && itemEdit.mode_input === 'nominal')
 
   const [nominalStr, setNominalStr] = useState('25000')
-  const [modeBotol, setModeBotol] = useState('refill')
+  const [includeBotol, setIncludeBotol] = useState(false)
   const [botolId, setBotolId] = useState('')
   const [tambahBotolKeKeranjang, setTambahBotolKeKeranjang] = useState(true)
+  const [includeCampuran, setIncludeCampuran] = useState(false)
+  const [campuranId, setCampuranId] = useState('')
+  const [volumeCampuranStr, setVolumeCampuranStr] = useState('')
+  const [tambahCampuranKeKeranjang, setTambahCampuranKeKeranjang] = useState(true)
+  const [pesanPenuhiBotol, setPesanPenuhiBotol] = useState('')
   const [roundingStep, setRoundingStep] = useState(0.5)
   const [kunciNominal, setKunciNominal] = useState(true)
 
@@ -60,36 +78,78 @@ function ModalBeliNominal({
   }, [daftarBotol, botolDiKeranjangMap])
 
   // Inisialisasi nilai saat modal dibuka / ganti produk
+  const campuranTersedia = useMemo(() => {
+    return [...daftarCampuran]
+      .map(c => {
+        const terpakai = Number(campuranDiKeranjangMap[c.id]) || 0
+        const sisaStok = Math.max(0, round2(round2(c.stok_toko) - terpakai))
+        return { ...c, sisaStok }
+      })
+      .sort((a, b) => {
+        const habisA = a.sisaStok <= 0
+        const habisB = b.sisaStok <= 0
+        if (habisA && !habisB) return 1
+        if (!habisA && habisB) return -1
+        return (Number(a.jual) || 0) - (Number(b.jual) || 0)
+      })
+  }, [daftarCampuran, campuranDiKeranjangMap])
+
+  // Inisialisasi nilai saat modal dibuka / ganti produk
   useEffect(() => {
     if (!produk) return
+    setPesanPenuhiBotol('')
 
     if (isEditingNominal) {
       setNominalStr(String(Math.round(Number(itemEdit.nominal_input) || Number(itemEdit.subtotal_final) || 25000)))
-      setModeBotol(itemEdit.mode_botol || 'refill')
+      const incBotolAwal = typeof itemEdit.include_botol === 'boolean'
+        ? itemEdit.include_botol
+        : itemEdit.mode_botol === 'include_botol'
+      const incCampAwal = Boolean(itemEdit.include_campuran)
+      setIncludeBotol(incBotolAwal)
+      setIncludeCampuran(incCampAwal)
       setRoundingStep(itemEdit.rounding_step ?? 0.5)
       setKunciNominal(itemEdit.kunci_nominal !== false)
       setTambahBotolKeKeranjang(false)
+      setTambahCampuranKeKeranjang(false)
 
       const matchBotol = itemEdit.nama_botol_acuan
         ? botolTersedia.find(b => b.nama === itemEdit.nama_botol_acuan)
         : null
-      setBotolId(matchBotol ? matchBotol.id : (botolTersedia[0]?.id || ''))
+      setBotolId(matchBotol ? matchBotol.id : (botolTersedia.find(b => b.sisaStok > 0)?.id || botolTersedia[0]?.id || ''))
+
+      const matchCamp = itemEdit.nama_campuran_acuan
+        ? campuranTersedia.find(c => c.nama === itemEdit.nama_campuran_acuan)
+        : null
+      setCampuranId(matchCamp ? matchCamp.id : (campuranTersedia.find(c => c.sisaStok > 0)?.id || campuranTersedia[0]?.id || ''))
+      setVolumeCampuranStr(
+        incCampAwal && Number(itemEdit.volume_campuran_acuan) > 0
+          ? String(itemEdit.volume_campuran_acuan)
+          : ''
+      )
     } else if (isEditing) {
-      const qtyLama = parseFloat(String(itemEdit.qty ?? 0).replace(',', '.')) || 0
+      const qtyLama = parseDesimal(itemEdit.qty)
       const perkiraanNominal = Math.round((Number(itemEdit.jual) || 0) * qtyLama)
       setNominalStr(String(perkiraanNominal > 0 ? perkiraanNominal : 25000))
-      setModeBotol('refill')
+      setIncludeBotol(false)
+      setIncludeCampuran(false)
       setRoundingStep(0.5)
       setKunciNominal(true)
       setTambahBotolKeKeranjang(true)
+      setTambahCampuranKeKeranjang(true)
       setBotolId(botolTersedia.find(b => b.sisaStok > 0)?.id || botolTersedia[0]?.id || '')
+      setCampuranId(campuranTersedia.find(c => c.sisaStok > 0)?.id || campuranTersedia[0]?.id || '')
+      setVolumeCampuranStr('')
     } else {
       setNominalStr('25000')
-      setModeBotol('refill')
+      setIncludeBotol(false)
+      setIncludeCampuran(false)
       setRoundingStep(0.5)
       setKunciNominal(true)
       setTambahBotolKeKeranjang(true)
+      setTambahCampuranKeKeranjang(true)
       setBotolId(botolTersedia.find(b => b.sisaStok > 0)?.id || botolTersedia[0]?.id || '')
+      setCampuranId(campuranTersedia.find(c => c.sisaStok > 0)?.id || campuranTersedia[0]?.id || '')
+      setVolumeCampuranStr('')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [produk?.id, itemEdit?.id])
@@ -109,8 +169,17 @@ function ModalBeliNominal({
     [produk?.stok_toko, stokSudahDiKeranjangMl]
   )
 
+  const campuranDipilih = useMemo(
+    () => campuranTersedia.find(c => c.id === campuranId) || null,
+    [campuranTersedia, campuranId]
+  )
+
   const nominalInput = parseInt(String(nominalStr || '').replace(/\D/g, ''), 10) || 0
-  const kapasitasBotol = botolDipilih ? ekstrakKapasitasBotolMl(botolDipilih.nama) : 0
+  const kapasitasBotol = (includeBotol && botolDipilih) ? ekstrakKapasitasBotolMl(botolDipilih.nama) : 0
+  const volumeCampuranMl = includeCampuran ? round2(parseDesimal(volumeCampuranStr)) : 0
+  const stokCampuranCek = (includeCampuran && tambahCampuranKeKeranjang && campuranDipilih)
+    ? campuranDipilih.sisaStok
+    : null
 
   const hasil = useMemo(
     () =>
@@ -122,10 +191,15 @@ function ModalBeliNominal({
         modeTransaksi,
         tierLabel: infoHarga.labelTier,
         danaOperasionalPerMl,
-        modeBotol,
+        includeBotol,
         hargaBotol: botolDipilih ? (Number(botolDipilih.jual) || 0) : 0,
         modalBotol: botolDipilih ? (Number(botolDipilih.modal) || 0) : 0,
         kapasitasBotolMl: kapasitasBotol,
+        includeCampuran,
+        volumeCampuranMl,
+        hargaCampuranPerMl: campuranDipilih ? (Number(campuranDipilih.jual) || 0) : 0,
+        modalCampuranPerMl: campuranDipilih ? (Number(campuranDipilih.modal) || 0) : 0,
+        stokCampuranTersediaMl: stokCampuranCek,
         roundingStep,
         kunciNominal
       }),
@@ -136,9 +210,13 @@ function ModalBeliNominal({
       stokTersediaMl,
       modeTransaksi,
       danaOperasionalPerMl,
-      modeBotol,
+      includeBotol,
       botolDipilih,
       kapasitasBotol,
+      includeCampuran,
+      volumeCampuranMl,
+      campuranDipilih,
+      stokCampuranCek,
       roundingStep,
       kunciNominal
     ]
@@ -146,19 +224,57 @@ function ModalBeliNominal({
 
   if (!produk) return null
 
-  const butuhBotol = modeBotol !== 'refill'
-  const botolTidakCukup = butuhBotol && tambahBotolKeKeranjang && (!botolDipilih || botolDipilih.sisaStok < 1)
-  const botolBelumDipilih = butuhBotol && !botolDipilih
-  const bisaSimpan = hasil.valid && !botolTidakCukup && !botolBelumDipilih
+  const botolBelumDipilih = includeBotol && !botolDipilih
+  const botolTidakCukup = includeBotol && tambahBotolKeKeranjang && (!botolDipilih || botolDipilih.sisaStok < 1)
+  const campuranBelumDipilih = includeCampuran && !campuranDipilih
+  const campuranTidakCukup =
+    includeCampuran &&
+    tambahCampuranKeKeranjang &&
+    (!campuranDipilih || volumeCampuranMl > campuranDipilih.sisaStok + 1e-6)
+  const bisaSimpan =
+    hasil.valid &&
+    !botolBelumDipilih &&
+    !botolTidakCukup &&
+    !campuranBelumDipilih &&
+    !campuranTidakCukup
 
-  const handlePilihModeBotol = (modeBaru) => {
-    setModeBotol(modeBaru)
-    if (modeBaru !== 'refill' && !botolId && botolTersedia.length > 0) {
+  const handleToggleIncludeBotol = (checked) => {
+    setIncludeBotol(checked)
+    setPesanPenuhiBotol('')
+    if (checked && !botolId && botolTersedia.length > 0) {
       setBotolId((botolTersedia.find(b => b.sisaStok > 0) || botolTersedia[0]).id)
     }
-    if (modeBaru !== 'refill' && !isEditingNominal) {
+    if (checked && !isEditingNominal) {
       setTambahBotolKeKeranjang(true)
     }
+  }
+
+  const handleToggleIncludeCampuran = (checked) => {
+    setIncludeCampuran(checked)
+    setPesanPenuhiBotol('')
+    if (checked && !campuranId && campuranTersedia.length > 0) {
+      setCampuranId((campuranTersedia.find(c => c.sisaStok > 0) || campuranTersedia[0]).id)
+    }
+    if (checked && !isEditingNominal) {
+      setTambahCampuranKeKeranjang(true)
+    }
+  }
+
+  const handlePenuhiBotol = () => {
+    const res = hitungVolumePenuhiBotol({
+      nominalInput,
+      hargaPerMl: infoHarga.harga,
+      hargaBotol: botolDipilih ? (Number(botolDipilih.jual) || 0) : 0,
+      kapasitasBotolMl: kapasitasBotol,
+      hargaCampuranPerMl: campuranDipilih ? (Number(campuranDipilih.jual) || 0) : 0,
+      roundingStep
+    })
+    if (!res.ok) {
+      setPesanPenuhiBotol(res.error)
+      return
+    }
+    setPesanPenuhiBotol('')
+    setVolumeCampuranStr(String(res.volumeCampuranMl))
   }
 
   const handleSubmit = () => {
@@ -176,7 +292,9 @@ function ModalBeliNominal({
       qty: hasil.volumeMl,
       qty_pcs: hasil.volumeMl,
       mode_input: 'nominal',
-      mode_botol: modeBotol,
+      mode_botol: includeBotol ? 'include_botol' : 'refill',
+      include_botol: includeBotol,
+      include_campuran: includeCampuran,
       nominal_input: hasil.nominalInput,
       budget_bibit: hasil.budgetBibit,
       subtotal_standar: hasil.subtotalBibitStandar,
@@ -185,12 +303,16 @@ function ModalBeliNominal({
       rounding_step: roundingStep,
       kunci_nominal: kunciNominal,
       harga_botol_acuan: hasil.hargaBotol,
-      nama_botol_acuan: butuhBotol ? (botolDipilih?.nama || '') : '',
+      nama_botol_acuan: includeBotol ? (botolDipilih?.nama || '') : '',
+      harga_campuran_acuan: hasil.biayaCampuran,
+      harga_campuran_per_ml_acuan: hasil.hargaCampuranPerMl,
+      volume_campuran_acuan: hasil.volumeCampuranMl,
+      nama_campuran_acuan: includeCampuran ? (campuranDipilih?.nama || '') : '',
       raw_volume_ml: hasil.rawVolume
     }
 
     let itemBotol = null
-    if (butuhBotol && tambahBotolKeKeranjang && botolDipilih) {
+    if (includeBotol && tambahBotolKeKeranjang && botolDipilih) {
       const hargaBotolPcs = Number(botolDipilih.jual) || 0
       const modalBotolPcs = Number(botolDipilih.modal) || 0
       itemBotol = {
@@ -211,9 +333,27 @@ function ModalBeliNominal({
       }
     }
 
+    let itemCampuran = null
+    if (includeCampuran && tambahCampuranKeKeranjang && campuranDipilih && hasil.volumeCampuranMl > 0) {
+      const hargaCampPerMl = Number(campuranDipilih.jual) || 0
+      const modalCampPerMl = Number(campuranDipilih.modal) || 0
+      itemCampuran = {
+        ...campuranDipilih,
+        real_id: campuranDipilih.id,
+        harga_eceran_asli: hargaCampPerMl,
+        jual: hargaCampPerMl,
+        modal: modalCampPerMl,
+        tier_label: hargaCampPerMl === 0 ? 'Gratis' : 'Normal',
+        stok_toko: round2(campuranDipilih.stok_toko),
+        qty: hasil.volumeCampuranMl,
+        qty_pcs: hasil.volumeCampuranMl
+      }
+    }
+
     onConfirm({
       itemBibit,
       itemBotol,
+      itemCampuran,
       editItemId: isEditing ? itemEdit.id : null
     })
   }
@@ -270,7 +410,7 @@ function ModalBeliNominal({
                 autoFocus
                 onFocus={(e) => e.target.select()}
                 value={formatRibuanInput(nominalStr)}
-                onChange={(e) => setNominalStr(e.target.value.replace(/\D/g, ''))}
+                onChange={(e) => { setNominalStr(e.target.value.replace(/\D/g, '')); setPesanPenuhiBotol('') }}
                 placeholder="0"
                 className="w-full bg-slate-50 border-2 border-amber-300 focus:border-amber-600 focus:ring-2 focus:ring-amber-200 py-3 pl-12 pr-4 rounded-xl font-black text-2xl sm:text-3xl text-slate-900 text-right outline-none shadow-inner"
               />
@@ -297,42 +437,67 @@ function ModalBeliNominal({
             </div>
           </div>
 
-          {/* Aturan Botol */}
+          {/* Termasuk dalam Harga (Botol / Campuran) */}
           <div className="space-y-2">
             <span className="block text-xs font-extrabold text-slate-600">
-              Aturan Harga Botol
+              Include dalam Nominal Ini
             </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {[
-                { id: 'refill', label: 'Refill' },
-                { id: 'botol_terpisah', label: 'Botol Pisah' },
-                { id: 'include_botol', label: 'Include Botol' }
-              ].map((opsi) => {
-                const aktif = modeBotol === opsi.id
-                const nonaktif = opsi.id !== 'refill' && botolTersedia.length === 0
-                return (
-                  <button
-                    key={opsi.id}
-                    type="button"
-                    disabled={nonaktif}
-                    onClick={() => handlePilihModeBotol(opsi.id)}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-black border-2 transition-all active:scale-95 ${
-                      aktif
-                        ? 'bg-amber-50 border-amber-600 text-amber-800 shadow-sm'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    } ${nonaktif ? 'opacity-40 cursor-not-allowed' : ''}`}
-                  >
-                    {opsi.label}
-                  </button>
-                )
-              })}
+
+            <div className="grid grid-cols-2 gap-2">
+              <label
+                className={`flex items-center gap-2 p-2.5 rounded-xl border-2 text-xs font-black transition-all ${
+                  botolTersedia.length === 0
+                    ? 'opacity-40 cursor-not-allowed bg-slate-50 border-slate-200 text-slate-400'
+                    : includeBotol
+                      ? 'bg-amber-50 border-amber-600 text-amber-800 shadow-sm cursor-pointer'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={botolTersedia.length === 0}
+                  checked={includeBotol}
+                  onChange={(e) => handleToggleIncludeBotol(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                />
+                <span>Include Botol</span>
+              </label>
+
+              <label
+                className={`flex items-center gap-2 p-2.5 rounded-xl border-2 text-xs font-black transition-all ${
+                  campuranTersedia.length === 0
+                    ? 'opacity-40 cursor-not-allowed bg-slate-50 border-slate-200 text-slate-400'
+                    : includeCampuran
+                      ? 'bg-teal-50 border-teal-600 text-teal-800 shadow-sm cursor-pointer'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={campuranTersedia.length === 0}
+                  checked={includeCampuran}
+                  onChange={(e) => handleToggleIncludeCampuran(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 shrink-0"
+                />
+                <span>Include Campuran</span>
+              </label>
             </div>
 
-            {butuhBotol && (
+            <p className="text-[10px] font-semibold text-slate-500 px-0.5">
+              Kosongkan keduanya untuk refill. Botol terpisah bisa ditambah manual dari daftar produk.
+            </p>
+
+            {isEditingNominal && (includeBotol || includeCampuran) && (
+              <p className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg">
+                Mode edit: centang ini hanya menghitung ulang budget bibit (item botol/campuran di nota bisa disesuaikan langsung).
+              </p>
+            )}
+
+            {includeBotol && (
               <div className="space-y-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
                 <select
                   value={botolId}
-                  onChange={(e) => setBotolId(e.target.value)}
+                  onChange={(e) => { setBotolId(e.target.value); setPesanPenuhiBotol('') }}
                   className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-amber-500"
                 >
                   {botolTersedia.map((b) => (
@@ -352,11 +517,70 @@ function ModalBeliNominal({
                   Tambahkan 1 pcs botol ini ke keranjang sekaligus
                 </label>
 
-                {butuhBotol && botolDipilih && kapasitasBotol === 0 && (
+                {botolDipilih && kapasitasBotol === 0 && (
                   <p className="text-[10px] font-bold text-slate-500">
                     Catatan: kapasitas botol tidak terdeteksi dari nama produk.
                   </p>
                 )}
+              </div>
+            )}
+
+            {includeCampuran && (
+              <div className="space-y-2 bg-teal-50/50 p-2.5 rounded-xl border border-teal-200">
+                <select
+                  value={campuranId}
+                  onChange={(e) => { setCampuranId(e.target.value); setPesanPenuhiBotol('') }}
+                  className="w-full bg-white border border-teal-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-teal-500"
+                >
+                  {campuranTersedia.map((c) => (
+                    <option key={c.id} value={c.id} disabled={tambahCampuranKeKeranjang && c.sisaStok <= 0}>
+                      {c.nama} — {(Number(c.jual) || 0) === 0 ? 'GRATIS (Rp 0)' : `${formatRupiah(c.jual)}/ml`} (Sisa: {formatMl(c.sisaStok)} ml)
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={volumeCampuranStr}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => { setVolumeCampuranStr(bersihkanInputDesimal(e.target.value)); setPesanPenuhiBotol('') }}
+                      placeholder="Volume (contoh: 15)"
+                      className="w-full bg-white border border-teal-300 rounded-lg pl-3 pr-9 py-2 text-xs font-black text-slate-800 outline-none focus:border-teal-600"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-black text-teal-700">
+                      ml
+                    </span>
+                  </div>
+
+                  {includeBotol && kapasitasBotol > 0 && (
+                    <button
+                      type="button"
+                      onClick={handlePenuhiBotol}
+                      className="px-3 py-2 rounded-lg text-[11px] font-black bg-teal-600 hover:bg-teal-700 text-white shadow-sm shrink-0 active:scale-95"
+                    >
+                      ✨ Penuhi {kapasitasBotol} ml
+                    </button>
+                  )}
+                </div>
+
+                {pesanPenuhiBotol && (
+                  <p className="text-[10px] font-bold text-red-600 bg-red-50 border border-red-200 px-2 py-1 rounded-md">
+                    {pesanPenuhiBotol}
+                  </p>
+                )}
+
+                <label className="flex items-center gap-2 text-[11px] font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tambahCampuranKeKeranjang}
+                    onChange={(e) => setTambahCampuranKeKeranjang(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  Tambahkan campuran ini ke keranjang (ikut potong stok)
+                </label>
               </div>
             )}
           </div>
@@ -405,6 +629,12 @@ function ModalBeliNominal({
             </div>
           )}
 
+          {campuranTidakCukup && !hasil.error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-xs font-bold">
+              Stok campuran yang dipilih tidak mencukupi (tersisa {formatMl(campuranDipilih?.sisaStok || 0)} ml).
+            </div>
+          )}
+
           {hasil.warning && (
             <div className="bg-amber-50 border border-amber-300 text-amber-800 p-3 rounded-xl text-xs font-bold">
               {hasil.warning}
@@ -423,6 +653,26 @@ function ModalBeliNominal({
                   </span>
                 </span>
               </div>
+
+              {hasil.includeCampuran && (
+                <div className="flex justify-between">
+                  <span className="font-semibold text-teal-700">
+                    Campuran ({formatMl(hasil.volumeCampuranMl)} ml)
+                  </span>
+                  <span className="font-bold text-teal-800">
+                    {hasil.biayaCampuran === 0 ? 'Gratis (Rp 0)' : formatRupiah(hasil.biayaCampuran)}
+                  </span>
+                </div>
+              )}
+
+              {hasil.includeCampuran && (
+                <div className="flex justify-between">
+                  <span className="font-semibold text-slate-500">Total Cairan</span>
+                  <span className="font-black text-slate-700">
+                    {formatMl(hasil.totalCairanMl)} ml
+                  </span>
+                </div>
+              )}
 
               <div className="flex justify-between">
                 <span className="font-semibold text-slate-600">Harga Bibit Standar</span>

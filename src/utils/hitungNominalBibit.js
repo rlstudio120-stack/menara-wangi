@@ -96,10 +96,16 @@ export function hitungBibitByNominal({
   modeTransaksi = 'eceran',
   tierLabel = 'Eceran',
   danaOperasionalPerMl = 250,
-  modeBotol = 'refill', // 'refill' | 'botol_terpisah' | 'include_botol'
+  modeBotol = 'refill', // tetap diterima untuk kompatibilitas data lama
+  includeBotol,
   hargaBotol = 0,
   modalBotol = 0,
   kapasitasBotolMl = 0,
+  includeCampuran = false,
+  volumeCampuranMl = 0,
+  hargaCampuranPerMl = 0,
+  modalCampuranPerMl = 0,
+  stokCampuranTersediaMl = null,
   roundingStep = 0.5,
   modePembulatan = 'terdekat',
   kunciNominal = true
@@ -107,9 +113,21 @@ export function hitungBibitByNominal({
   const nominal = Math.max(0, Math.round(Number(nominalInput) || 0))
   const hargaDasar = Math.max(0, Number(hargaPerMl) || 0)
   const hppBibitPerMl = Math.max(0, Number(modalPerMl) || 0)
-  const biayaBotol = modeBotol === 'refill' ? 0 : Math.max(0, Math.round(Number(hargaBotol) || 0))
-  const hppBotol = modeBotol === 'refill' ? 0 : Math.max(0, Math.round(Number(modalBotol) || 0))
-  const kapasitas = Math.max(0, Number(kapasitasBotolMl) || 0)
+
+  const pakaiBotol = typeof includeBotol === 'boolean'
+    ? includeBotol
+    : modeBotol === 'include_botol'
+  const pakaiCampuran = Boolean(includeCampuran)
+
+  const biayaBotol = pakaiBotol ? Math.max(0, Math.round(Number(hargaBotol) || 0)) : 0
+  const hppBotol = pakaiBotol ? Math.max(0, Math.round(Number(modalBotol) || 0)) : 0
+  const kapasitas = pakaiBotol ? Math.max(0, Number(kapasitasBotolMl) || 0) : 0
+
+  const volCampuran = pakaiCampuran ? Math.max(0, round2(volumeCampuranMl)) : 0
+  const hargaCampPerMl = pakaiCampuran ? Math.max(0, Number(hargaCampuranPerMl) || 0) : 0
+  const hppCampPerMl = pakaiCampuran ? Math.max(0, Number(modalCampuranPerMl) || 0) : 0
+  const biayaCampuran = pakaiCampuran ? Math.round(volCampuran * hargaCampPerMl) : 0
+  const modalCampuranTotal = pakaiCampuran ? Math.round(volCampuran * hppCampPerMl) : 0
 
   if (nominal <= 0) {
     return { valid: false, error: 'Masukkan nominal pembelian terlebih dahulu.' }
@@ -117,13 +135,28 @@ export function hitungBibitByNominal({
   if (hargaDasar <= 0) {
     return { valid: false, error: 'Harga jual bibit per ml belum diatur (Rp 0).' }
   }
+  if (pakaiCampuran && volCampuran <= 0) {
+    return { valid: false, error: 'Masukkan volume campuran (ml) lebih dari 0.' }
+  }
 
-  const budgetBibit = modeBotol === 'include_botol' ? nominal - biayaBotol : nominal
+  const budgetBibit = nominal - biayaBotol - biayaCampuran
 
-  if (modeBotol === 'include_botol' && budgetBibit <= 0) {
+  if (budgetBibit <= 0) {
+    if (pakaiBotol && pakaiCampuran) {
+      return {
+        valid: false,
+        error: `Nominal harus lebih besar dari biaya botol + campuran (${formatRupiah(biayaBotol)} + ${formatRupiah(biayaCampuran)} = ${formatRupiah(biayaBotol + biayaCampuran)}).`
+      }
+    }
+    if (pakaiBotol) {
+      return {
+        valid: false,
+        error: `Nominal harus lebih besar dari harga botol (${formatRupiah(biayaBotol)}).`
+      }
+    }
     return {
       valid: false,
-      error: `Nominal harus lebih besar dari harga botol (${formatRupiah(biayaBotol)}).`
+      error: `Nominal harus lebih besar dari biaya campuran (${formatRupiah(biayaCampuran)}).`
     }
   }
 
@@ -140,46 +173,54 @@ export function hitungBibitByNominal({
   const subtotalBibitStandar = Math.round(volumeMl * hargaDasar)
   const subtotalBibitFinal = kunciNominal ? budgetBibit : subtotalBibitStandar
   const selisihPembulatan = subtotalBibitFinal - subtotalBibitStandar
+  const totalBayar = kunciNominal
+    ? nominal
+    : subtotalBibitStandar + biayaBotol + biayaCampuran
 
-  const totalBayar =
-    modeBotol === 'botol_terpisah'
-      ? subtotalBibitFinal + biayaBotol
-      : modeBotol === 'include_botol'
-        ? (kunciNominal ? nominal : subtotalBibitStandar + biayaBotol)
-        : subtotalBibitFinal
-
-  // Dana operasional hanya berlaku untuk mode Eceran
+  // Dana operasional hanya berlaku untuk bibit pada mode Eceran
   const rateOperasional = modeTransaksi === 'eceran' ? Math.max(0, Number(danaOperasionalPerMl) || 0) : 0
   const danaOperasional = Math.round(volumeMl * rateOperasional)
 
   const modalBibitTotal = Math.round(volumeMl * hppBibitPerMl)
-  const totalModal = modalBibitTotal + hppBotol
+  const totalModal = modalBibitTotal + hppBotol + modalCampuranTotal
   const labaKotor = totalBayar - totalModal
   const labaBersih = labaKotor - danaOperasional
 
   const EPS = 1e-6
+  const totalCairanMl = round2(volumeMl + volCampuran)
   const melebihiStok = stokTersediaMl !== null && volumeMl > Number(stokTersediaMl) + EPS
-  const melebihiKapasitas = kapasitas > 0 && volumeMl > kapasitas + EPS
+  const melebihiStokCampuran =
+    pakaiCampuran &&
+    stokCampuranTersediaMl !== null &&
+    volCampuran > Number(stokCampuranTersediaMl) + EPS
+  const melebihiKapasitas = kapasitas > 0 && totalCairanMl > kapasitas + EPS
 
   let error = null
   if (melebihiStok) {
     error = `Stok bibit tidak mencukupi (tersedia ${formatMl(stokTersediaMl)} ml, butuh ${formatMl(volumeMl)} ml).`
+  } else if (melebihiStokCampuran) {
+    error = `Stok campuran tidak mencukupi (tersedia ${formatMl(stokCampuranTersediaMl)} ml, butuh ${formatMl(volCampuran)} ml).`
   }
 
-  const warning =
-    !error && melebihiKapasitas
-      ? `Volume bibit (${formatMl(volumeMl)} ml) melebihi kapasitas botol (${formatMl(kapasitas)} ml).`
-      : null
+  let warning = null
+  if (!error && melebihiKapasitas) {
+    warning = pakaiCampuran
+      ? `Total cairan (${formatMl(volumeMl)} ml bibit + ${formatMl(volCampuran)} ml campuran = ${formatMl(totalCairanMl)} ml) melebihi kapasitas botol (${formatMl(kapasitas)} ml).`
+      : `Volume bibit (${formatMl(volumeMl)} ml) melebihi kapasitas botol (${formatMl(kapasitas)} ml).`
+  }
 
   return {
     valid: !error,
     error,
     warning,
     melebihiStok,
+    melebihiStokCampuran,
     melebihiKapasitas,
     modeTransaksi,
     tierLabel,
-    modeBotol,
+    modeBotol: pakaiBotol ? 'include_botol' : 'refill',
+    includeBotol: pakaiBotol,
+    includeCampuran: pakaiCampuran,
     nominalInput: nominal,
     budgetBibit,
     hargaPerMl: hargaDasar,
@@ -187,6 +228,11 @@ export function hitungBibitByNominal({
     volumeMl,
     hargaBotol: biayaBotol,
     modalBotol: hppBotol,
+    volumeCampuranMl: volCampuran,
+    hargaCampuranPerMl: hargaCampPerMl,
+    biayaCampuran,
+    modalCampuranTotal,
+    totalCairanMl,
     subtotalBibitStandar,
     subtotalBibitFinal,
     selisihPembulatan,
@@ -197,6 +243,80 @@ export function hitungBibitByNominal({
     labaKotor,
     labaBersih
   }
+}
+
+/**
+ * Hitung otomatis volume campuran (ml) agar bibit + campuran memenuhi kapasitas botol
+ * sesuai nominal pembelian (mendukung campuran gratis Rp 0 maupun berbayar).
+ */
+export function hitungVolumePenuhiBotol({
+  nominalInput = 0,
+  hargaPerMl = 0,
+  hargaBotol = 0,
+  kapasitasBotolMl = 0,
+  hargaCampuranPerMl = 0,
+  roundingStep = 0.5,
+  modePembulatan = 'terdekat'
+}) {
+  const nominal = Math.max(0, Math.round(Number(nominalInput) || 0))
+  const pb = Math.max(0, Number(hargaPerMl) || 0)
+  const hb = Math.max(0, Math.round(Number(hargaBotol) || 0))
+  const K = Math.max(0, Number(kapasitasBotolMl) || 0)
+  const pc = Math.max(0, Number(hargaCampuranPerMl) || 0)
+
+  if (K <= 0) return { ok: false, error: 'Kapasitas botol tidak terdeteksi dari nama produk.' }
+  if (pb <= 0) return { ok: false, error: 'Harga jual bibit per ml belum diatur (Rp 0).' }
+
+  const B = nominal - hb
+  if (B <= 0) {
+    return { ok: false, error: `Nominal harus lebih besar dari harga botol (${formatRupiah(hb)}).` }
+  }
+
+  let rawVb = 0
+  if (pc === 0) {
+    rawVb = B / pb
+    if (rawVb > K + 1e-6) {
+      return {
+        ok: false,
+        error: `Nominal terlalu besar untuk botol ${formatMl(K)} ml (maksimal bibit murni ${formatRupiah(hb + Math.round(pb * K))}).`
+      }
+    }
+  } else {
+    if (pb <= pc) {
+      return {
+        ok: false,
+        error: 'Harga bibit/ml harus lebih tinggi dari harga campuran/ml untuk hitung otomatis.'
+      }
+    }
+    const minBudget = pc * K
+    const maxBudget = pb * K
+    if (B <= minBudget) {
+      return {
+        ok: false,
+        error: `Nominal terlalu kecil untuk mengisi penuh ${formatMl(K)} ml (butuh lebih dari ${formatRupiah(hb + Math.round(minBudget))}).`
+      }
+    }
+    if (B > maxBudget + 1) {
+      return {
+        ok: false,
+        error: `Nominal melebihi harga botol ${formatMl(K)} ml bibit murni (${formatRupiah(hb + Math.round(maxBudget))}).`
+      }
+    }
+    rawVb = (B - minBudget) / (pb - pc)
+  }
+
+  let vb = bulatkanVolume(rawVb, roundingStep, modePembulatan)
+  vb = Math.min(K, Math.max(0, vb))
+  const vc = round2(K - vb)
+
+  if (vb <= 0) {
+    return { ok: false, error: 'Nominal terlalu kecil untuk mendapatkan takaran bibit.' }
+  }
+  if (vc <= 0) {
+    return { ok: false, error: `Nominal sudah cukup untuk bibit murni penuh (${formatMl(K)} ml) tanpa campuran.` }
+  }
+
+  return { ok: true, volumeBibitMl: vb, volumeCampuranMl: vc }
 }
 
 /**
@@ -222,6 +342,15 @@ export function hitungUlangItemNominal(item, produkMaster, modeTransaksi = 'ecer
     harga_eceran_asli: Number(master.jual ?? item.harga_eceran_asli ?? item.jual) || 0
   }
   const infoHarga = hitungHargaBibitByMode(sumberHarga, modeTransaksi)
+  const incBotol = typeof item.include_botol === 'boolean'
+    ? item.include_botol
+    : item.mode_botol === 'include_botol'
+  const incCampuran = Boolean(item.include_campuran)
+  const volCampAcuan = round2(item.volume_campuran_acuan)
+  const hargaCampPerMlAcuan = item.harga_campuran_per_ml_acuan !== undefined
+    ? Math.max(0, Number(item.harga_campuran_per_ml_acuan) || 0)
+    : (volCampAcuan > 0 ? Math.max(0, (Number(item.harga_campuran_acuan) || 0) / volCampAcuan) : 0)
+
   const hasil = hitungBibitByNominal({
     nominalInput: Number(item.nominal_input) || getSubtotalItemPOS(item),
     hargaPerMl: infoHarga.harga,
@@ -230,8 +359,11 @@ export function hitungUlangItemNominal(item, produkMaster, modeTransaksi = 'ecer
     modeTransaksi,
     tierLabel: infoHarga.labelTier,
     danaOperasionalPerMl,
-    modeBotol: item.mode_botol || 'refill',
+    includeBotol: incBotol,
     hargaBotol: Number(item.harga_botol_acuan) || 0,
+    includeCampuran: incCampuran && volCampAcuan > 0,
+    volumeCampuranMl: volCampAcuan,
+    hargaCampuranPerMl: hargaCampPerMlAcuan,
     roundingStep: item.rounding_step ?? 0.5,
     kunciNominal: item.kunci_nominal !== false
   })

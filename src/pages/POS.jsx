@@ -48,8 +48,14 @@ const bersihkanMetaNominal = (item) => {
     selisih_pembulatan: _sp,
     rounding_step: _rs,
     kunci_nominal: _kn,
+    include_botol: _ib,
+    include_campuran: _ic,
     harga_botol_acuan: _hba,
     nama_botol_acuan: _nba,
+    harga_campuran_acuan: _hca,
+    harga_campuran_per_ml_acuan: _hcpma,
+    volume_campuran_acuan: _vca,
+    nama_campuran_acuan: _nca,
     raw_volume_ml: _rvm,
     ...sisa
   } = item
@@ -406,51 +412,105 @@ function POS() {
     setModalNominalState({ produk: produkMaster, itemEdit })
   }
 
-  const handleKonfirmasiBeliNominal = ({ itemBibit, itemBotol, editItemId }) => {
-    setKeranjang(prev => {
-      let next = editItemId
-        ? prev.map(item => (item.id === editItemId ? itemBibit : item))
-        : [...prev, itemBibit]
+  const handleKonfirmasiBeliNominal = ({ itemBibit, itemBotol, itemCampuran, editItemId }) => {
+    const peringatan = []
+    let next = editItemId
+      ? keranjang.map(item => (item.id === editItemId ? itemBibit : item))
+      : [...keranjang, itemBibit]
 
-      if (itemBotol) {
-        const idxEcer = next.findIndex(
-          i => (i.real_id || i.id) === itemBotol.real_id && !i.isSegel && (i.satuan_botol || 'ecer') === 'ecer'
-        )
-        if (idxEcer >= 0) {
-          const existing = next[idxEcer]
-          const qtyBaru = round2(parseQty(existing.qty) + 1)
-          const stokBotol = round2(itemBotol.stok_toko)
-          const pcsLain = getStokTerpakaiDiKeranjang(itemBotol.real_id, existing.id, next)
-          if (qtyBaru + pcsLain <= stokBotol) {
-            next = next.map((item, idx) =>
-              idx === idxEcer
-                ? { ...item, qty: qtyBaru, qty_pcs: qtyBaru, stok_toko: stokBotol }
-                : item
-            )
-          }
+    // Saat editItemId ada, ModalBeliNominal mengirim itemBotol/itemCampuran = null agar tidak dobel
+    if (itemBotol) {
+      const stokBotol = round2(itemBotol.stok_toko)
+      const idxEcer = next.findIndex(
+        i => (i.real_id || i.id) === itemBotol.real_id && !i.isSegel && (i.satuan_botol || 'ecer') === 'ecer'
+      )
+      if (idxEcer >= 0) {
+        const existing = next[idxEcer]
+        const qtyBaru = round2(parseQty(existing.qty) + 1)
+        const pcsLain = getStokTerpakaiDiKeranjang(itemBotol.real_id, existing.id, next)
+        if (qtyBaru + pcsLain <= stokBotol) {
+          next = next.map((item, idx) =>
+            idx === idxEcer
+              ? { ...item, qty: qtyBaru, qty_pcs: qtyBaru, stok_toko: stokBotol }
+              : item
+          )
         } else {
+          peringatan.push(`Stok ${itemBotol.nama} tidak cukup untuk +1 pcs`)
+        }
+      } else {
+        const pcsLain = getStokTerpakaiDiKeranjang(itemBotol.real_id, null, next)
+        if (1 + pcsLain <= stokBotol) {
           const idSudahDipakai = next.some(i => i.id === itemBotol.id)
           const botolBaru = idSudahDipakai
             ? { ...itemBotol, id: `${itemBotol.real_id}-ecer-${Date.now()}` }
             : itemBotol
           next = [...next, botolBaru]
+        } else {
+          peringatan.push(`Stok ${itemBotol.nama} tidak cukup`)
         }
       }
+    }
 
-      return next
-    })
+    if (itemCampuran) {
+      const tambahMl = round2(parseQty(itemCampuran.qty))
+      const stokCampuran = round2(itemCampuran.stok_toko)
+      if (tambahMl > 0) {
+        const idxCamp = next.findIndex(
+          i => (i.real_id || i.id) === itemCampuran.real_id && !i.isSegel && i.kategori === 'Campuran'
+        )
+        if (idxCamp >= 0) {
+          const existing = next[idxCamp]
+          const qtyBaru = round2(parseQty(existing.qty) + tambahMl)
+          const mlLain = getStokTerpakaiDiKeranjang(itemCampuran.real_id, existing.id, next)
+          if (qtyBaru + mlLain <= stokCampuran) {
+            next = next.map((item, idx) =>
+              idx === idxCamp
+                ? { ...item, qty: qtyBaru, qty_pcs: qtyBaru, stok_toko: stokCampuran }
+                : item
+            )
+          } else {
+            const sisa = Math.max(0, round2(stokCampuran - mlLain - parseQty(existing.qty)))
+            peringatan.push(`Stok ${itemCampuran.nama} tersisa ${formatMl(sisa)} ml`)
+          }
+        } else {
+          const mlLain = getStokTerpakaiDiKeranjang(itemCampuran.real_id, null, next)
+          if (tambahMl + mlLain <= stokCampuran) {
+            const idSudahDipakai = next.some(i => i.id === itemCampuran.id)
+            const campBaru = idSudahDipakai
+              ? { ...itemCampuran, id: `${itemCampuran.real_id}-camp-${Date.now()}` }
+              : { ...itemCampuran, qty: tambahMl, qty_pcs: tambahMl }
+            next = [...next, campBaru]
+          } else {
+            peringatan.push(`Stok ${itemCampuran.nama} tersisa ${formatMl(Math.max(0, round2(stokCampuran - mlLain)))} ml`)
+          }
+        }
+      }
+    }
 
+    setKeranjang(next)
     setModalNominalState(null)
-    Swal.fire({
-      toast: true,
-      position: 'top-end',
-      icon: 'success',
-      title: editItemId
-        ? `${itemBibit.nama} (${formatMl(itemBibit.qty)} ml) diperbarui`
-        : `${itemBibit.nama} (${formatMl(itemBibit.qty)} ml) ditambahkan`,
-      showConfirmButton: false,
-      timer: 1400
-    })
+
+    if (peringatan.length > 0) {
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'warning',
+        title: `Bibit masuk, catatan: ${peringatan.join('; ')}`,
+        showConfirmButton: false,
+        timer: 2600
+      })
+    } else {
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: editItemId
+          ? `${itemBibit.nama} (${formatMl(itemBibit.qty)} ml) diperbarui`
+          : `${itemBibit.nama} (${formatMl(itemBibit.qty)} ml) ditambahkan`,
+        showConfirmButton: false,
+        timer: 1400
+      })
+    }
   }
 
   const gantiModeTransaksi = (modeBaru) => {
@@ -2255,11 +2315,19 @@ function POS() {
   })
 
   const daftarBotolProduk = produkList.filter(p => p.kategori === 'Botol')
+  const daftarCampuranProduk = produkList.filter(p => p.kategori === 'Campuran')
   const botolDiKeranjangMap = keranjang
     .filter(i => i.kategori === 'Botol' && !i.isSegel)
     .reduce((acc, i) => {
       const id = i.real_id || i.id
       acc[id] = round2((acc[id] || 0) + parseQty(i.qty) * (Number(i.qty_per_unit) || 1))
+      return acc
+    }, {})
+  const campuranDiKeranjangMap = keranjang
+    .filter(i => i.kategori === 'Campuran' && !i.isSegel)
+    .reduce((acc, i) => {
+      const id = i.real_id || i.id
+      acc[id] = round2((acc[id] || 0) + parseQty(i.qty))
       return acc
     }, {})
 
@@ -2838,18 +2906,23 @@ function POS() {
             </div>
 
             {bisaTukarPoin && (
-              <div className="bg-white border border-emerald-200 p-1.5 rounded-xl flex items-center justify-between gap-2 shadow-sm">
-                <span className="text-[10px] font-black text-slate-600 pl-1">
-                  🎁 {paketPotonganMaks * 10} pt siap ditukar
-                </span>
-                <div className="grid grid-cols-2 gap-1 bg-slate-100 p-0.5 rounded-lg shrink-0">
+              <div className="bg-white border-2 border-emerald-200 p-2 rounded-xl space-y-1.5 shadow-sm">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-[11px] font-black text-slate-700">
+                    🎁 {paketPotonganMaks * 10} pt siap ditukar
+                  </span>
+                  <span className={`text-[10px] font-extrabold ${pakaiPoin ? 'text-emerald-700' : 'text-sky-700'}`}>
+                    {pakaiPoin ? 'Aktif: Dipakai' : 'Aktif: Disimpan'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
                   <button
                     type="button"
                     onClick={() => setPakaiPoin(false)}
-                    className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${
+                    className={`w-[38%] py-2.5 px-2.5 rounded-lg text-xs font-black transition-all active:scale-95 ${
                       !pakaiPoin
-                        ? 'bg-sky-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-200'
+                        ? 'bg-sky-600 text-white shadow-sm ring-2 ring-sky-300'
+                        : 'bg-white/80 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
                     Simpan Poin
@@ -2857,13 +2930,13 @@ function POS() {
                   <button
                     type="button"
                     onClick={() => setPakaiPoin(true)}
-                    className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${
+                    className={`w-[62%] py-3.5 px-3 rounded-lg text-sm sm:text-base font-black transition-all active:scale-95 flex items-center justify-center gap-1 whitespace-nowrap ${
                       pakaiPoin
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:bg-slate-200'
+                        ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-300'
+                        : 'bg-white text-emerald-700 border-2 border-emerald-400 hover:bg-emerald-50'
                     }`}
                   >
-                    Pakai -Rp {(paketPotonganMaks * 10000).toLocaleString('id-ID')}
+                    🎁 Pakai -Rp {(paketPotonganMaks * 10000).toLocaleString('id-ID')}
                   </button>
                 </div>
               </div>
@@ -2951,7 +3024,13 @@ function POS() {
                           {isNominal && (
                             <>
                               <span className="bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">
-                                Input: {formatRupiah(item.nominal_input)}{item.mode_botol === 'include_botol' ? ' (inc. btl)' : ''}
+                                Input: {formatRupiah(item.nominal_input)}
+                                {(() => {
+                                  const incBtl = item.include_botol ?? item.mode_botol === 'include_botol'
+                                  const incCamp = Boolean(item.include_campuran)
+                                  const lbl = [incBtl ? 'btl' : '', incCamp ? 'camp' : ''].filter(Boolean).join('+')
+                                  return lbl ? ` (inc. ${lbl})` : ''
+                                })()}
                               </span>
                               {selisihItem !== 0 && (
                                 <span className="bg-amber-100/70 text-amber-800 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap">
@@ -3170,6 +3249,7 @@ function POS() {
         <ModalBeliNominal
           produk={modalNominalState.produk}
           daftarBotol={daftarBotolProduk}
+          daftarCampuran={daftarCampuranProduk}
           modeTransaksi={modeTransaksi}
           danaOperasionalPerMl={Number(pengaturanToko.dana_operasional_per_ml) || 0}
           stokSudahDiKeranjangMl={getStokTerpakaiDiKeranjang(
@@ -3177,6 +3257,7 @@ function POS() {
             modalNominalState.itemEdit?.id || null
           )}
           botolDiKeranjangMap={botolDiKeranjangMap}
+          campuranDiKeranjangMap={campuranDiKeranjangMap}
           itemEdit={modalNominalState.itemEdit}
           onClose={() => setModalNominalState(null)}
           onConfirm={handleKonfirmasiBeliNominal}
@@ -3280,11 +3361,11 @@ function POS() {
                   </span>
                 )}
                 {bisaTukarPoin && (
-                  <div className="mt-3 pt-3 border-t border-slate-200 grid grid-cols-2 gap-1.5">
+                  <div className="mt-3 pt-3 border-t border-slate-200 flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setPakaiPoin(false)}
-                      className={`py-2 px-2 rounded-lg text-[11px] font-black border transition-all ${
+                      className={`w-[38%] py-2.5 px-2 rounded-lg text-xs font-black border transition-all active:scale-95 ${
                         !pakaiPoin
                           ? 'bg-sky-600 text-white border-sky-700 shadow-sm'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -3295,10 +3376,10 @@ function POS() {
                     <button
                       type="button"
                       onClick={() => setPakaiPoin(true)}
-                      className={`py-2 px-2 rounded-lg text-[11px] font-black border transition-all ${
+                      className={`w-[62%] py-3.5 px-3 rounded-lg text-sm sm:text-base font-black border-2 transition-all active:scale-95 whitespace-nowrap ${
                         pakaiPoin
-                          ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-emerald-600 text-white border-emerald-700 shadow-md ring-2 ring-emerald-300'
+                          : 'bg-white text-emerald-700 border-emerald-400 hover:bg-emerald-50'
                       }`}
                     >
                       🎁 Pakai -Rp {(paketPotonganMaks * 10000).toLocaleString('id-ID')}
